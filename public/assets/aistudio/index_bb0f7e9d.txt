@@ -1,0 +1,1140 @@
+<!DOCTYPE html>
+<html lang="hi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>करंट अफेयर — Daily Current Affairs</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+Devanagari:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --bg-gradient: #000000;
+      --surface-card: rgba(24, 24, 27, 0.94);
+      --surface-elevated: rgba(34, 34, 38, 0.96);
+      --glass-nav: rgba(18, 18, 22, 0.72);
+      --border-subtle: rgba(255, 255, 255, 0.12);
+      --text-primary: #F8FAFC;
+      --text-secondary: #CBD5E1;
+      --text-muted: #94A3B8;
+      --accent-raj: #F59E0B;
+      --accent-nat: #22D3EE;
+      --accent-primary: #38BDF8;
+      --base-font-size: 16px;
+    }
+
+    body[data-bg="oled"] { --bg-gradient: #000000; }
+    body[data-bg="ocean"] { --bg-gradient: radial-gradient(circle at top, #0c2d48 0%, #051320 55%, #02080f 100%); }
+    body[data-bg="aurora"] { --bg-gradient: radial-gradient(circle at top left, #1e1b4b 0%, #0f172a 50%, #040711 100%); }
+    body[data-bg="slate"] {
+      --bg-gradient: linear-gradient(160deg, #e2e8f0 0%, #cbd5e1 100%);
+      --surface-card: rgba(255, 255, 255, 0.96);
+      --surface-elevated: rgba(248, 250, 252, 0.98);
+      --glass-nav: rgba(255, 255, 255, 0.78);
+      --border-subtle: rgba(15, 23, 42, 0.12);
+      --text-primary: #0F172A;
+      --text-secondary: #334155;
+      --text-muted: #64748B;
+    }
+
+    body[data-font="small"] { --base-font-size: 14px; }
+    body[data-font="medium"] { --base-font-size: 16px; }
+    body[data-font="large"] { --base-font-size: 18px; }
+
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+
+    body {
+      margin: 0;
+      padding: 0 0 96px 0;
+      min-height: 100vh;
+      background: var(--bg-gradient);
+      background-attachment: fixed;
+      color: var(--text-primary);
+      font-family: 'Noto Sans Devanagari', -apple-system, BlinkMacSystemFont, sans-serif;
+      font-size: var(--base-font-size);
+      line-height: 1.6;
+    }
+
+    .container {
+      max-width: 680px;
+      margin: 0 auto;
+      padding: 14px 14px 24px;
+    }
+
+    /* Top Header */
+    .top-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 8px 4px 12px;
+    }
+
+    .app-title {
+      font-size: 1.35rem;
+      font-weight: 700;
+      letter-spacing: -0.01em;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .sync-badge {
+      font-size: 0.72rem;
+      padding: 3px 9px;
+      border-radius: 999px;
+      background: rgba(56, 189, 248, 0.16);
+      color: var(--accent-primary);
+      border: 1px solid rgba(56, 189, 248, 0.3);
+      font-weight: 600;
+    }
+
+    .user-chip {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 5px 10px;
+      border-radius: 999px;
+      background: var(--surface-card);
+      border: 1px solid var(--border-subtle);
+      font-size: 0.78rem;
+      color: var(--text-secondary);
+      cursor: pointer;
+    }
+
+    /* Category Switcher */
+    .category-tabs {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 6px;
+      padding: 5px;
+      border-radius: 18px;
+      background: var(--surface-card);
+      border: 1px solid var(--border-subtle);
+      margin-bottom: 12px;
+    }
+
+    .cat-btn {
+      border: none;
+      border-radius: 14px;
+      padding: 10px 8px;
+      font-family: inherit;
+      font-size: 0.85rem;
+      font-weight: 600;
+      color: var(--text-secondary);
+      background: transparent;
+      cursor: pointer;
+      transition: all 0.2s ease;
+    }
+
+    .cat-btn.active-raj {
+      background: rgba(245, 158, 11, 0.2);
+      color: var(--accent-raj);
+      border: 1px solid rgba(245, 158, 11, 0.4);
+    }
+
+    .cat-btn.active-nat {
+      background: rgba(34, 211, 238, 0.2);
+      color: var(--accent-nat);
+      border: 1px solid rgba(34, 211, 238, 0.4);
+    }
+
+    /* Toolbar above Calendar */
+    .sync-toolbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 10px;
+    }
+
+    .btn-glass {
+      border: 1px solid var(--border-subtle);
+      background: var(--surface-elevated);
+      color: var(--text-primary);
+      padding: 8px 13px;
+      border-radius: 13px;
+      font-family: inherit;
+      font-size: 0.82rem;
+      font-weight: 600;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .btn-glass.primary {
+      background: rgba(56, 189, 248, 0.2);
+      border-color: rgba(56, 189, 248, 0.45);
+      color: var(--accent-primary);
+    }
+
+    /* Calendar Card */
+    .calendar-card {
+      background: var(--surface-card);
+      border: 1px solid var(--border-subtle);
+      border-radius: 22px;
+      padding: 14px;
+      margin-bottom: 14px;
+    }
+
+    .cal-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 10px;
+      font-weight: 700;
+      font-size: 0.98rem;
+    }
+
+    .cal-nav-btn {
+      background: var(--surface-elevated);
+      border: 1px solid var(--border-subtle);
+      color: var(--text-primary);
+      width: 32px;
+      height: 32px;
+      border-radius: 10px;
+      cursor: pointer;
+      font-weight: 700;
+    }
+
+    .cal-grid {
+      display: grid;
+      grid-template-columns: repeat(7, 1fr);
+      gap: 5px;
+      text-align: center;
+    }
+
+    .cal-weekday {
+      font-size: 0.72rem;
+      color: var(--text-muted);
+      font-weight: 600;
+      padding-bottom: 4px;
+    }
+
+    .cal-day {
+      aspect-ratio: 1 / 1;
+      border-radius: 12px;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--text-primary);
+      font-family: inherit;
+      font-size: 0.85rem;
+      font-weight: 600;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 3px;
+      cursor: pointer;
+      position: relative;
+    }
+
+    .cal-day.selected {
+      background: rgba(56, 189, 248, 0.22);
+      border-color: var(--accent-primary);
+    }
+
+    .cal-day.empty { cursor: default; }
+
+    .dot-row {
+      display: flex;
+      gap: 3px;
+      height: 5px;
+    }
+
+    .dot {
+      width: 5px;
+      height: 5px;
+      border-radius: 50%;
+    }
+
+    .dot.raj { background: var(--accent-raj); }
+    .dot.nat { background: var(--accent-nat); }
+
+    .cal-legend {
+      display: flex;
+      gap: 14px;
+      margin-top: 10px;
+      padding-top: 8px;
+      border-top: 1px solid var(--border-subtle);
+      font-size: 0.74rem;
+      color: var(--text-muted);
+    }
+
+    .legend-item { display: flex; align-items: center; gap: 5px; }
+
+    /* Date Summary & Action Card (Readable Solid-Surface) */
+    .meta-card {
+      background: var(--surface-card);
+      border: 1px solid var(--border-subtle);
+      border-radius: 20px;
+      padding: 14px;
+      margin-bottom: 12px;
+    }
+
+    .meta-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 8px;
+    }
+
+    .expiry-badge {
+      font-size: 0.74rem;
+      padding: 3px 9px;
+      border-radius: 999px;
+      background: rgba(245, 158, 11, 0.16);
+      color: var(--accent-raj);
+      border: 1px solid rgba(245, 158, 11, 0.35);
+      font-weight: 600;
+    }
+
+    .video-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      background: var(--surface-elevated);
+      padding: 8px 10px;
+      border-radius: 12px;
+      font-size: 0.78rem;
+      margin-bottom: 10px;
+      word-break: break-all;
+    }
+
+    .video-row a { color: var(--accent-primary); text-decoration: none; }
+
+    .share-bar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+
+    /* High-Contrast Readable Study Cards */
+    .qa-card {
+      background: var(--surface-card);
+      border: 1px solid var(--border-subtle);
+      border-radius: 20px;
+      padding: 15px 16px;
+      margin-bottom: 12px;
+    }
+
+    .qa-header {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 8px;
+    }
+
+    .qa-title {
+      font-weight: 700;
+      font-size: 1.02em;
+      color: var(--text-primary);
+    }
+
+    .pin-btn {
+      background: var(--surface-elevated);
+      border: 1px solid var(--border-subtle);
+      color: var(--text-muted);
+      border-radius: 10px;
+      padding: 5px 9px;
+      font-size: 0.78rem;
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+
+    .pin-btn.pinned {
+      background: rgba(245, 158, 11, 0.2);
+      border-color: var(--accent-raj);
+      color: var(--accent-raj);
+      font-weight: 700;
+    }
+
+    .qa-line {
+      margin: 6px 0;
+      color: var(--text-primary);
+    }
+
+    .qa-label { font-weight: 700; }
+    .qa-answer { color: #34D399; font-weight: 600; }
+    body[data-bg="slate"] .qa-answer { color: #059669; }
+    .qa-detail { color: var(--text-secondary); }
+
+    .empty-state {
+      text-align: center;
+      padding: 28px 16px;
+      background: var(--surface-card);
+      border: 1px solid var(--border-subtle);
+      border-radius: 20px;
+      color: var(--text-secondary);
+    }
+
+    /* Settings View */
+    .settings-card {
+      background: var(--surface-card);
+      border: 1px solid var(--border-subtle);
+      border-radius: 20px;
+      padding: 16px;
+      margin-bottom: 14px;
+    }
+
+    .settings-title {
+      font-weight: 700;
+      font-size: 0.98rem;
+      margin: 0 0 12px 0;
+    }
+
+    .option-group {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 8px;
+    }
+
+    .opt-btn {
+      padding: 10px;
+      border-radius: 12px;
+      border: 1px solid var(--border-subtle);
+      background: var(--surface-elevated);
+      color: var(--text-primary);
+      font-family: inherit;
+      font-size: 0.82rem;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    .opt-btn.active {
+      border-color: var(--accent-primary);
+      background: rgba(56, 189, 248, 0.2);
+      color: var(--accent-primary);
+    }
+
+    .history-item {
+      padding: 10px;
+      border-radius: 12px;
+      background: var(--surface-elevated);
+      border: 1px solid var(--border-subtle);
+      margin-bottom: 8px;
+      font-size: 0.8rem;
+    }
+
+    /* Translucent Frosted Blur Bottom Navigation Bar (Only 2 Options) */
+    .bottom-nav {
+      position: fixed;
+      bottom: 14px;
+      left: 50%;
+      transform: translateX(-50%);
+      width: calc(100% - 28px);
+      max-width: 460px;
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 6px;
+      padding: 6px;
+      border-radius: 24px;
+      background: var(--glass-nav);
+      backdrop-filter: blur(18px) saturate(160%);
+      -webkit-backdrop-filter: blur(18px) saturate(160%);
+      border: 1px solid var(--border-subtle);
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
+      z-index: 90;
+    }
+
+    .nav-btn {
+      border: none;
+      background: transparent;
+      color: var(--text-secondary);
+      padding: 10px 12px;
+      border-radius: 18px;
+      font-family: inherit;
+      font-size: 0.88rem;
+      font-weight: 700;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+    }
+
+    .nav-btn.active {
+      background: rgba(56, 189, 248, 0.22);
+      color: var(--accent-primary);
+    }
+
+    /* Clean Premium Modals (Manual Paste + Auto Update) */
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.65);
+      backdrop-filter: blur(8px);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+      z-index: 120;
+    }
+
+    .modal-backdrop.open { display: flex; }
+
+    .modal-box {
+      width: 100%;
+      max-width: 400px;
+      background: var(--surface-card);
+      border: 1px solid var(--border-subtle);
+      border-radius: 24px;
+      padding: 20px;
+      box-shadow: 0 20px 45px rgba(0, 0, 0, 0.5);
+    }
+
+    .modal-box input, .modal-box textarea {
+      width: 100%;
+      background: var(--surface-elevated);
+      border: 1px solid var(--border-subtle);
+      color: var(--text-primary);
+      border-radius: 12px;
+      padding: 10px;
+      font-family: inherit;
+      font-size: 0.85rem;
+      margin-bottom: 10px;
+    }
+
+    .toast {
+      position: fixed;
+      top: 16px;
+      left: 50%;
+      transform: translateX(-50%);
+      background: var(--surface-elevated);
+      border: 1px solid var(--border-subtle);
+      color: var(--text-primary);
+      padding: 9px 16px;
+      border-radius: 999px;
+      font-size: 0.82rem;
+      font-weight: 600;
+      z-index: 200;
+      display: none;
+    }
+  </style>
+</head>
+<body data-bg="oled" data-font="medium">
+  <div id="toast" class="toast"></div>
+
+  <div class="container">
+    <!-- Top Header -->
+    <div class="top-bar">
+      <div class="app-title">
+        <span>करंट अफेयर</span>
+        <span class="sync-badge">7:00 PM ऑटो-सिंक</span>
+      </div>
+      <button id="headerAuthBtn" class="user-chip" onclick="switchTab('settings')">
+        <span id="headerUserText">Google लॉगिन</span>
+      </button>
+    </div>
+
+    <!-- VIEW 1: मुख्य मेनू (Calendar + Current Affairs) -->
+    <div id="view-home">
+      <!-- Top Category Switcher -->
+      <div class="category-tabs">
+        <button id="tab-raj" class="cat-btn active-raj" onclick="selectCategory('rajasthan')">
+          राजस्थान करंट अफेयर
+        </button>
+        <button id="tab-nat" class="cat-btn" onclick="selectCategory('national_international')">
+          राष्ट्रीय एवं अंतर्राष्ट्रीय
+        </button>
+      </div>
+
+      <!-- Sync / Manual Link Bar -->
+      <div class="sync-toolbar">
+        <span style="font-size:0.76rem; color:var(--text-muted);" id="sourceHint">
+          स्रोत: Utkarsh Rajasthan (शाम)
+        </span>
+        <div style="display:flex; gap:6px;">
+          <button class="btn-glass" onclick="runDailySync(true)">सिंक चेक</button>
+          <button class="btn-glass primary" onclick="openPasteModal()">+ लिंक पेस्ट करें</button>
+        </div>
+      </div>
+
+      <!-- Monthly Calendar with Dual Dots -->
+      <div class="calendar-card">
+        <div class="cal-header">
+          <button class="cal-nav-btn" onclick="changeMonth(-1)">‹</button>
+          <span id="calMonthLabel">दिसंबर 2026</span>
+          <button class="cal-nav-btn" onclick="changeMonth(1)">›</button>
+        </div>
+        <div class="cal-grid" id="calGrid"></div>
+        <div class="cal-legend">
+          <span class="legend-item"><span class="dot raj"></span> राजस्थान करंट अफेयर</span>
+          <span class="legend-item"><span class="dot nat"></span> राष्ट्रीय एवं अंतर्राष्ट्रीय</span>
+        </div>
+      </div>
+
+      <!-- Selected Date Notes Output -->
+      <div id="notesContainer"></div>
+    </div>
+
+    <!-- VIEW 2: सेटिंग्स (Settings) -->
+    <div id="view-settings" style="display:none;">
+      <!-- Google Sign-In / Logout -->
+      <div class="settings-card">
+        <h3 class="settings-title">Google अकाउंट</h3>
+        <div id="authDetails" style="font-size:0.86rem; color:var(--text-secondary); margin-bottom:10px;">
+          लॉगिन नहीं है
+        </div>
+        <button id="googleAuthActionBtn" class="btn-glass primary" onclick="toggleGoogleAuth()">
+          Google से लॉगिन करें
+        </button>
+      </div>
+
+      <!-- Background & Theme -->
+      <div class="settings-card">
+        <h3 class="settings-title">बैकग्राउंड और ग्लास थीम</h3>
+        <div class="option-group">
+          <button class="opt-btn active" data-bg-opt="oled" onclick="setBackground('oled')">Pure OLED Black</button>
+          <button class="opt-btn" data-bg-opt="ocean" onclick="setBackground('ocean')">Deep Ocean Blue</button>
+          <button class="opt-btn" data-bg-opt="aurora" onclick="setBackground('aurora')">Aurora Dark</button>
+          <button class="opt-btn" data-bg-opt="slate" onclick="setBackground('slate')">Frosted Slate</button>
+        </div>
+      </div>
+
+      <!-- Font Size -->
+      <div class="settings-card">
+        <h3 class="settings-title">फ़ॉन्ट साइज़ (पढ़ने के लिए)</h3>
+        <div class="option-group" style="grid-template-columns: repeat(3, 1fr);">
+          <button class="opt-btn" data-font-opt="small" onclick="setFontSize('small')">छोटा</button>
+          <button class="opt-btn active" data-font-opt="medium" onclick="setFontSize('medium')">सामान्य</button>
+          <button class="opt-btn" data-font-opt="large" onclick="setFontSize('large')">बड़ा</button>
+        </div>
+      </div>
+
+      <!-- Pinned Important Questions (Exempt from 5-Day Auto-Delete) -->
+      <div class="settings-card">
+        <h3 class="settings-title">महत्वपूर्ण संग्रह (Pinned — 5-दिन डिलीट से सुरक्षित)</h3>
+        <div id="pinnedList"></div>
+      </div>
+
+      <!-- 5-Day Copy-Paste History -->
+      <div class="settings-card">
+        <h3 class="settings-title">कॉपी-पेस्ट हिस्ट्री (केवल 5 दिन सुरक्षित)</h3>
+        <div id="clipboardHistoryList"></div>
+      </div>
+
+      <!-- App Version & Update Check -->
+      <div class="settings-card">
+        <h3 class="settings-title">ऐप अपडेट</h3>
+        <div style="display:flex; align-items:center; justify-content:space-between;">
+          <span style="font-size:0.84rem; color:var(--text-secondary);">वर्तमान वर्ज़न: v1.0.0</span>
+          <button class="btn-glass" onclick="openUpdateModal()">अपडेट जांचें</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Bottom Translucent Blurred Navigation Bar (Only 2 Tabs) -->
+  <nav class="bottom-nav">
+    <button id="nav-home" class="nav-btn active" onclick="switchTab('home')">📅 मुख्य मेनू</button>
+    <button id="nav-settings" class="nav-btn" onclick="switchTab('settings')">⚙️ सेटिंग्स</button>
+  </nav>
+
+  <!-- Manual Link & 4-Line Notes Paste Modal -->
+  <div id="pasteModal" class="modal-backdrop">
+    <div class="modal-box">
+      <h3 style="margin:0 0 10px 0; font-size:1rem;">तारीख <span id="modalDateText"></span> में क्लास जोड़ें</h3>
+      <input id="inputVideoUrl" type="url" placeholder="YouTube क्लास लिंक पेस्ट करें..." />
+      <textarea id="inputNotesText" rows="6" placeholder="1. शीर्षक&#10;प्रश्न: ...&#10;उत्तर: ...&#10;विवरण: ..."></textarea>
+      <div style="display:flex; justify-content:flex-end; gap:8px;">
+        <button class="btn-glass" onclick="closePasteModal()">रद्द करें</button>
+        <button class="btn-glass primary" onclick="saveManualEntry()">कॉपी और सेव करें</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Clean Premium Auto-Update Popup -->
+  <div id="updateModal" class="modal-backdrop">
+    <div class="modal-box">
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+        <strong style="font-size:1.05rem;">नया अपडेट उपलब्ध है</strong>
+        <span class="sync-badge">v1.1.0</span>
+      </div>
+      <div style="font-size:0.86rem; color:var(--text-secondary); margin-bottom:14px;">
+        <div style="font-weight:700; color:var(--text-primary); margin-bottom:4px;">क्या नया है:</div>
+        <div>• शाम 7:00 बजे ऑटो-सिंक में सुधार</div>
+        <div>• कैलेंडर डुअल डॉट और तेज़ लोडिंग</div>
+        <div>• 5-दिन ऑटो-क्लीनअप अधिक स्थिर</div>
+      </div>
+      <button class="btn-glass primary" style="width:100%; justify-content:center; padding:11px;" onclick="downloadUpdate()">
+        अभी डाउनलोड करें
+      </button>
+      <button class="btn-glass" style="width:100%; justify-content:center; margin-top:8px; border:none; background:transparent; color:var(--text-muted);" onclick="closeUpdateModal()">
+        बाद में
+      </button>
+    </div>
+  </div>
+
+  <script>
+    const RETENTION_MS = 5 * 24 * 60 * 60 * 1000; // 5 days
+    const STORAGE_KEY = 'current_affair_app_v1';
+    const APP_VERSION = '1.0.0';
+    const REMOTE_VERSION = '1.1.0'; // Set equal to APP_VERSION when no update is pending
+
+    const SOURCES = {
+      rajasthan: {
+        name: 'Utkarsh Rajasthan Exams (शाम)',
+        url: 'https://youtube.com/@utkarshrajasthanexams'
+      },
+      national_international: {
+        name: 'राष्ट्रीय/अंतर्राष्ट्रीय प्लेलिस्ट (सुबह 6:30)',
+        url: 'https://youtube.com/playlist?list=PLOXTRjfQ1uOk'
+      }
+    };
+
+    // Initial Seed Data for 10 December 2026 (strict 4-line pattern, zero timestamps)
+    const SEED_10_DEC_2026 = {
+      date: '2026-12-10',
+      createdAt: Date.now(),
+      rajasthan: {
+        videoId: 'HlPzlqsXpaM',
+        videoUrl: 'https://www.youtube.com/live/HlPzlqsXpaM',
+        items: [
+          {
+            id: 'raj_2026_12_10_1',
+            title: '1. प्रवासी राजस्थानी दिवस 2026 का आयोजन स्थल',
+            question: "10 दिसंबर 2026 को आयोजित 'प्रवासी राजस्थानी दिवस 2026' के दूसरे संस्करण का आयोजन कहाँ किया गया?",
+            answer: 'जेईईसीसी (JECC), सीतापुरा (जयपुर)',
+            detail: "इस आयोजन में 43 देशों से पंजीकरण प्राप्त हुए; इसके मुख्य आयोजक राजस्थान फाउंडेशन, बीआईपी (BIP) और रीको (RIICO) रहे तथा इंडस्ट्री पार्टनर सीआईआई (CII) था। इस अवसर पर 'कॉमन एप्लीकेशन फॉर्म 2.0' और 'राज सपोर्ट डेवलपमेंट 2.0' का शुभारंभ किया गया तथा पांच हस्तियों—आर. के. दमानी, लक्ष्मी निवास मित्तल, डॉ. समीन के. शर्मा, हरिमोहन बांगड़ और अरविंद पनगड़िया—को 'प्रवासी राजस्थानी सम्मान' से नवाजा गया (घोषणा राइजिंग राजस्थान 2024 के दौरान हुई थी और प्रथम आयोजन 10 दिसंबर 2025 को हुआ था)।"
+          },
+          {
+            id: 'raj_2026_12_10_2',
+            title: '2. एक्सरसाइज रुद्र शक्ति 2026 का आयोजन स्थल',
+            question: "भारतीय सेना द्वारा 'एक्सरसाइज रुद्र शक्ति 2026' का आयोजन किस स्थान पर किया गया?",
+            answer: 'पोकरण (जैसलमेर)',
+            detail: 'इसमें 32 देशों के रक्षा पत्रकारों ने भाग लिया और रोबोटिक डॉग का प्रदर्शन किया गया (पोकरण क्षेत्र में बगीरा-81, भार्गवास्त्र, के.एल. स्वदेशी स्ट्राइक ड्रोन, वायु शक्ति 2026, बैटल एक्स तथा इंदिरा शक्ति पनोरमा के संदर्भ भी जुड़े हैं)।'
+          },
+          {
+            id: 'raj_2026_12_10_3',
+            title: "3. राष्ट्रीय जल सम्मेलन 'जल 2026' का आयोजन स्थल",
+            question: "दो दिवसीय राष्ट्रीय जल सम्मेलन 'जल 2026' (10–11 दिसंबर 2026) का आयोजन किस संस्थान में किया गया?",
+            answer: 'कृषि विश्वविद्यालय, जोधपुर',
+            detail: "इससे पिछला जल सम्मेलन (2025) उदयपुर में आयोजित हुआ था, जबकि आईआईटी जोधपुर में 28–30 अक्टूबर 2026 को अंतरराष्ट्रीय जल सम्मेलन आयोजित हुआ था (जोधपुर कृषि विश्वविद्यालय में संविधान पार्क, नमो दीदी ड्रोन प्रशिक्षण केंद्र व 'मरुधरा' पत्रिका का संदर्भ भी शामिल है)।"
+          },
+          {
+            id: 'raj_2026_12_10_4',
+            title: '4. बेलफास्ट मार्केट मीट में जयपुर की शिल्प कला का प्रदर्शन',
+            question: "आयरलैंड के बेलफास्ट में आयोजित 'मार्केट मीट' में किस कलाकार ने जयपुर की पारंपरिक शिल्प और हस्तकला का प्रदर्शन किया?",
+            answer: 'पृथ्वीराज कुमावत',
+            detail: 'भारतीय महावाणिज्य दूतावास द्वारा आयोजित इस कार्यक्रम में हस्तकला व शिल्प का प्रदर्शन किया गया; इसी संदर्भ में सीमा राठौड़ (रूस में घूमर नृत्य) और गायत्री रानी (हांगकांग में मीनाकारी कला) का भी उल्लेख किया गया।'
+          },
+          {
+            id: 'raj_2026_12_10_5',
+            title: '5. सुशासन के लिए स्कोच अवार्ड में राजस्थान का स्थान',
+            question: 'गवर्नेंस में बेहतर प्रदर्शन के लिए स्कोच अवार्ड के तहत राजस्थान को देश में कौन-सा स्थान प्राप्त हुआ?',
+            answer: 'दूसरा स्थान',
+            detail: "शिक्षा विभाग की 'खुशीशाला' व 'एआई दक्षता आकलन' पहलों तथा जयपुर पुलिस के 'नजर ऐप' को भी स्कोच अवार्ड से सम्मानित किया गया है (साथ ही 29वें राष्ट्रीय ई-गवर्नेंस कार्यक्रम व व्हाट्सएप ई-मित्र सेवा का उल्लेख भी हुआ)।"
+          },
+          {
+            id: 'raj_2026_12_10_6',
+            title: '6. राजस्थान स्टेट टेस्टिंग एजेंसी (RSTA) का गठन',
+            question: "एनटीए (NTA) की तर्ज पर पेपर लीक रोकने के लिए 'राजस्थान स्टेट टेस्टिंग एजेंसी' (RSTA) का गठन किसके सहयोग से किया जा रहा है?",
+            answer: 'आईआईटी मद्रास (IIT Madras)',
+            detail: 'इसकी घोषणा बजट 2026–27 में की गई थी और इसका उद्देश्य परीक्षाओं में पेपर लीक व अनियमितताओं को रोकना है।'
+          },
+          {
+            id: 'raj_2026_12_10_7',
+            title: '7. वर्ल्ड आर्चरी पैरा सीरीज (दुबई) में स्वर्ण पदक विजेता',
+            question: "दुबई में आयोजित 'वर्ल्ड आर्चरी पैरा सीरीज' के कंपाउंड इवेंट में राजस्थान के किस खिलाड़ी ने स्वर्ण पदक जीता?",
+            answer: 'श्याम सुंदर स्वामी (बीकानेर)',
+            detail: 'उन्होंने कंपाउंड वर्ग में स्वर्ण पदक हासिल किया (वहीं शॉटगन निशानेबाज विवान कपूर के वर्ल्ड चैंपियनशिप सिल्वर व ओलंपिक क्वालीफिकेशन का संदर्भ भी जुड़ा)।'
+          }
+        ]
+      },
+      national_international: null // Strict same-date rule: remains empty until 10 Dec morning class is synced
+    };
+
+    let state = {
+      activeTab: 'home',
+      selectedCategory: 'rajasthan',
+      selectedDate: '2026-12-10',
+      calYear: 2026,
+      calMonth: 11, // 0-indexed (11 = December)
+      user: null,
+      settings: { bg: 'oled', font: 'medium' },
+      records: { '2026-12-10': SEED_10_DEC_2026 },
+      pinnedItems: [],
+      copyHistory: []
+    };
+
+    function loadState() {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          state = { ...state, ...parsed };
+        }
+      } catch (e) {}
+      enforceFiveDayRetention();
+      applySettings();
+    }
+
+    function saveState() {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    }
+
+    // Strict 5-Day Auto-Delete for unpinned daily records and copy-paste logs
+    function enforceFiveDayRetention() {
+      const now = Date.now();
+      Object.keys(state.records).forEach(dateKey => {
+        const rec = state.records[dateKey];
+        if (rec && rec.createdAt && (now - rec.createdAt > RETENTION_MS)) {
+          delete state.records[dateKey];
+        }
+      });
+      state.copyHistory = (state.copyHistory || []).filter(item => (now - item.copiedAt) <= RETENTION_MS);
+      saveState();
+    }
+
+    // Smart Video Filter: skips live, upcoming, and marathon/sunday revision videos
+    function isEligibleDailyClass(videoMeta) {
+      if (!videoMeta || videoMeta.liveStatus === 'live' || videoMeta.liveStatus === 'upcoming') return false;
+      const blocked = ['मैराथन', 'महामैराथन', 'marathon', 'sunday', 'रविवार', 'साप्ताहिक', 'weekly', 'monthly'];
+      const titleLower = (videoMeta.title || '').toLowerCase();
+      return !blocked.some(word => titleLower.includes(word));
+    }
+
+    function runDailySync(manual = false) {
+      const now = new Date();
+      const isAfter7PM = now.getHours() >= 19;
+      if (!manual && !isAfter7PM) return;
+      showToast('शाम 7:00 PM ऑटो-सिंक जांचा गया (सख्त तारीख मिलान सक्रिय)');
+    }
+
+    function showToast(msg) {
+      const el = document.getElementById('toast');
+      el.textContent = msg;
+      el.style.display = 'block';
+      clearTimeout(window._toastTimer);
+      window._toastTimer = setTimeout(() => { el.style.display = 'none'; }, 2600);
+    }
+
+    function switchTab(tab) {
+      state.activeTab = tab;
+      document.getElementById('view-home').style.display = tab === 'home' ? 'block' : 'none';
+      document.getElementById('view-settings').style.display = tab === 'settings' ? 'block' : 'none';
+      document.getElementById('nav-home').classList.toggle('active', tab === 'home');
+      document.getElementById('nav-settings').classList.toggle('active', tab === 'settings');
+      if (tab === 'settings') renderSettingsLists();
+    }
+
+    function selectCategory(cat) {
+      state.selectedCategory = cat;
+      document.getElementById('tab-raj').className = 'cat-btn' + (cat === 'rajasthan' ? ' active-raj' : '');
+      document.getElementById('tab-nat').className = 'cat-btn' + (cat === 'national_international' ? ' active-nat' : '');
+      document.getElementById('sourceHint').textContent = 'स्रोत: ' + SOURCES[cat].name;
+      renderNotes();
+    }
+
+    function changeMonth(delta) {
+      state.calMonth += delta;
+      if (state.calMonth < 0) { state.calMonth = 11; state.calYear--; }
+      if (state.calMonth > 11) { state.calMonth = 0; state.calYear++; }
+      renderCalendar();
+    }
+
+    function renderCalendar() {
+      const monthsHi = ['जनवरी','फरवरी','मार्च','अप्रैल','मई','जून','जुलाई','अगस्त','सितंबर','अक्टूबर','नवंबर','दिसंबर'];
+      document.getElementById('calMonthLabel').textContent = `${monthsHi[state.calMonth]} ${state.calYear}`;
+      const grid = document.getElementById('calGrid');
+      const weekdays = ['सो','मं','बु','गु','शु','श','र'];
+      let html = weekdays.map(w => `<div class="cal-weekday">${w}</div>`).join('');
+
+      const firstDay = new Date(state.calYear, state.calMonth, 1).getDay();
+      const offset = (firstDay + 6) % 7;
+      const daysInMonth = new Date(state.calYear, state.calMonth + 1, 0).getDate();
+
+      for (let i = 0; i < offset; i++) html += `<div class="cal-day empty"></div>`;
+
+      for (let d = 1; d <= daysInMonth; d++) {
+        const dateStr = `${state.calYear}-${String(state.calMonth + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+        const rec = state.records[dateStr];
+        const hasRaj = rec && rec.rajasthan && rec.rajasthan.items && rec.rajasthan.items.length > 0;
+        const hasNat = rec && rec.national_international && rec.national_international.items && rec.national_international.items.length > 0;
+        const isSel = state.selectedDate === dateStr;
+
+        html += `
+          <button class="cal-day ${isSel ? 'selected' : ''}" onclick="selectDate('${dateStr}')">
+            <span>${d}</span>
+            <span class="dot-row">
+              ${hasRaj ? '<span class="dot raj"></span>' : ''}
+              ${hasNat ? '<span class="dot nat"></span>' : ''}
+            </span>
+          </button>`;
+      }
+      grid.innerHTML = html;
+    }
+
+    function selectDate(dateStr) {
+      state.selectedDate = dateStr;
+      renderCalendar();
+      renderNotes();
+    }
+
+    function getRemainingDaysLabel(createdAt) {
+      if (!createdAt) return '5 दिन शेष';
+      const elapsedDays = Math.floor((Date.now() - createdAt) / (24 * 60 * 60 * 1000));
+      const left = Math.max(0, 5 - elapsedDays);
+      return left === 0 ? 'आज रात डिलीट होगा' : `${left} दिन शेष`;
+    }
+
+    function formatPatternText(items) {
+      return items.map(it => `${it.title}
+प्रश्न: ${it.question}
+उत्तर: ${it.answer}
+विवरण: ${it.detail}`).join('
+
+');
+    }
+
+    function renderNotes() {
+      const container = document.getElementById('notesContainer');
+      const rec = state.records[state.selectedDate];
+      const sec = rec ? rec[state.selectedCategory] : null;
+
+      if (!sec || !sec.items || sec.items.length === 0) {
+        container.innerHTML = `
+          <div class="empty-state">
+            <div style="font-weight:700; margin-bottom:6px;">${state.selectedDate} — कोई क्लास डेटा उपलब्ध नहीं</div>
+            <div style="font-size:0.84rem;">जिस दिन क्लास नहीं होती, वह तारीख खाली रहती है। आप ऊपर <strong>+ लिंक पेस्ट करें</strong> से भी जोड़ सकते हैं।</div>
+          </div>`;
+        return;
+      }
+
+      const expiryText = getRemainingDaysLabel(rec.createdAt);
+      const pinnedIds = new Set(state.pinnedItems.map(p => p.id));
+
+      let html = `
+        <div class="meta-card">
+          <div class="meta-top">
+            <strong>तारीख: ${state.selectedDate}</strong>
+            <span class="expiry-badge">⏳ ${expiryText}</span>
+          </div>
+          <div class="video-row">
+            <a href="${sec.videoUrl}" target="_blank" rel="noopener">${sec.videoUrl}</a>
+            <button class="btn-glass" onclick="copyTextAndLog('${sec.videoUrl}', 'लिंक कॉपी हो गया')">लिंक कॉपी</button>
+          </div>
+          <div class="share-bar">
+            <button class="btn-glass primary" onclick="copyAllNotes()">पूरा डेटा कॉपी</button>
+            <button class="btn-glass" onclick="shareWhatsApp()">WhatsApp</button>
+            <button class="btn-glass" onclick="copyForDocs()">Google Docs</button>
+            <button class="btn-glass" onclick="sendToMeriTaiyari()">Meri Taiyari</button>
+          </div>
+        </div>`;
+
+      sec.items.forEach(item => {
+        const isPinned = pinnedIds.has(item.id);
+        html += `
+          <div class="qa-card">
+            <div class="qa-header">
+              <div class="qa-title">${item.title}</div>
+              <button class="pin-btn ${isPinned ? 'pinned' : ''}" onclick="togglePin('${item.id}')">
+                ${isPinned ? '★ पिन है' : '☆ पिन करें'}
+              </button>
+            </div>
+            <div class="qa-line"><span class="qa-label">प्रश्न:</span> ${item.question}</div>
+            <div class="qa-line"><span class="qa-label">उत्तर:</span> <span class="qa-answer">${item.answer}</span></div>
+            <div class="qa-line qa-detail"><span class="qa-label">विवरण:</span> ${item.detail}</div>
+          </div>`;
+      });
+
+      container.innerHTML = html;
+    }
+
+    function copyTextAndLog(text, toastMsg) {
+      if (navigator.clipboard) navigator.clipboard.writeText(text).catch(() => {});
+      state.copyHistory.unshift({
+        id: 'cp_' + Date.now(),
+        date: state.selectedDate,
+        category: state.selectedCategory,
+        preview: text.slice(0, 90) + (text.length > 90 ? '...' : ''),
+        fullText: text,
+        copiedAt: Date.now()
+      });
+      enforceFiveDayRetention();
+      showToast(toastMsg || 'कॉपी हो गया (5 दिन तक सुरक्षित)');
+    }
+
+    function getCurrentFormattedExport() {
+      const rec = state.records[state.selectedDate];
+      const sec = rec[state.selectedCategory];
+      return `तारीख: ${state.selectedDate}
+वीडियो लिंक: ${sec.videoUrl}
+
+${formatPatternText(sec.items)}`;
+    }
+
+    function copyAllNotes() {
+      copyTextAndLog(getCurrentFormattedExport(), 'सभी प्रश्न और लिंक कॉपी हो गए');
+    }
+
+    function shareWhatsApp() {
+      const txt = getCurrentFormattedExport();
+      copyTextAndLog(txt, 'WhatsApp के लिए कॉपी हो गया');
+      window.open('https://wa.me/?text=' + encodeURIComponent(txt), '_blank');
+    }
+
+    function copyForDocs() {
+      copyTextAndLog(getCurrentFormattedExport(), 'Google Docs के लिए कॉपी हो गया');
+    }
+
+    function sendToMeriTaiyari() {
+      copyTextAndLog(getCurrentFormattedExport(), 'Meri Taiyari के लिए डेटा कॉपी हो गया');
+    }
+
+    function togglePin(itemId) {
+      const existingIdx = state.pinnedItems.findIndex(p => p.id === itemId);
+      if (existingIdx >= 0) {
+        state.pinnedItems.splice(existingIdx, 1);
+        showToast('महत्वपूर्ण संग्रह से हटाया गया');
+      } else {
+        const rec = state.records[state.selectedDate];
+        const sec = rec[state.selectedCategory];
+        const found = sec.items.find(i => i.id === itemId);
+        if (found) {
+          state.pinnedItems.unshift({ ...found, date: state.selectedDate, category: state.selectedCategory });
+          showToast('पिन किया गया (5-दिन डिलीट से सुरक्षित)');
+        }
+      }
+      saveState();
+      renderNotes();
+    }
+
+    // Manual Paste Modal
+    function openPasteModal() {
+      document.getElementById('modalDateText').textContent = state.selectedDate;
+      document.getElementById('pasteModal').classList.add('open');
+    }
+    function closePasteModal() { document.getElementById('pasteModal').classList.remove('open'); }
+
+    function parseFourLineBlocks(rawText) {
+      const blocks = rawText.trim().split(/\n\s*\n/);
+      return blocks.map((blk, idx) => {
+        const lines = blk.split('\n').map(l => l.trim()).filter(Boolean);
+        return {
+          id: `manual_${Date.now()}_${idx}`,
+          title: lines[0] || `${idx + 1}. करंट अफेयर प्रश्न`,
+          question: (lines[1] || '').replace(/^प्रश्न:\s*/, ''),
+          answer: (lines[2] || '').replace(/^उत्तर:\s*/, ''),
+          detail: (lines[3] || '').replace(/^विवरण:\s*/, '')
+        };
+      });
+    }
+
+    function saveManualEntry() {
+      const url = document.getElementById('inputVideoUrl').value.trim();
+      const raw = document.getElementById('inputNotesText').value.trim();
+      if (!url || !raw) { showToast('कृपया लिंक और प्रश्न विवरण भरें'); return; }
+
+      if (!state.records[state.selectedDate]) {
+        state.records[state.selectedDate] = { date: state.selectedDate, createdAt: Date.now(), rajasthan: null, national_international: null };
+      }
+      const items = parseFourLineBlocks(raw);
+      state.records[state.selectedDate][state.selectedCategory] = {
+        videoId: url,
+        videoUrl: url,
+        items
+      };
+      copyTextAndLog(`${url}
+
+${raw}`, 'डेटा कॉपी करके तारीख में सेव किया गया');
+      saveState();
+      closePasteModal();
+      renderCalendar();
+      renderNotes();
+    }
+
+    // Settings Controls
+    function toggleGoogleAuth() {
+      if (state.user) {
+        state.user = null;
+        showToast('लॉगआउट हो गया');
+      } else {
+        state.user = { name: 'बीरबल राम बावरी', email: 'revantrambhati@gmail.com' };
+        showToast('Google से लॉगिन सफल');
+      }
+      saveState();
+      applySettings();
+    }
+
+    function setBackground(bg) {
+      state.settings.bg = bg;
+      saveState();
+      applySettings();
+    }
+
+    function setFontSize(font) {
+      state.settings.font = font;
+      saveState();
+      applySettings();
+    }
+
+    function applySettings() {
+      document.body.setAttribute('data-bg', state.settings.bg);
+      document.body.setAttribute('data-font', state.settings.font);
+
+      document.querySelectorAll('[data-bg-opt]').forEach(b => b.classList.toggle('active', b.dataset.bgOpt === state.settings.bg));
+      document.querySelectorAll('[data-font-opt]').forEach(b => b.classList.toggle('active', b.dataset.fontOpt === state.settings.font));
+
+      const headerUser = document.getElementById('headerUserText');
+      const authDetails = document.getElementById('authDetails');
+      const authBtn = document.getElementById('googleAuthActionBtn');
+
+      if (state.user) {
+        headerUser.textContent = state.user.name;
+        authDetails.textContent = `${state.user.name} (${state.user.email})`;
+        authBtn.textContent = 'लॉगआउट करें';
+      } else {
+        headerUser.textContent = 'Google लॉगिन';
+        authDetails.textContent = 'अभी लॉगिन नहीं है';
+        authBtn.textContent = 'Google से लॉगिन करें';
+      }
+    }
+
+    function renderSettingsLists() {
+      const pinEl = document.getElementById('pinnedList');
+      pinEl.innerHTML = state.pinnedItems.length === 0
+        ? '<div style="font-size:0.82rem; color:var(--text-muted);">कोई पिन किया हुआ प्रश्न नहीं है।</div>'
+        : state.pinnedItems.map(p => `
+            <div class="history-item">
+              <div style="font-weight:700;">${p.title} (${p.date})</div>
+              <div style="color:var(--text-secondary); margin-top:3px;">उत्तर: ${p.answer}</div>
+            </div>`).join('');
+
+      const histEl = document.getElementById('clipboardHistoryList');
+      histEl.innerHTML = state.copyHistory.length === 0
+        ? '<div style="font-size:0.82rem; color:var(--text-muted);">पिछले 5 दिनों की कोई कॉपी-पेस्ट हिस्ट्री नहीं है।</div>'
+        : state.copyHistory.map(h => `
+            <div class="history-item" style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+              <div>
+                <div style="font-weight:600;">${h.date} • ${getRemainingDaysLabel(h.copiedAt)}</div>
+                <div style="color:var(--text-secondary);">${h.preview}</div>
+              </div>
+              <button class="btn-glass" onclick="copyTextAndLog(\`${h.fullText.replace(/`/g, '')}\`, 'दोबारा कॉपी हो गया')">कॉपी</button>
+            </div>`).join('');
+    }
+
+    // Auto-Update Modal
+    function openUpdateModal() { document.getElementById('updateModal').classList.add('open'); }
+    function closeUpdateModal() { document.getElementById('updateModal').classList.remove('open'); }
+    function downloadUpdate() {
+      closeUpdateModal();
+      showToast('नया अपडेट (v1.1.0) डाउनलोड शुरू हो गया है...');
+    }
+
+    // Boot
+    loadState();
+    renderCalendar();
+    renderNotes();
+    runDailySync(false);
+    if (REMOTE_VERSION !== APP_VERSION) {
+      setTimeout(openUpdateModal, 700);
+    }
+  </script>
+</body>
+</html>

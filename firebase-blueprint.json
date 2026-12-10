@@ -1,0 +1,185 @@
+{
+  "entities": {
+    "UserPreferences": {
+      "title": "UserPreferences",
+      "description": "User appearance, typography, and sync preferences synced per account.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID."
+        },
+        "backgroundTheme": {
+          "type": "string",
+          "enum": ["oled", "ocean", "aurora", "slate"],
+          "description": "Selected background theme identifier."
+        },
+        "fontSize": {
+          "type": "string",
+          "enum": ["small", "medium", "large"],
+          "description": "Selected reading font size identifier."
+        },
+        "lastSyncDate": {
+          "type": "string",
+          "description": "Optional YYYY-MM-DD date of last daily sync check."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp (FieldValue.serverTimestamp()) when preferences were created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp (FieldValue.serverTimestamp()) when preferences were last updated."
+        }
+      },
+      "required": ["userId", "backgroundTheme", "fontSize", "createdAt", "updatedAt"]
+    },
+    "DailyRecord": {
+      "title": "DailyRecord",
+      "description": "Daily current affairs record for a specific YYYY-MM-DD date and category, auto-deleted after 5 days unless individual items are pinned.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID."
+        },
+        "date": {
+          "type": "string",
+          "description": "Strict class date in YYYY-MM-DD format."
+        },
+        "category": {
+          "type": "string",
+          "enum": ["rajasthan", "national_international"],
+          "description": "Current affairs category."
+        },
+        "videoId": {
+          "type": "string",
+          "description": "YouTube video ID or source identifier."
+        },
+        "videoUrl": {
+          "type": "string",
+          "description": "Full YouTube class URL."
+        },
+        "items": {
+          "type": "array",
+          "description": "Bounded list (max 50) of 4-line current affairs Q&A maps (id, title, question, answer, detail)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp (FieldValue.serverTimestamp()) used for 5-day retention countdown."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp (FieldValue.serverTimestamp()) when record was last updated."
+        }
+      },
+      "required": ["userId", "date", "category", "videoId", "videoUrl", "items", "createdAt", "updatedAt"]
+    },
+    "PinnedItem": {
+      "title": "PinnedItem",
+      "description": "Permanently pinned current affairs question stored in महत्वपूर्ण संग्रह, exempt from 5-day auto-delete.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID."
+        },
+        "itemId": {
+          "type": "string",
+          "description": "Original Q&A item identifier."
+        },
+        "date": {
+          "type": "string",
+          "description": "Original class date in YYYY-MM-DD format."
+        },
+        "category": {
+          "type": "string",
+          "enum": ["rajasthan", "national_international"],
+          "description": "Current affairs category."
+        },
+        "title": {
+          "type": "string",
+          "description": "Short numbered Hindi title."
+        },
+        "question": {
+          "type": "string",
+          "description": "Question text."
+        },
+        "answer": {
+          "type": "string",
+          "description": "Answer text."
+        },
+        "detail": {
+          "type": "string",
+          "description": "Detailed explanation text."
+        },
+        "videoUrl": {
+          "type": "string",
+          "description": "Optional source YouTube link."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp (FieldValue.serverTimestamp()) when pinned."
+        }
+      },
+      "required": ["userId", "itemId", "date", "category", "title", "question", "answer", "detail", "createdAt"]
+    },
+    "CopyHistoryEntry": {
+      "title": "CopyHistoryEntry",
+      "description": "Clipboard copy-paste log entry retained for 5 days.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID."
+        },
+        "date": {
+          "type": "string",
+          "description": "Associated class date in YYYY-MM-DD format."
+        },
+        "category": {
+          "type": "string",
+          "enum": ["rajasthan", "national_international"],
+          "description": "Associated category."
+        },
+        "preview": {
+          "type": "string",
+          "description": "Short preview snippet of copied text."
+        },
+        "fullText": {
+          "type": "string",
+          "description": "Complete formatted text for 1-tap re-copy."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp (FieldValue.serverTimestamp()) used for 5-day auto-delete."
+        }
+      },
+      "required": ["userId", "date", "category", "preview", "fullText", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/settings/{settingId}": {
+      "schema": { "$ref": "#/entities/UserPreferences" },
+      "description": "Per-user settings document (preferences)."
+    },
+    "/users/{userId}/daily_records/{recordId}": {
+      "schema": { "$ref": "#/entities/DailyRecord" },
+      "description": "Per-user daily current affairs class notes keyed by YYYY-MM-DD_category."
+    },
+    "/users/{userId}/pinned_items/{pinId}": {
+      "schema": { "$ref": "#/entities/PinnedItem" },
+      "description": "Per-user permanently pinned important questions (महत्वपूर्ण संग्रह)."
+    },
+    "/users/{userId}/copy_history/{historyId}": {
+      "schema": { "$ref": "#/entities/CopyHistoryEntry" },
+      "description": "Per-user 5-day clipboard copy-paste history."
+    }
+  }
+}

@@ -1,0 +1,522 @@
+package com.example.ui.screens
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AccountCircle
+import androidx.compose.material.icons.rounded.Bookmark
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.FormatSize
+import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.Logout
+import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.Sync
+import androidx.compose.material.icons.rounded.SystemUpdate
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.example.data.AppBackgroundTheme
+import com.example.data.AppFontSize
+import com.example.data.CopyHistoryEntry
+import com.example.data.PinnedItem
+import com.example.data.SyncAndVersionEngine
+import com.example.data.SyncCheckSummary
+import com.example.data.VersionConfig
+import com.example.ui.DataUiState
+import com.example.ui.components.GlassChipButton
+import com.example.ui.theme.AuroraTop
+import com.example.ui.theme.LocalAppPalette
+import com.example.ui.theme.OceanTop
+import com.example.ui.theme.OledBlack
+import com.example.ui.theme.SlateBgTop
+
+@Composable
+fun SettingsScreen(
+    userDisplayName: String,
+    userEmail: String,
+    backgroundTheme: AppBackgroundTheme,
+    fontSize: AppFontSize,
+    pinnedItemsState: DataUiState<List<PinnedItem>>,
+    copyHistoryState: DataUiState<List<CopyHistoryEntry>>,
+    lastSyncSummary: SyncCheckSummary?,
+    versionConfig: VersionConfig,
+    onSignOut: () -> Unit,
+    onSelectBackground: (AppBackgroundTheme) -> Unit,
+    onSelectFontSize: (AppFontSize) -> Unit,
+    onCopyPinnedItem: (PinnedItem) -> Unit,
+    onUnpinItem: (String) -> Unit,
+    onRecopyHistory: (CopyHistoryEntry) -> Unit,
+    onSyncCheck: () -> Unit,
+    onCheckUpdate: () -> Unit
+) {
+    val palette = LocalAppPalette.current
+    val pinnedItems = (pinnedItemsState as? DataUiState.Success)?.data.orEmpty()
+    val copyHistory = (copyHistoryState as? DataUiState.Success)?.data.orEmpty()
+
+    Box(
+        modifier = Modifier.fillMaxSize(),
+        contentAlignment = Alignment.TopCenter
+    ) {
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .widthIn(max = 680.dp)
+                .statusBarsPadding(),
+            contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 108.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            item(key = "settings_heading") {
+                Text(
+                    text = "सेटिंग्स",
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = palette.textPrimary,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(horizontal = 4.dp)
+                )
+            }
+
+            // 1. Google Account Card
+            item(key = "google_account") {
+                SettingsSectionCard(
+                    title = "Google अकाउंट",
+                    icon = Icons.Rounded.AccountCircle,
+                    iconTint = palette.accentPrimary
+                ) {
+                    Text(
+                        text = if (userEmail.isNotBlank()) "$userDisplayName ($userEmail)" else userDisplayName,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = palette.textSecondary
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    GlassChipButton(
+                        label = "लॉगआउट करें",
+                        icon = Icons.Rounded.Logout,
+                        highlighted = true,
+                        testTag = "google_logout_button",
+                        onClick = onSignOut
+                    )
+                }
+            }
+
+            // 2. 4 Background Themes
+            item(key = "background_theme") {
+                SettingsSectionCard(
+                    title = "बैकग्राउंड और ग्लास थीम",
+                    icon = Icons.Rounded.Palette,
+                    iconTint = palette.accentNational
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        val themes = AppBackgroundTheme.entries
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            ThemeSwatchButton(
+                                theme = themes[0],
+                                swatchColor = OledBlack,
+                                selected = backgroundTheme == themes[0],
+                                onClick = { onSelectBackground(themes[0]) },
+                                modifier = Modifier.weight(1f)
+                            )
+                            ThemeSwatchButton(
+                                theme = themes[1],
+                                swatchColor = OceanTop,
+                                selected = backgroundTheme == themes[1],
+                                onClick = { onSelectBackground(themes[1]) },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            ThemeSwatchButton(
+                                theme = themes[2],
+                                swatchColor = AuroraTop,
+                                selected = backgroundTheme == themes[2],
+                                onClick = { onSelectBackground(themes[2]) },
+                                modifier = Modifier.weight(1f)
+                            )
+                            ThemeSwatchButton(
+                                theme = themes[3],
+                                swatchColor = SlateBgTop,
+                                selected = backgroundTheme == themes[3],
+                                onClick = { onSelectBackground(themes[3]) },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                }
+            }
+
+            // 3. 3 Font Sizes
+            item(key = "font_size") {
+                SettingsSectionCard(
+                    title = "फ़ॉन्ट साइज़ (पढ़ने के लिए)",
+                    icon = Icons.Rounded.FormatSize,
+                    iconTint = palette.accentRajasthan
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        AppFontSize.entries.forEach { option ->
+                            val selected = fontSize == option
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(
+                                        if (selected) palette.accentPrimary.copy(alpha = 0.20f)
+                                        else palette.surfaceElevated
+                                    )
+                                    .border(
+                                        1.dp,
+                                        if (selected) palette.accentPrimary else palette.borderSubtle,
+                                        RoundedCornerShape(12.dp)
+                                    )
+                                    .clickable { onSelectFontSize(option) }
+                                    .testTag("font_size_${option.wireValue}"),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = option.labelHi,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = if (selected) palette.accentPrimary else palette.textPrimary,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 4. Pinned Collection (महत्वपूर्ण संग्रह — exempt from 5-day auto-delete)
+            item(key = "pinned_collection") {
+                SettingsSectionCard(
+                    title = "महत्वपूर्ण संग्रह (Pinned — 5-दिन डिलीट से सुरक्षित)",
+                    icon = Icons.Rounded.Bookmark,
+                    iconTint = palette.accentRajasthan
+                ) {
+                    if (pinnedItems.isEmpty()) {
+                        Text(
+                            text = "कोई पिन किया हुआ प्रश्न नहीं है। मुख्य मेनू में किसी भी प्रश्न पर '☆ पिन करें' दबाएं।",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = palette.textMuted
+                        )
+                    } else {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            pinnedItems.forEach { pin ->
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = palette.surfaceElevated,
+                                    border = BorderStroke(1.dp, palette.borderSubtle)
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(12.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.Top
+                                    ) {
+                                        Column(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .padding(end = 8.dp),
+                                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            Text(
+                                                text = "${pin.title} (${pin.date})",
+                                                style = MaterialTheme.typography.labelLarge,
+                                                color = palette.textPrimary,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                            Text(
+                                                text = "उत्तर: ${pin.answer}",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = palette.answerGreen,
+                                                fontWeight = FontWeight.SemiBold
+                                            )
+                                            if (pin.detail.isNotBlank()) {
+                                                Text(
+                                                    text = pin.detail,
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = palette.textSecondary,
+                                                    maxLines = 3,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                        }
+                                        Column(horizontalAlignment = Alignment.End) {
+                                            IconButton(
+                                                onClick = { onCopyPinnedItem(pin) },
+                                                modifier = Modifier.size(36.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.ContentCopy,
+                                                    contentDescription = "कॉपी करें",
+                                                    tint = palette.accentPrimary,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                            }
+                                            IconButton(
+                                                onClick = { onUnpinItem(pin.id) },
+                                                modifier = Modifier.size(36.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.DeleteOutline,
+                                                    contentDescription = "पिन हटाएं",
+                                                    tint = palette.textMuted,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 5. 5-Day Copy-Paste History
+            item(key = "copy_history") {
+                SettingsSectionCard(
+                    title = "कॉपी-पेस्ट हिस्ट्री (केवल 5 दिन सुरक्षित)",
+                    icon = Icons.Rounded.History,
+                    iconTint = palette.accentNational
+                ) {
+                    if (copyHistory.isEmpty()) {
+                        Text(
+                            text = "पिछले 5 दिनों की कोई कॉपी-पेस्ट हिस्ट्री नहीं है।",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = palette.textMuted
+                        )
+                    } else {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            copyHistory.take(15).forEach { entry ->
+                                val countdown = SyncAndVersionEngine.getRemainingDaysLabel(
+                                    entry.createdAt?.toDate()?.time
+                                )
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = palette.surfaceElevated,
+                                    border = BorderStroke(1.dp, palette.borderSubtle)
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(10.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .padding(end = 8.dp)
+                                        ) {
+                                            Text(
+                                                text = "${entry.date} • $countdown",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = palette.accentRajasthan,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                            Spacer(modifier = Modifier.height(2.dp))
+                                            Text(
+                                                text = entry.preview,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = palette.textSecondary,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        GlassChipButton(
+                                            label = "कॉपी",
+                                            highlighted = false,
+                                            onClick = { onRecopyHistory(entry) }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 6. 7:00 PM IST Auto-Sync Filter Status
+            item(key = "sync_rules") {
+                SettingsSectionCard(
+                    title = "7:00 PM IST ऑटो-सिंक फ़िल्टर नियम",
+                    icon = Icons.Rounded.Sync,
+                    iconTint = palette.accentPrimary
+                ) {
+                    Text(
+                        text = "• केवल पूर्ण दैनिक करंट अफेयर्स क्लास सिंक होती है\n• लाइव स्ट्रीम, अपकमिंग रिमाइंडर और रविवार/मैराथन वीडियो स्किप होते हैं\n• सख्त उसी तारीख का मिलान (छुट्टी वाले दिन तारीख खाली रहेगी)",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = palette.textSecondary
+                    )
+                    if (lastSyncSummary != null) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            text = "अंतिम जांच (${lastSyncSummary.checkedAtIstLabel}): ${lastSyncSummary.statusMessageHi}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = palette.accentPrimary
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(10.dp))
+                    GlassChipButton(
+                        label = "अभी सिंक चेक करें",
+                        icon = Icons.Rounded.Sync,
+                        highlighted = false,
+                        testTag = "settings_sync_now_button",
+                        onClick = onSyncCheck
+                    )
+                }
+            }
+
+            // 7. App Version & Update Check
+            item(key = "app_update") {
+                SettingsSectionCard(
+                    title = "ऐप अपडेट",
+                    icon = Icons.Rounded.SystemUpdate,
+                    iconTint = palette.accentPrimary
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "वर्तमान वर्ज़न: v${versionConfig.currentVersion}",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = palette.textSecondary
+                        )
+                        GlassChipButton(
+                            label = "अपडेट जांचें",
+                            highlighted = true,
+                            testTag = "check_update_button",
+                            onClick = onCheckUpdate
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsSectionCard(
+    title: String,
+    icon: ImageVector,
+    iconTint: Color,
+    content: @Composable () -> Unit
+) {
+    val palette = LocalAppPalette.current
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(20.dp),
+        color = palette.surfaceCard,
+        border = BorderStroke(1.dp, palette.borderSubtle)
+    ) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.padding(bottom = 12.dp)
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = iconTint,
+                    modifier = Modifier.size(20.dp)
+                )
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = palette.textPrimary,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+            content()
+        }
+    }
+}
+
+@Composable
+private fun ThemeSwatchButton(
+    theme: AppBackgroundTheme,
+    swatchColor: Color,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val palette = LocalAppPalette.current
+    Row(
+        modifier = modifier
+            .height(50.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(
+                if (selected) palette.accentPrimary.copy(alpha = 0.20f) else palette.surfaceElevated
+            )
+            .border(
+                1.dp,
+                if (selected) palette.accentPrimary else palette.borderSubtle,
+                RoundedCornerShape(14.dp)
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp)
+            .testTag("theme_option_${theme.wireValue}"),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Start
+    ) {
+        Box(
+            modifier = Modifier
+                .size(18.dp)
+                .clip(CircleShape)
+                .background(swatchColor)
+                .border(1.dp, palette.textMuted.copy(alpha = 0.5f), CircleShape)
+        )
+        Spacer(modifier = Modifier.width(8.dp))
+        Text(
+            text = theme.displayLabel,
+            style = MaterialTheme.typography.labelMedium,
+            color = if (selected) palette.accentPrimary else palette.textPrimary,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}

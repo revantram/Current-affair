@@ -1,0 +1,165 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Reusable hardened security helpers
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidDateString(val) {
+      return val is string && val.size() == 10 && val.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
+    }
+
+    function isValidCategory(val) {
+      return val is string && (val == 'rajasthan' || val == 'national_international');
+    }
+
+    function isValidTimestamp(val) {
+      return val is timestamp && val <= request.time;
+    }
+
+    // Entity 1: UserPreferences validation
+    function isValidUserPreferences(data) {
+      return data.userId is string && data.userId == request.auth.uid &&
+             data.backgroundTheme is string &&
+             (data.backgroundTheme == 'oled' || data.backgroundTheme == 'ocean' || data.backgroundTheme == 'aurora' || data.backgroundTheme == 'slate') &&
+             data.fontSize is string &&
+             (data.fontSize == 'small' || data.fontSize == 'medium' || data.fontSize == 'large') &&
+             (!('lastSyncDate' in data) || (data.lastSyncDate is string && data.lastSyncDate.size() <= 20)) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    // Entity 2: DailyRecord validation
+    function isValidDailyRecord(data) {
+      return data.userId is string && data.userId == request.auth.uid &&
+             isValidDateString(data.date) &&
+             isValidCategory(data.category) &&
+             data.videoId is string && data.videoId.size() >= 1 && data.videoId.size() <= 200 &&
+             data.videoUrl is string && data.videoUrl.size() >= 1 && data.videoUrl.size() <= 500 &&
+             data.items is list && data.items.size() <= 50 &&
+             (data.items.size() == 0 || data.items[0] is map) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    // Entity 3: PinnedItem validation
+    function isValidPinnedItem(data) {
+      return data.userId is string && data.userId == request.auth.uid &&
+             data.itemId is string && data.itemId.size() >= 1 && data.itemId.size() <= 128 &&
+             isValidDateString(data.date) &&
+             isValidCategory(data.category) &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 300 &&
+             data.question is string && data.question.size() >= 1 && data.question.size() <= 1000 &&
+             data.answer is string && data.answer.size() >= 1 && data.answer.size() <= 500 &&
+             data.detail is string && data.detail.size() <= 4000 &&
+             (!('videoUrl' in data) || (data.videoUrl is string && data.videoUrl.size() <= 500)) &&
+             isValidTimestamp(data.createdAt);
+    }
+
+    // Entity 4: CopyHistoryEntry validation
+    function isValidCopyHistoryEntry(data) {
+      return data.userId is string && data.userId == request.auth.uid &&
+             isValidDateString(data.date) &&
+             isValidCategory(data.category) &&
+             data.preview is string && data.preview.size() >= 1 && data.preview.size() <= 200 &&
+             data.fullText is string && data.fullText.size() >= 1 && data.fullText.size() <= 20000 &&
+             isValidTimestamp(data.createdAt);
+    }
+
+    match /users/{userId} {
+      // User Settings subcollection
+      match /settings/{settingId} {
+        allow list: if isOwner(userId);
+        allow get: if isOwner(userId) && isValidId(settingId);
+        allow create: if isOwner(userId) &&
+                         isValidId(settingId) &&
+                         incoming().keys().hasAll(['userId', 'backgroundTheme', 'fontSize', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'backgroundTheme', 'fontSize', 'lastSyncDate', 'createdAt', 'updatedAt']) &&
+                         isValidUserPreferences(incoming());
+        allow update: if isOwner(userId) &&
+                         isValidId(settingId) &&
+                         isValidUserPreferences(incoming()) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['backgroundTheme', 'fontSize', 'lastSyncDate', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(settingId);
+      }
+
+      // Daily Current Affairs Records subcollection (5-day auto-retention)
+      match /daily_records/{recordId} {
+        allow list: if isOwner(userId);
+        allow get: if isOwner(userId) && isValidId(recordId);
+        allow create: if isOwner(userId) &&
+                         isValidId(recordId) &&
+                         incoming().keys().hasAll(['userId', 'date', 'category', 'videoId', 'videoUrl', 'items', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'date', 'category', 'videoId', 'videoUrl', 'items', 'createdAt', 'updatedAt']) &&
+                         isValidDailyRecord(incoming());
+        allow update: if isOwner(userId) &&
+                         isValidId(recordId) &&
+                         isValidDailyRecord(incoming()) &&
+                         incoming().userId == existing().userId &&
+                         incoming().date == existing().date &&
+                         incoming().category == existing().category &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['videoId', 'videoUrl', 'items', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(recordId);
+      }
+
+      // Permanently Pinned Questions subcollection (महत्वपूर्ण संग्रह)
+      match /pinned_items/{pinId} {
+        allow list: if isOwner(userId);
+        allow get: if isOwner(userId) && isValidId(pinId);
+        allow create: if isOwner(userId) &&
+                         isValidId(pinId) &&
+                         incoming().keys().hasAll(['userId', 'itemId', 'date', 'category', 'title', 'question', 'answer', 'detail', 'createdAt']) &&
+                         incoming().keys().hasOnly(['userId', 'itemId', 'date', 'category', 'title', 'question', 'answer', 'detail', 'videoUrl', 'createdAt']) &&
+                         isValidPinnedItem(incoming());
+        allow update: if isOwner(userId) &&
+                         isValidId(pinId) &&
+                         isValidPinnedItem(incoming()) &&
+                         incoming().userId == existing().userId &&
+                         incoming().itemId == existing().itemId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['title', 'question', 'answer', 'detail', 'videoUrl']);
+        allow delete: if isOwner(userId) && isValidId(pinId);
+      }
+
+      // Clipboard Copy-Paste History subcollection (5-day auto-retention)
+      match /copy_history/{historyId} {
+        allow list: if isOwner(userId);
+        allow get: if isOwner(userId) && isValidId(historyId);
+        allow create: if isOwner(userId) &&
+                         isValidId(historyId) &&
+                         incoming().keys().hasAll(['userId', 'date', 'category', 'preview', 'fullText', 'createdAt']) &&
+                         incoming().keys().hasOnly(['userId', 'date', 'category', 'preview', 'fullText', 'createdAt']) &&
+                         isValidCopyHistoryEntry(incoming());
+        allow update: if false;
+        allow delete: if isOwner(userId) && isValidId(historyId);
+      }
+    }
+  }
+}

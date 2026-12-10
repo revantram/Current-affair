@@ -1,0 +1,6 @@
+{
+  "name": "करंट अफेयर",
+  "description": "राजस्थान तथा राष्ट्रीय एवं अंतर्राष्ट्रीय करंट अफेयर्स स्टडी ऐप — डुअल-डॉट कैलेंडर, 5-दिन ऑटो-डिलीट, पिनिंग, 7 PM IST सिंक फ़िल्टर और Google सिंक।",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
