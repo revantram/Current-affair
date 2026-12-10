@@ -280,6 +280,13 @@ class CurrentAffairsViewModel(
                 if (manual) {
                     showToast(summary.statusMessageHi)
                 }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Daily sync check failed safely", e)
+                if (manual) {
+                    showToast("सिंक जांच में त्रुटि आई, कृपया पुनः प्रयास करें")
+                }
             } finally {
                 _isSyncing.value = false
             }

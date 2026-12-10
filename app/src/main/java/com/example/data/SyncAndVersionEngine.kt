@@ -75,7 +75,7 @@ object SyncAndVersionEngine {
     }
 
     fun currentIstTimeLabel(nowMillis: Long = System.currentTimeMillis()): String {
-        val sdf = SimpleDateFormat("hh:mm a IST", Locale.US)
+        val sdf = SimpleDateFormat("hh:mm a 'IST'", Locale.US)
         sdf.timeZone = TimeZone.getTimeZone("Asia/Kolkata")
         return sdf.format(Date(nowMillis))
     }
