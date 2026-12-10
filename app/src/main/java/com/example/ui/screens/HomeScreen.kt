@@ -1,7 +1,6 @@
 package com.example.ui.screens
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,7 +20,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.EventBusy
-import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -31,8 +29,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -53,7 +49,6 @@ import com.example.ui.theme.LocalAppPalette
 
 @Composable
 fun HomeScreen(
-    userDisplayName: String,
     selectedCategory: CurrentAffairCategory,
     selectedDate: String,
     calYear: Int,
@@ -62,7 +57,6 @@ fun HomeScreen(
     pinnedItemsState: DataUiState<List<PinnedItem>>,
     isSyncing: Boolean,
     aiRevisionState: AiRevisionState,
-    onOpenSettings: () -> Unit,
     onSelectCategory: (CurrentAffairCategory) -> Unit,
     onSyncCheck: () -> Unit,
     onOpenPasteModal: () -> Unit,
@@ -121,60 +115,24 @@ fun HomeScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Text(
-                            text = "करंट अफेयर",
-                            style = MaterialTheme.typography.headlineSmall,
-                            color = palette.textPrimary,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Surface(
-                            shape = RoundedCornerShape(999.dp),
-                            color = palette.accentPrimary.copy(alpha = 0.16f),
-                            border = BorderStroke(1.dp, palette.accentPrimary.copy(alpha = 0.34f))
-                        ) {
-                            Text(
-                                text = "7:00 PM ऑटो-सिंक",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = palette.accentPrimary,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
-                            )
-                        }
-                    }
-
+                    Text(
+                        text = "करंट अफेयर",
+                        style = MaterialTheme.typography.headlineSmall,
+                        color = palette.textPrimary,
+                        fontWeight = FontWeight.Bold
+                    )
                     Surface(
                         shape = RoundedCornerShape(999.dp),
-                        color = palette.surfaceCard,
-                        border = BorderStroke(1.dp, palette.borderSubtle),
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(999.dp))
-                            .clickable(onClick = onOpenSettings)
-                            .testTag("header_user_chip")
+                        color = palette.accentPrimary.copy(alpha = 0.16f),
+                        border = BorderStroke(1.dp, palette.accentPrimary.copy(alpha = 0.34f))
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Person,
-                                contentDescription = "प्रोफ़ाइल",
-                                tint = palette.accentPrimary,
-                                modifier = Modifier.size(15.dp)
-                            )
-                            Text(
-                                text = userDisplayName.ifBlank { "Google लॉगिन" },
-                                style = MaterialTheme.typography.labelSmall,
-                                color = palette.textSecondary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.widthIn(max = 110.dp)
-                            )
-                        }
+                        Text(
+                            text = "7:00 PM ऑटो-सिंक",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = palette.accentPrimary,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                        )
                     }
                 }
             }

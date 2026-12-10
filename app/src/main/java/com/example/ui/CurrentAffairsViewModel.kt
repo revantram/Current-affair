@@ -18,7 +18,6 @@ import com.example.data.SeedData
 import com.example.data.SyncAndVersionEngine
 import com.example.data.SyncCheckSummary
 import com.example.data.VersionConfig
-import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -59,8 +58,7 @@ class CurrentAffairsViewModel(
     private val repository: CurrentAffairsRepository,
     private val localPrefs: LocalPreferencesStore,
     private val aiService: CurrentAffairsAiService,
-    private val versionConfig: VersionConfig,
-    private val currentUserId: String
+    private val versionConfig: VersionConfig
 ) : ViewModel() {
 
     private val _activeTab = MutableStateFlow(BottomNavTab.HOME)
@@ -111,19 +109,15 @@ class CurrentAffairsViewModel(
     val aiRevisionState: StateFlow<AiRevisionState> = _aiRevisionState.asStateFlow()
 
     val dailyRecordsState: StateFlow<DataUiState<List<DailyRecord>>> =
-        repository.observeDailyRecords(currentUserId)
+        repository.observeDailyRecords()
             .map<List<DailyRecord>, DataUiState<List<DailyRecord>>> { records ->
                 cleanupExpiredRecordsAsync(records)
                 DataUiState.Success(records)
             }
             .catch { error ->
-                val firestoreError = generateSequence(error) { it.cause }
-                    .filterIsInstance<FirebaseFirestoreException>()
-                    .firstOrNull()
-                if (firestoreError == null && error is CancellationException) throw error
-                val rootError = firestoreError ?: error
-                Log.w(TAG, "Error observing daily records", rootError)
-                emit(DataUiState.Error(rootError.message ?: "डेटा लोड करने में समस्या आई"))
+                if (error is CancellationException) throw error
+                Log.w(TAG, "Error observing daily records", error)
+                emit(DataUiState.Error(error.message ?: "डेटा लोड करने में समस्या आई"))
             }
             .stateIn(
                 scope = viewModelScope,
@@ -132,16 +126,12 @@ class CurrentAffairsViewModel(
             )
 
     val pinnedItemsState: StateFlow<DataUiState<List<PinnedItem>>> =
-        repository.observePinnedItems(currentUserId)
+        repository.observePinnedItems()
             .map<List<PinnedItem>, DataUiState<List<PinnedItem>>> { DataUiState.Success(it) }
             .catch { error ->
-                val firestoreError = generateSequence(error) { it.cause }
-                    .filterIsInstance<FirebaseFirestoreException>()
-                    .firstOrNull()
-                if (firestoreError == null && error is CancellationException) throw error
-                val rootError = firestoreError ?: error
-                Log.w(TAG, "Error observing pinned items", rootError)
-                emit(DataUiState.Error(rootError.message ?: "पिन संग्रह लोड नहीं हो सका"))
+                if (error is CancellationException) throw error
+                Log.w(TAG, "Error observing pinned items", error)
+                emit(DataUiState.Error(error.message ?: "पिन संग्रह लोड नहीं हो सका"))
             }
             .stateIn(
                 scope = viewModelScope,
@@ -150,19 +140,15 @@ class CurrentAffairsViewModel(
             )
 
     val copyHistoryState: StateFlow<DataUiState<List<CopyHistoryEntry>>> =
-        repository.observeCopyHistory(currentUserId)
+        repository.observeCopyHistory()
             .map<List<CopyHistoryEntry>, DataUiState<List<CopyHistoryEntry>>> { entries ->
                 cleanupExpiredHistoryAsync(entries)
                 DataUiState.Success(entries)
             }
             .catch { error ->
-                val firestoreError = generateSequence(error) { it.cause }
-                    .filterIsInstance<FirebaseFirestoreException>()
-                    .firstOrNull()
-                if (firestoreError == null && error is CancellationException) throw error
-                val rootError = firestoreError ?: error
-                Log.w(TAG, "Error observing copy history", rootError)
-                emit(DataUiState.Error(rootError.message ?: "हिस्ट्री लोड नहीं हो सकी"))
+                if (error is CancellationException) throw error
+                Log.w(TAG, "Error observing copy history", error)
+                emit(DataUiState.Error(error.message ?: "हिस्ट्री लोड नहीं हो सकी"))
             }
             .stateIn(
                 scope = viewModelScope,
@@ -173,53 +159,28 @@ class CurrentAffairsViewModel(
     private var cleanedIds = mutableSetOf<String>()
 
     init {
-        // Observe local theme/font preferences immediately
         viewModelScope.launch {
             localPrefs.backgroundTheme.collect { _backgroundTheme.value = it }
         }
         viewModelScope.launch {
             localPrefs.fontSize.collect { _fontSize.value = it }
         }
-        // Sync cloud preferences
         viewModelScope.launch {
-            repository.observePreferences(currentUserId)
-                .catch { error ->
-                    val firestoreError = generateSequence(error) { it.cause }
-                        .filterIsInstance<FirebaseFirestoreException>()
-                        .firstOrNull()
-                    if (firestoreError == null && error is CancellationException) throw error
-                    Log.w(TAG, "Error observing preferences", firestoreError ?: error)
-                }
-                .collect { prefs ->
-                    if (prefs != null) {
-                        val theme = prefs.themeEnum()
-                        val font = prefs.fontEnum()
-                        _backgroundTheme.value = theme
-                        _fontSize.value = font
-                        localPrefs.saveBackgroundTheme(theme)
-                        localPrefs.saveFontSize(font)
-                    }
-                }
+            repository.seedInitial10DecIfMissing()
         }
-        // Seed initial 10 December 2026 Rajasthan Current Affairs class if missing
-        viewModelScope.launch {
-            repository.seedInitial10DecIfMissing(currentUserId)
-        }
-        // Run background 7:00 PM IST daily sync check if past 7 PM
         runDailySyncCheck(manual = false)
     }
 
     private fun cleanupExpiredRecordsAsync(records: List<DailyRecord>) {
         val now = System.currentTimeMillis()
         val expired = records.filter { rec ->
-            val createdMs = rec.createdAt?.toDate()?.time
-            createdMs != null && (now - createdMs > FIVE_DAYS_MILLIS) && rec.id !in cleanedIds
+            (now - rec.createdAtMillis > FIVE_DAYS_MILLIS) && rec.id !in cleanedIds
         }
         if (expired.isNotEmpty()) {
             viewModelScope.launch {
                 expired.forEach { rec ->
                     cleanedIds.add(rec.id)
-                    repository.deleteDailyRecord(currentUserId, rec.id)
+                    repository.deleteDailyRecord(rec.id)
                 }
             }
         }
@@ -228,14 +189,13 @@ class CurrentAffairsViewModel(
     private fun cleanupExpiredHistoryAsync(entries: List<CopyHistoryEntry>) {
         val now = System.currentTimeMillis()
         val expired = entries.filter { item ->
-            val createdMs = item.createdAt?.toDate()?.time
-            createdMs != null && (now - createdMs > FIVE_DAYS_MILLIS) && item.id !in cleanedIds
+            (now - item.createdAtMillis > FIVE_DAYS_MILLIS) && item.id !in cleanedIds
         }
         if (expired.isNotEmpty()) {
             viewModelScope.launch {
                 expired.forEach { entry ->
                     cleanedIds.add(entry.id)
-                    repository.deleteCopyHistory(currentUserId, entry.id)
+                    repository.deleteCopyHistory(entry.id)
                 }
             }
         }
@@ -298,11 +258,6 @@ class CurrentAffairsViewModel(
         _backgroundTheme.value = theme
         viewModelScope.launch {
             localPrefs.saveBackgroundTheme(theme)
-            repository.savePreferences(
-                userId = currentUserId,
-                backgroundTheme = theme,
-                fontSize = _fontSize.value
-            )
         }
     }
 
@@ -310,11 +265,6 @@ class CurrentAffairsViewModel(
         _fontSize.value = fontSize
         viewModelScope.launch {
             localPrefs.saveFontSize(fontSize)
-            repository.savePreferences(
-                userId = currentUserId,
-                backgroundTheme = _backgroundTheme.value,
-                fontSize = fontSize
-            )
         }
     }
 
@@ -354,7 +304,6 @@ class CurrentAffairsViewModel(
 
         viewModelScope.launch {
             val res = repository.saveDailyRecord(
-                userId = currentUserId,
                 date = date,
                 category = category,
                 videoId = videoId,
@@ -363,7 +312,6 @@ class CurrentAffairsViewModel(
             )
             if (res.isSuccess) {
                 repository.addCopyHistory(
-                    userId = currentUserId,
                     date = date,
                     category = category,
                     fullText = "$trimmedUrl\n\n$trimmedNotes"
@@ -381,10 +329,10 @@ class CurrentAffairsViewModel(
         val existing = currentPins.firstOrNull { it.itemId == item.id || it.id == item.id }
         viewModelScope.launch {
             if (existing != null) {
-                val res = repository.unpinItem(currentUserId, existing.id)
+                val res = repository.unpinItem(existing.id)
                 if (res.isSuccess) showToast("महत्वपूर्ण संग्रह से हटाया गया")
             } else {
-                val res = repository.pinItem(currentUserId, item, date, category, videoUrl)
+                val res = repository.pinItem(item, date, category, videoUrl)
                 if (res.isSuccess) showToast("पिन किया गया (5-दिन डिलीट से सुरक्षित)")
             }
         }
@@ -392,7 +340,7 @@ class CurrentAffairsViewModel(
 
     fun unpinById(pinDocId: String) {
         viewModelScope.launch {
-            val res = repository.unpinItem(currentUserId, pinDocId)
+            val res = repository.unpinItem(pinDocId)
             if (res.isSuccess) showToast("महत्वपूर्ण संग्रह से हटाया गया")
         }
     }
@@ -406,7 +354,6 @@ class CurrentAffairsViewModel(
         showToast(toastMsg)
         viewModelScope.launch {
             repository.addCopyHistory(
-                userId = currentUserId,
                 date = date,
                 category = category,
                 fullText = text

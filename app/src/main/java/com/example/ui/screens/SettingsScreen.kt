@@ -22,13 +22,11 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.FormatSize
 import androidx.compose.material.icons.rounded.History
-import androidx.compose.material.icons.rounded.Logout
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.SystemUpdate
@@ -64,15 +62,12 @@ import com.example.ui.theme.SlateBgTop
 
 @Composable
 fun SettingsScreen(
-    userDisplayName: String,
-    userEmail: String,
     backgroundTheme: AppBackgroundTheme,
     fontSize: AppFontSize,
     pinnedItemsState: DataUiState<List<PinnedItem>>,
     copyHistoryState: DataUiState<List<CopyHistoryEntry>>,
     lastSyncSummary: SyncCheckSummary?,
     versionConfig: VersionConfig,
-    onSignOut: () -> Unit,
     onSelectBackground: (AppBackgroundTheme) -> Unit,
     onSelectFontSize: (AppFontSize) -> Unit,
     onCopyPinnedItem: (PinnedItem) -> Unit,
@@ -107,30 +102,7 @@ fun SettingsScreen(
                 )
             }
 
-            // 1. Google Account Card
-            item(key = "google_account") {
-                SettingsSectionCard(
-                    title = "Google अकाउंट",
-                    icon = Icons.Rounded.AccountCircle,
-                    iconTint = palette.accentPrimary
-                ) {
-                    Text(
-                        text = if (userEmail.isNotBlank()) "$userDisplayName ($userEmail)" else userDisplayName,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = palette.textSecondary
-                    )
-                    Spacer(modifier = Modifier.height(10.dp))
-                    GlassChipButton(
-                        label = "लॉगआउट करें",
-                        icon = Icons.Rounded.Logout,
-                        highlighted = true,
-                        testTag = "google_logout_button",
-                        onClick = onSignOut
-                    )
-                }
-            }
-
-            // 2. 4 Background Themes
+            // 1. 4 Background Themes
             item(key = "background_theme") {
                 SettingsSectionCard(
                     title = "बैकग्राउंड और ग्लास थीम",
@@ -329,7 +301,7 @@ fun SettingsScreen(
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             copyHistory.take(15).forEach { entry ->
                                 val countdown = SyncAndVersionEngine.getRemainingDaysLabel(
-                                    entry.createdAt?.toDate()?.time
+                                    entry.createdAtMillis
                                 )
                                 Surface(
                                     shape = RoundedCornerShape(14.dp),

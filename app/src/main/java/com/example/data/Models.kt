@@ -1,10 +1,5 @@
 package com.example.data
 
-import androidx.annotation.Keep
-import com.google.firebase.Timestamp
-import com.google.firebase.firestore.DocumentId
-import com.google.firebase.firestore.IgnoreExtraProperties
-import com.google.firebase.firestore.ServerTimestamp
 import com.squareup.moshi.JsonClass
 
 enum class CurrentAffairCategory(
@@ -55,45 +50,30 @@ enum class AppFontSize(val wireValue: String, val labelHi: String, val scaleFact
     }
 }
 
-@Keep
-@IgnoreExtraProperties
+@JsonClass(generateAdapter = true)
 data class QaItem(
     val id: String = "",
     val title: String = "",
     val question: String = "",
     val answer: String = "",
     val detail: String = ""
-) {
-    fun toFirestoreMap(): Map<String, Any> = mapOf(
-        "id" to id.take(128),
-        "title" to title.take(300),
-        "question" to question.take(1000),
-        "answer" to answer.take(500),
-        "detail" to detail.take(4000)
-    )
-}
+)
 
-@Keep
-@IgnoreExtraProperties
 data class DailyRecord(
-    @DocumentId val id: String = "",
-    val userId: String = "",
+    val id: String = "",
     val date: String = "",
     val category: String = CurrentAffairCategory.RAJASTHAN.wireValue,
     val videoId: String = "",
     val videoUrl: String = "",
     val items: List<QaItem> = emptyList(),
-    @ServerTimestamp val createdAt: Timestamp? = null,
-    @ServerTimestamp val updatedAt: Timestamp? = null
+    val createdAtMillis: Long = System.currentTimeMillis(),
+    val updatedAtMillis: Long = System.currentTimeMillis()
 ) {
     fun categoryEnum(): CurrentAffairCategory = CurrentAffairCategory.fromWire(category)
 }
 
-@Keep
-@IgnoreExtraProperties
 data class PinnedItem(
-    @DocumentId val id: String = "",
-    val userId: String = "",
+    val id: String = "",
     val itemId: String = "",
     val date: String = "",
     val category: String = CurrentAffairCategory.RAJASTHAN.wireValue,
@@ -102,35 +82,17 @@ data class PinnedItem(
     val answer: String = "",
     val detail: String = "",
     val videoUrl: String = "",
-    @ServerTimestamp val createdAt: Timestamp? = null
+    val createdAtMillis: Long = System.currentTimeMillis()
 )
 
-@Keep
-@IgnoreExtraProperties
 data class CopyHistoryEntry(
-    @DocumentId val id: String = "",
-    val userId: String = "",
+    val id: String = "",
     val date: String = "",
     val category: String = CurrentAffairCategory.RAJASTHAN.wireValue,
     val preview: String = "",
     val fullText: String = "",
-    @ServerTimestamp val createdAt: Timestamp? = null
+    val createdAtMillis: Long = System.currentTimeMillis()
 )
-
-@Keep
-@IgnoreExtraProperties
-data class UserPreferences(
-    @DocumentId val id: String = "",
-    val userId: String = "",
-    val backgroundTheme: String = AppBackgroundTheme.OLED.wireValue,
-    val fontSize: String = AppFontSize.MEDIUM.wireValue,
-    val lastSyncDate: String? = null,
-    @ServerTimestamp val createdAt: Timestamp? = null,
-    @ServerTimestamp val updatedAt: Timestamp? = null
-) {
-    fun themeEnum(): AppBackgroundTheme = AppBackgroundTheme.fromWire(backgroundTheme)
-    fun fontEnum(): AppFontSize = AppFontSize.fromWire(fontSize)
-}
 
 @JsonClass(generateAdapter = true)
 data class VersionConfig(

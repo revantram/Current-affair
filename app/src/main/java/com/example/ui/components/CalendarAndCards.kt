@@ -401,7 +401,7 @@ fun DateMetaAndShareCard(
 ) {
     val palette = LocalAppPalette.current
     val remainingLabel = SyncAndVersionEngine.getRemainingDaysLabel(
-        record.createdAt?.toDate()?.time
+        record.createdAtMillis
     )
 
     Surface(

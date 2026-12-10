@@ -26,15 +26,11 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.credentials.CredentialManager
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -42,17 +38,12 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.ai.CurrentAffairsAiService
 import com.example.ai.configureAppCheck
-import com.example.data.AppBackgroundTheme
-import com.example.data.AppFontSize
 import com.example.data.CurrentAffairCategory
 import com.example.data.CurrentAffairsRepository
 import com.example.data.LocalPreferencesStore
 import com.example.data.SyncAndVersionEngine
 import com.example.ui.BottomNavTab
 import com.example.ui.CurrentAffairsViewModel
-import com.example.ui.auth.AuthScreen
-import com.example.ui.auth.authStateFlow
-import com.example.ui.auth.signOutGoogle
 import com.example.ui.components.CleanUpdateDialog
 import com.example.ui.components.LiquidGlassBottomNavBar
 import com.example.ui.components.ManualPasteDialog
@@ -60,70 +51,38 @@ import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.theme.CurrentAffairTheme
 import com.example.ui.theme.LocalAppPalette
-import com.google.firebase.Firebase
-import com.google.firebase.auth.FirebaseUser
-import com.google.firebase.auth.auth
-import com.google.firebase.firestore.FirebaseFirestore
 import kotlinx.coroutines.delay
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        // STEP 1: Configure Firebase App Check with launch intent before any UI or Firebase calls
+        // STEP 1: Configure Firebase App Check with launch intent before any UI or AI calls
         configureAppCheck(this, intent)
 
         enableEdgeToEdge()
 
         setContent {
-            CurrentAffairRootApp()
+            CurrentAffairShell()
         }
     }
 }
 
 @Composable
-private fun CurrentAffairRootApp() {
+private fun CurrentAffairShell() {
     val context = LocalContext.current
-    val localPrefs = remember(context) { LocalPreferencesStore(context.applicationContext) }
-    val localBg by localPrefs.backgroundTheme.collectAsStateWithLifecycle(initialValue = AppBackgroundTheme.OLED)
-    val localFont by localPrefs.fontSize.collectAsStateWithLifecycle(initialValue = AppFontSize.MEDIUM)
-
-    val auth = Firebase.auth
-    val currentUser by auth.authStateFlow().collectAsStateWithLifecycle(initialValue = auth.currentUser)
-    val user = currentUser
-
-    if (user == null) {
-        CurrentAffairTheme(backgroundTheme = localBg, fontSize = localFont) {
-            AuthScreen(onAuthSuccess = { /* AuthStateListener updates currentUser reactively */ })
-        }
-    } else {
-        key(user.uid) {
-            AuthenticatedCurrentAffairShell(user = user)
-        }
-    }
-}
-
-@Composable
-private fun AuthenticatedCurrentAffairShell(user: FirebaseUser) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val credentialManager = remember(context) { CredentialManager.create(context) }
 
     val viewModel: CurrentAffairsViewModel = viewModel(
-        key = user.uid,
         factory = viewModelFactory {
             initializer {
                 val app = checkNotNull(this[APPLICATION_KEY]) {
                     "APPLICATION_KEY missing from CreationExtras"
                 }
-                val databaseId = app.getString(R.string.firestore_database_id)
-                val db = FirebaseFirestore.getInstance(databaseId)
                 CurrentAffairsViewModel(
-                    repository = CurrentAffairsRepository(db),
+                    repository = CurrentAffairsRepository(app),
                     localPrefs = LocalPreferencesStore(app),
                     aiService = CurrentAffairsAiService(),
-                    versionConfig = SyncAndVersionEngine.loadBundledVersionConfig(app),
-                    currentUserId = user.uid
+                    versionConfig = SyncAndVersionEngine.loadBundledVersionConfig(app)
                 )
             }
         }
@@ -165,8 +124,6 @@ private fun AuthenticatedCurrentAffairShell(user: FirebaseUser) {
         fontSize = fontSize
     ) {
         val palette = LocalAppPalette.current
-        val displayName = user.displayName.orEmpty().ifBlank { "अभ्यर्थी" }
-        val email = user.email.orEmpty()
 
         Box(
             modifier = Modifier
@@ -176,7 +133,6 @@ private fun AuthenticatedCurrentAffairShell(user: FirebaseUser) {
             when (activeTab) {
                 BottomNavTab.HOME -> {
                     HomeScreen(
-                        userDisplayName = displayName,
                         selectedCategory = selectedCategory,
                         selectedDate = selectedDate,
                         calYear = calYear,
@@ -185,7 +141,6 @@ private fun AuthenticatedCurrentAffairShell(user: FirebaseUser) {
                         pinnedItemsState = pinnedItemsState,
                         isSyncing = isSyncing,
                         aiRevisionState = aiRevisionState,
-                        onOpenSettings = { viewModel.selectTab(BottomNavTab.SETTINGS) },
                         onSelectCategory = viewModel::selectCategory,
                         onSyncCheck = { viewModel.runDailySyncCheck(manual = true) },
                         onOpenPasteModal = viewModel::openPasteModal,
@@ -273,20 +228,12 @@ private fun AuthenticatedCurrentAffairShell(user: FirebaseUser) {
 
                 BottomNavTab.SETTINGS -> {
                     SettingsScreen(
-                        userDisplayName = displayName,
-                        userEmail = email,
                         backgroundTheme = backgroundTheme,
                         fontSize = fontSize,
                         pinnedItemsState = pinnedItemsState,
                         copyHistoryState = copyHistoryState,
                         lastSyncSummary = lastSyncSummary,
                         versionConfig = viewModel.appVersionConfig,
-                        onSignOut = {
-                            signOutGoogle(
-                                credentialManager = credentialManager,
-                                scope = scope
-                            )
-                        },
                         onSelectBackground = viewModel::setBackgroundTheme,
                         onSelectFontSize = viewModel::setFontSize,
                         onCopyPinnedItem = { pin ->

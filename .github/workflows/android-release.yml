@@ -56,6 +56,7 @@ jobs:
           gradle-version: "9.3.1"
 
       - name: Prepare Firebase config & signing keystores
+        id: signing
         env:
           GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
           GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
@@ -99,8 +100,12 @@ jobs:
             echo "$KEYSTORE_BASE64" | base64 -d > my-upload-key.jks
           fi
 
-          echo "Signing certificate fingerprints (debug.keystore):"
-          keytool -list -v -keystore debug.keystore -alias androiddebugkey -storepass android -keypass android | grep -E "SHA1:|SHA256:" || true
+          SHA1_FP=$(keytool -list -v -keystore debug.keystore -alias androiddebugkey -storepass android -keypass android | grep -m1 "SHA1:" | sed -E 's/.*SHA1:\s*//')
+          SHA256_FP=$(keytool -list -v -keystore debug.keystore -alias androiddebugkey -storepass android -keypass android | grep -m1 "SHA256:" | sed -E 's/.*SHA256:\s*//')
+          echo "sha1=${SHA1_FP}" >> "$GITHUB_OUTPUT"
+          echo "sha256=${SHA256_FP}" >> "$GITHUB_OUTPUT"
+          echo "SHA1: ${SHA1_FP}"
+          echo "SHA256: ${SHA256_FP}"
 
       - name: Build Android APK
         id: build
