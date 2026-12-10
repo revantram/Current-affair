@@ -12,6 +12,10 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: android-release-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build-and-release:
     name: Build APK & Create GitHub Release
@@ -28,9 +32,22 @@ jobs:
           java-version: "21"
 
       - name: Accept Android SDK licenses
+        shell: bash
         run: |
-          if [ -n "$ANDROID_HOME" ] && [ -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" ]; then
-            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
+          set +o pipefail
+          SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          SDKMANAGER=""
+          for candidate in \
+            "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" \
+            "$SDK_ROOT/cmdline-tools/bin/sdkmanager" \
+            "$SDK_ROOT/tools/bin/sdkmanager"; do
+            if [ -x "$candidate" ]; then
+              SDKMANAGER="$candidate"
+              break
+            fi
+          done
+          if [ -n "$SDKMANAGER" ]; then
+            yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
           fi
 
       - name: Set up Gradle
@@ -38,7 +55,7 @@ jobs:
         with:
           gradle-version: "9.3.1"
 
-      - name: Prepare optional Firebase config & signing keystores
+      - name: Prepare Firebase config & signing keystores
         env:
           GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
           DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
@@ -48,13 +65,18 @@ jobs:
             echo "$GOOGLE_SERVICES_JSON_BASE64" | base64 -d > app/google-services.json
           fi
 
+          if [ ! -f app/google-services.json ]; then
+            echo "::error::app/google-services.json is missing! Commit app/google-services.json or add GOOGLE_SERVICES_JSON_BASE64 in GitHub Repository Secrets."
+            exit 1
+          fi
+
           if [ -n "$DEBUG_KEYSTORE_BASE64" ]; then
             echo "$DEBUG_KEYSTORE_BASE64" | base64 -d > debug.keystore
           elif [ ! -f debug.keystore ]; then
             if [ -f debug.keystore.base64 ]; then
               base64 -d debug.keystore.base64 > debug.keystore
             else
-              keytool -genkeypair -v \
+              keytool -genkeypair \
                 -keystore debug.keystore \
                 -storepass android \
                 -alias androiddebugkey \
@@ -76,6 +98,7 @@ jobs:
           KEYSTORE_PATH: ${{ github.workspace }}/my-upload-key.jks
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          GRADLE_OPTS: "-Xmx3g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8"
         run: |
           if [ -f ./gradlew ]; then
             chmod +x ./gradlew
@@ -86,14 +109,22 @@ jobs:
 
           mkdir -p release-output
 
+          GRADLE_FLAGS=(
+            "--no-daemon"
+            "--no-configuration-cache"
+            "--console=plain"
+            "-Dorg.gradle.jvmargs=-Xmx3g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8"
+            "-Dorg.gradle.workers.max=2"
+          )
+
           if [ -f my-upload-key.jks ] && [ -n "$STORE_PASSWORD" ] && [ -n "$KEY_PASSWORD" ]; then
             echo "Building signed Release APK..."
-            $GRADLE_CMD :app:assembleRelease --no-daemon --stacktrace
+            $GRADLE_CMD :app:assembleRelease "${GRADLE_FLAGS[@]}"
             APK_SRC="app/build/outputs/apk/release/app-release.apk"
             BUILD_VARIANT="release"
           else
-            echo "Building installable Debug APK (configure KEYSTORE_BASE64, STORE_PASSWORD, KEY_PASSWORD secrets for Release signing)..."
-            $GRADLE_CMD :app:assembleDebug --no-daemon --stacktrace
+            echo "Building installable Debug APK..."
+            $GRADLE_CMD :app:assembleDebug "${GRADLE_FLAGS[@]}"
             APK_SRC="app/build/outputs/apk/debug/app-debug.apk"
             BUILD_VARIANT="debug"
           fi
@@ -139,7 +170,7 @@ jobs:
             सीधे इंस्टॉल करने के लिए नीचे दिए गए **APK** फ़ाइल को डाउनलोड करें:
             - **फ़ाइल:** `${{ steps.build.outputs.apk_name }}`
             - **बिल्ड प्रकार:** `${{ steps.build.outputs.variant }}`
-            - **कमि‍ट:** `${{ github.sha }}`
+            - **कमिट:** `${{ github.sha }}`
           files: |
             ${{ steps.build.outputs.apk_path }}
             release-output/version.json
