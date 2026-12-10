@@ -13,14 +13,18 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.EventBusy
 import androidx.compose.material.icons.rounded.Sync
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -29,6 +33,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -37,6 +42,8 @@ import com.example.data.CurrentAffairCategory
 import com.example.data.DailyRecord
 import com.example.data.PinnedItem
 import com.example.data.QaItem
+import com.example.data.SeedData
+import com.example.ui.AiFormatState
 import com.example.ui.AiRevisionState
 import com.example.ui.DataUiState
 import com.example.ui.components.AiRevisionCard
@@ -56,10 +63,12 @@ fun HomeScreen(
     recordsState: DataUiState<List<DailyRecord>>,
     pinnedItemsState: DataUiState<List<PinnedItem>>,
     isSyncing: Boolean,
+    directExtractState: AiFormatState,
     aiRevisionState: AiRevisionState,
     onSelectCategory: (CurrentAffairCategory) -> Unit,
     onSyncCheck: () -> Unit,
-    onOpenPasteModal: () -> Unit,
+    onOpenPasteModal: (String) -> Unit,
+    onExtractYouTubeDirect: (String) -> Unit,
     onPrevMonth: () -> Unit,
     onNextMonth: () -> Unit,
     onSelectDate: (String) -> Unit,
@@ -175,7 +184,7 @@ fun HomeScreen(
                             icon = Icons.Rounded.Add,
                             highlighted = true,
                             testTag = "open_paste_modal_button",
-                            onClick = onOpenPasteModal
+                            onClick = { onOpenPasteModal("") }
                         )
                     }
                 }
@@ -228,6 +237,11 @@ fun HomeScreen(
                 is DataUiState.Success -> {
                     if (currentRecord == null) {
                         item(key = "empty_date") {
+                            val hasSuggestedNationalClass =
+                                selectedCategory == CurrentAffairCategory.NATIONAL_INTERNATIONAL &&
+                                    selectedDate == SeedData.SEED_DATE
+                            val isExtracting = directExtractState is AiFormatState.Loading
+
                             Surface(
                                 modifier = Modifier.fillMaxWidth(),
                                 shape = RoundedCornerShape(20.dp),
@@ -237,14 +251,14 @@ fun HomeScreen(
                                 Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(horizontal = 20.dp, vertical = 28.dp),
+                                        .padding(horizontal = 20.dp, vertical = 24.dp),
                                     horizontalAlignment = Alignment.CenterHorizontally
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.EventBusy,
                                         contentDescription = null,
                                         tint = palette.textMuted,
-                                        modifier = Modifier.size(36.dp)
+                                        modifier = Modifier.size(34.dp)
                                     )
                                     Spacer(modifier = Modifier.height(10.dp))
                                     Text(
@@ -256,11 +270,83 @@ fun HomeScreen(
                                     )
                                     Spacer(modifier = Modifier.height(6.dp))
                                     Text(
-                                        text = "जिस दिन क्लास नहीं होती, वह तारीख खाली रहती है। आप ऊपर '+ लिंक पेस्ट करें' से भी जोड़ सकते हैं।",
+                                        text = if (hasSuggestedNationalClass) {
+                                            "राष्ट्रीय एवं अंतर्राष्ट्रीय क्लास लिंक (${SeedData.NATIONAL_10_DEC_VIDEO_URL}) से सीधे Gemini द्वारा 4-लाइन प्रश्न निकालें।"
+                                        } else {
+                                            "जिस दिन क्लास नहीं होती, वह तारीख खाली रहती है। आप किसी भी YouTube क्लास लिंक से सीधे प्रश्न निकाल सकते हैं।"
+                                        },
                                         style = MaterialTheme.typography.bodySmall,
                                         color = palette.textSecondary,
                                         textAlign = TextAlign.Center
                                     )
+
+                                    if (directExtractState is AiFormatState.Error) {
+                                        Spacer(modifier = Modifier.height(10.dp))
+                                        Text(
+                                            text = directExtractState.message,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.error,
+                                            textAlign = TextAlign.Center
+                                        )
+                                    }
+
+                                    Spacer(modifier = Modifier.height(14.dp))
+
+                                    if (hasSuggestedNationalClass) {
+                                        Button(
+                                            onClick = { onExtractYouTubeDirect(SeedData.NATIONAL_10_DEC_VIDEO_URL) },
+                                            enabled = !isExtracting,
+                                            shape = RoundedCornerShape(14.dp),
+                                            colors = ButtonDefaults.buttonColors(
+                                                containerColor = palette.accentNational,
+                                                contentColor = MaterialTheme.colorScheme.onTertiary
+                                            ),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(48.dp)
+                                                .testTag("extract_national_10dec_button")
+                                        ) {
+                                            if (isExtracting) {
+                                                CircularProgressIndicator(
+                                                    modifier = Modifier.size(18.dp),
+                                                    strokeWidth = 2.dp,
+                                                    color = MaterialTheme.colorScheme.onTertiary
+                                                )
+                                                Spacer(modifier = Modifier.width(8.dp))
+                                                Text(
+                                                    text = "YouTube से प्रश्न निकल रहे हैं...",
+                                                    style = MaterialTheme.typography.labelLarge,
+                                                    fontWeight = FontWeight.Bold
+                                                )
+                                            } else {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.AutoAwesome,
+                                                    contentDescription = null,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                                Spacer(modifier = Modifier.width(6.dp))
+                                                Text(
+                                                    text = "इस क्लास से प्रश्न निकालें (Gemini)",
+                                                    style = MaterialTheme.typography.labelLarge,
+                                                    fontWeight = FontWeight.Bold
+                                                )
+                                            }
+                                        }
+                                        Spacer(modifier = Modifier.height(8.dp))
+                                        GlassChipButton(
+                                            label = "अन्य लिंक पेस्ट करें",
+                                            icon = Icons.Rounded.Add,
+                                            highlighted = false,
+                                            onClick = { onOpenPasteModal(SeedData.NATIONAL_10_DEC_VIDEO_URL) }
+                                        )
+                                    } else {
+                                        GlassChipButton(
+                                            label = "YouTube लिंक से प्रश्न निकालें",
+                                            icon = Icons.Rounded.AutoAwesome,
+                                            highlighted = true,
+                                            onClick = { onOpenPasteModal("") }
+                                        )
+                                    }
                                 }
                             }
                         }

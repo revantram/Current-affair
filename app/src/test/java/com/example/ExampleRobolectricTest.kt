@@ -30,6 +30,10 @@ class ExampleRobolectricTest {
     fun istTimeLabelFormatsWithoutIllegalPatternCrash() {
         val label = SyncAndVersionEngine.currentIstTimeLabel()
         assertTrue("Expected IST suffix but got: $label", label.endsWith(" IST"))
+        assertEquals(
+            "https://www.youtube.com/watch?v=Qco6VITvsXs",
+            SyncAndVersionEngine.normalizeYouTubeWatchUrl("https://www.youtube.com/live/Qco6VITvsXs")
+        )
     }
 
     @Test

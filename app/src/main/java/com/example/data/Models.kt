@@ -107,6 +107,7 @@ object SeedData {
     const val SEED_DATE = "2026-12-10"
     const val SEED_VIDEO_ID = "HlPzlqsXpaM"
     const val SEED_VIDEO_URL = "https://www.youtube.com/live/HlPzlqsXpaM"
+    const val NATIONAL_10_DEC_VIDEO_URL = "https://www.youtube.com/live/Qco6VITvsXs"
 
     val rajasthan10Dec2026Items: List<QaItem> = listOf(
         QaItem(

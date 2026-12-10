@@ -52,15 +52,20 @@ import com.example.ui.theme.LocalAppPalette
 fun ManualPasteDialog(
     selectedDate: String,
     selectedCategory: CurrentAffairCategory,
+    initialVideoUrl: String = "",
     aiFormatState: AiFormatState,
     onFormatWithGemini: (String) -> Unit,
+    onExtractFromYouTube: (String) -> Unit,
     onConsumeAiFormatted: () -> Unit,
     onDismiss: () -> Unit,
     onSave: (videoUrl: String, notesText: String) -> Unit
 ) {
     val palette = LocalAppPalette.current
-    var videoUrl by rememberSaveable { mutableStateOf("") }
+    var videoUrl by rememberSaveable(initialVideoUrl) { mutableStateOf(initialVideoUrl) }
     var notesText by rememberSaveable { mutableStateOf("") }
+
+    val hasValidYouTubeUrl = com.example.data.SyncAndVersionEngine.isYouTubeUrl(videoUrl)
+    val shouldExtractFromVideo = notesText.isBlank() && hasValidYouTubeUrl
 
     LaunchedEffect(aiFormatState) {
         if (aiFormatState is AiFormatState.Success) {
@@ -145,7 +150,7 @@ fun ManualPasteDialog(
                     value = notesText,
                     onValueChange = { notesText = it },
                     placeholder = {
-                        Text("1. संक्षिप्त शीर्षक\nप्रश्न: ...\nउत्तर: ...\nविवरण: ...\n\n(या कच्चे नोट्स लिखकर नीचे Gemini बटन दबाएं)")
+                        Text("1. संक्षिप्त शीर्षक\nप्रश्न: ...\nउत्तर: ...\nविवरण: ...\n\n(या केवल ऊपर YouTube लिंक पेस्ट करके नीचे Gemini बटन दबाएं)")
                     },
                     minLines = 6,
                     maxLines = 10,
@@ -156,7 +161,7 @@ fun ManualPasteDialog(
                         .testTag("paste_notes_input")
                 )
 
-                // Gemini 4-Line Smart Formatter
+                // Gemini 4-Line Smart Formatter & YouTube Video Extractor
                 Surface(
                     shape = RoundedCornerShape(14.dp),
                     color = palette.accentNational.copy(alpha = 0.12f),
@@ -171,15 +176,26 @@ fun ManualPasteDialog(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Text(
-                            text = "कच्चे नोट्स को 4-लाइन में बदलें",
+                            text = if (shouldExtractFromVideo) {
+                                "YouTube वीडियो से सीधे 4-लाइन प्रश्न निकालें"
+                            } else {
+                                "कच्चे नोट्स को 4-लाइन में बदलें"
+                            },
                             style = MaterialTheme.typography.labelMedium,
                             color = palette.textSecondary,
                             modifier = Modifier.weight(1f)
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Button(
-                            onClick = { onFormatWithGemini(notesText) },
-                            enabled = aiFormatState !is AiFormatState.Loading && notesText.isNotBlank(),
+                            onClick = {
+                                if (shouldExtractFromVideo) {
+                                    onExtractFromYouTube(videoUrl)
+                                } else {
+                                    onFormatWithGemini(notesText)
+                                }
+                            },
+                            enabled = aiFormatState !is AiFormatState.Loading &&
+                                (notesText.isNotBlank() || hasValidYouTubeUrl),
                             shape = RoundedCornerShape(12.dp),
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = palette.accentNational,
@@ -201,7 +217,7 @@ fun ManualPasteDialog(
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text(
-                                    text = "Gemini 4-लाइन",
+                                    text = if (shouldExtractFromVideo) "लिंक से निकालें" else "Gemini 4-लाइन",
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = FontWeight.Bold
                                 )

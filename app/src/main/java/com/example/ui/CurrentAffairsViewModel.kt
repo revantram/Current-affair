@@ -86,6 +86,9 @@ class CurrentAffairsViewModel(
     private val _showPasteModal = MutableStateFlow(false)
     val showPasteModal: StateFlow<Boolean> = _showPasteModal.asStateFlow()
 
+    private val _pasteModalInitialUrl = MutableStateFlow("")
+    val pasteModalInitialUrl: StateFlow<String> = _pasteModalInitialUrl.asStateFlow()
+
     private val _showUpdateModal = MutableStateFlow(
         versionConfig.latestVersion != versionConfig.currentVersion
     )
@@ -104,6 +107,9 @@ class CurrentAffairsViewModel(
 
     private val _aiFormatState = MutableStateFlow<AiFormatState>(AiFormatState.Idle)
     val aiFormatState: StateFlow<AiFormatState> = _aiFormatState.asStateFlow()
+
+    private val _directExtractState = MutableStateFlow<AiFormatState>(AiFormatState.Idle)
+    val directExtractState: StateFlow<AiFormatState> = _directExtractState.asStateFlow()
 
     private val _aiRevisionState = MutableStateFlow<AiRevisionState>(AiRevisionState.Idle)
     val aiRevisionState: StateFlow<AiRevisionState> = _aiRevisionState.asStateFlow()
@@ -208,11 +214,13 @@ class CurrentAffairsViewModel(
     fun selectCategory(category: CurrentAffairCategory) {
         _selectedCategory.value = category
         _aiRevisionState.value = AiRevisionState.Idle
+        _directExtractState.value = AiFormatState.Idle
     }
 
     fun selectDate(dateStr: String) {
         _selectedDate.value = dateStr
         _aiRevisionState.value = AiRevisionState.Idle
+        _directExtractState.value = AiFormatState.Idle
     }
 
     fun changeMonth(delta: Int) {
@@ -229,8 +237,9 @@ class CurrentAffairsViewModel(
         _calYear.value = newYear
     }
 
-    fun openPasteModal() {
+    fun openPasteModal(initialUrl: String = "") {
         _aiFormatState.value = AiFormatState.Idle
+        _pasteModalInitialUrl.value = initialUrl
         _showPasteModal.value = true
     }
 
@@ -276,13 +285,33 @@ class CurrentAffairsViewModel(
         viewModelScope.launch {
             if (manual) _isSyncing.value = true
             try {
+                val targetDate = _selectedDate.value
+                val targetCategory = _selectedCategory.value
                 val summary = SyncAndVersionEngine.runSmartDailySyncCheck(
-                    targetDate = _selectedDate.value,
+                    targetDate = targetDate,
                     manual = manual
                 )
                 _lastSyncSummary.value = summary
+
                 if (manual) {
-                    showToast(summary.statusMessageHi)
+                    val existingRecords = (dailyRecordsState.value as? DataUiState.Success)?.data.orEmpty()
+                    val alreadyHasRecord = existingRecords.any {
+                        it.date == targetDate && it.categoryEnum() == targetCategory && it.items.isNotEmpty()
+                    }
+                    val matchedCandidateUrl = summary.matchedCandidates.firstOrNull()?.videoUrl
+                    val urlToExtract = when {
+                        alreadyHasRecord -> null
+                        !matchedCandidateUrl.isNullOrBlank() -> matchedCandidateUrl
+                        targetCategory == CurrentAffairCategory.NATIONAL_INTERNATIONAL &&
+                            targetDate == SeedData.SEED_DATE -> SeedData.NATIONAL_10_DEC_VIDEO_URL
+                        else -> null
+                    }
+
+                    if (urlToExtract != null) {
+                        extractAndSaveFromYouTubeUrl(urlToExtract)
+                    } else {
+                        showToast(summary.statusMessageHi)
+                    }
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -312,6 +341,7 @@ class CurrentAffairsViewModel(
         val date = _selectedDate.value
         val category = _selectedCategory.value
         val videoId = SyncAndVersionEngine.extractYouTubeVideoId(trimmedUrl)
+            .ifBlank { trimmedUrl.take(64) }
 
         viewModelScope.launch {
             val res = repository.saveDailyRecord(
@@ -400,6 +430,101 @@ class CurrentAffairsViewModel(
                 Log.e(TAG, "Gemini 4-line formatting failed", e)
                 _aiFormatState.value = AiFormatState.Error(
                     e.localizedMessage ?: "Gemini नोट्स बनाने में त्रुटि आई।"
+                )
+            }
+        }
+    }
+
+    fun extractNotesFromYouTubeInModal(videoUrl: String) {
+        val trimmedUrl = videoUrl.trim()
+        if (!SyncAndVersionEngine.isYouTubeUrl(trimmedUrl)) {
+            _aiFormatState.value = AiFormatState.Error("कृपया सही YouTube वीडियो लिंक पेस्ट करें।")
+            return
+        }
+        val date = _selectedDate.value
+        val category = _selectedCategory.value
+        viewModelScope.launch {
+            _aiFormatState.value = AiFormatState.Loading
+            try {
+                val videoContext = SyncAndVersionEngine.fetchYouTubeVideoContext(trimmedUrl)
+                val parsedItems = aiService.extractFourLineNotesFromYouTube(
+                    videoContext = videoContext,
+                    date = date,
+                    category = category
+                )
+                if (parsedItems.isEmpty()) {
+                    _aiFormatState.value = AiFormatState.Error(
+                        "इस वीडियो से प्रश्न नहीं निकाले जा सके। आप कच्चे नोट्स पेस्ट करके भी Gemini 4-लाइन बना सकते हैं।"
+                    )
+                } else {
+                    val formatted = SyncAndVersionEngine.formatPatternText(parsedItems)
+                    _aiFormatState.value = AiFormatState.Success(formatted, parsedItems.size)
+                }
+            } catch (e: TimeoutCancellationException) {
+                Log.e(TAG, "YouTube Gemini extraction timed out", e)
+                _aiFormatState.value = AiFormatState.Error("वीडियो विश्लेषण का समय समाप्त हो गया। पुनः प्रयास करें।")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "YouTube Gemini extraction failed", e)
+                _aiFormatState.value = AiFormatState.Error(
+                    e.localizedMessage ?: "YouTube वीडियो से प्रश्न निकालने में त्रुटि आई।"
+                )
+            }
+        }
+    }
+
+    fun extractAndSaveFromYouTubeUrl(videoUrl: String) {
+        val trimmedUrl = videoUrl.trim()
+        if (!SyncAndVersionEngine.isYouTubeUrl(trimmedUrl)) {
+            showToast("कृपया सही YouTube लिंक दर्ज करें")
+            return
+        }
+        val date = _selectedDate.value
+        val category = _selectedCategory.value
+        viewModelScope.launch {
+            _directExtractState.value = AiFormatState.Loading
+            try {
+                val videoContext = SyncAndVersionEngine.fetchYouTubeVideoContext(trimmedUrl)
+                val parsedItems = aiService.extractFourLineNotesFromYouTube(
+                    videoContext = videoContext,
+                    date = date,
+                    category = category
+                )
+                if (parsedItems.isEmpty()) {
+                    _directExtractState.value = AiFormatState.Error(
+                        "इस YouTube वीडियो से कोई प्रश्न प्राप्त नहीं हुआ। कृपया '+ लिंक पेस्ट करें' से नोट्स जोड़ें।"
+                    )
+                    return@launch
+                }
+                val saveRes = repository.saveDailyRecord(
+                    date = date,
+                    category = category,
+                    videoId = videoContext.videoId,
+                    videoUrl = trimmedUrl,
+                    items = parsedItems
+                )
+                if (saveRes.isSuccess) {
+                    val exportText = SyncAndVersionEngine.formatFullExport(date, trimmedUrl, parsedItems)
+                    repository.addCopyHistory(
+                        date = date,
+                        category = category,
+                        fullText = exportText
+                    )
+                    _directExtractState.value = AiFormatState.Idle
+                    showToast("YouTube क्लास से ${parsedItems.size} प्रश्न सेव हो गए")
+                } else {
+                    _directExtractState.value = AiFormatState.Error("डेटा सेव करने में त्रुटि हुई।")
+                }
+            } catch (e: TimeoutCancellationException) {
+                Log.e(TAG, "Direct YouTube extraction timed out", e)
+                _directExtractState.value = AiFormatState.Error("वीडियो विश्लेषण का समय समाप्त हो गया। पुनः प्रयास करें।")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Direct YouTube extraction failed", e)
+                _directExtractState.value = AiFormatState.Error(
+                    e.localizedMessage ?: "YouTube वीडियो से प्रश्न निकालने में त्रुटि आई।"
                 )
             }
         }

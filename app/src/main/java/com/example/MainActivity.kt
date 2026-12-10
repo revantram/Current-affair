@@ -96,11 +96,13 @@ private fun CurrentAffairShell() {
     val backgroundTheme by viewModel.backgroundTheme.collectAsStateWithLifecycle()
     val fontSize by viewModel.fontSize.collectAsStateWithLifecycle()
     val showPasteModal by viewModel.showPasteModal.collectAsStateWithLifecycle()
+    val pasteModalInitialUrl by viewModel.pasteModalInitialUrl.collectAsStateWithLifecycle()
     val showUpdateModal by viewModel.showUpdateModal.collectAsStateWithLifecycle()
     val toastMessage by viewModel.toastMessage.collectAsStateWithLifecycle()
     val lastSyncSummary by viewModel.lastSyncSummary.collectAsStateWithLifecycle()
     val isSyncing by viewModel.isSyncing.collectAsStateWithLifecycle()
     val aiFormatState by viewModel.aiFormatState.collectAsStateWithLifecycle()
+    val directExtractState by viewModel.directExtractState.collectAsStateWithLifecycle()
     val aiRevisionState by viewModel.aiRevisionState.collectAsStateWithLifecycle()
 
     val recordsState by viewModel.dailyRecordsState.collectAsStateWithLifecycle()
@@ -140,10 +142,12 @@ private fun CurrentAffairShell() {
                         recordsState = recordsState,
                         pinnedItemsState = pinnedItemsState,
                         isSyncing = isSyncing,
+                        directExtractState = directExtractState,
                         aiRevisionState = aiRevisionState,
                         onSelectCategory = viewModel::selectCategory,
                         onSyncCheck = { viewModel.runDailySyncCheck(manual = true) },
                         onOpenPasteModal = viewModel::openPasteModal,
+                        onExtractYouTubeDirect = viewModel::extractAndSaveFromYouTubeUrl,
                         onPrevMonth = { viewModel.changeMonth(-1) },
                         onNextMonth = { viewModel.changeMonth(1) },
                         onSelectDate = viewModel::selectDate,
@@ -300,8 +304,10 @@ private fun CurrentAffairShell() {
                 ManualPasteDialog(
                     selectedDate = selectedDate,
                     selectedCategory = selectedCategory,
+                    initialVideoUrl = pasteModalInitialUrl,
                     aiFormatState = aiFormatState,
                     onFormatWithGemini = viewModel::formatRawNotesWithGemini,
+                    onExtractFromYouTube = viewModel::extractNotesFromYouTubeInModal,
                     onConsumeAiFormatted = viewModel::clearAiFormatState,
                     onDismiss = viewModel::closePasteModal,
                     onSave = { url, notes ->

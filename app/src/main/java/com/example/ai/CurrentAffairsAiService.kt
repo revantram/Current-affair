@@ -3,9 +3,11 @@ package com.example.ai
 import android.util.Log
 import com.example.data.CurrentAffairCategory
 import com.example.data.QaItem
+import com.example.data.YouTubeVideoContext
 import com.google.firebase.Firebase
 import com.google.firebase.ai.GenerativeModel
 import com.google.firebase.ai.ai
+import com.google.firebase.ai.type.Content
 import com.google.firebase.ai.type.QuotaExceededException
 import com.google.firebase.ai.type.RequestTimeoutException
 import com.google.firebase.ai.type.Schema
@@ -80,7 +82,8 @@ class CurrentAffairsAiService {
             systemInstruction = content {
                 text(
                     "तुम एक विशेषज्ञ हिंदी प्रतियोगी परीक्षा करंट अफेयर्स संपादक हो। " +
-                        "दिए गए कच्चे नोट्स, समाचार या विषय को строго 4-लाइन हिंदी प्रारूप (संक्षिप्त क्रमांकित शीर्षक, प्रश्न, उत्तर, विस्तृत विवरण) में बदलो। " +
+                        "दिए गए वीडियो, ट्रांसक्रिप्ट या कच्चे नोट्स से सख्त 4-लाइन हिंदी प्रारूप " +
+                        "(संक्षिप्त क्रमांकित शीर्षक, प्रश्न, उत्तर, विस्तृत विवरण) में परीक्षा-उपयोगी प्रश्न तैयार करो। " +
                         "किसी भी वीडियो टाइमस्टैम्प (जैसे 05:20) का उपयोग बिल्कुल न करो।"
                 )
             }
@@ -94,7 +97,8 @@ class CurrentAffairsAiService {
             systemInstruction = content {
                 text(
                     "तुम एक विशेषज्ञ हिंदी प्रतियोगी परीक्षा करंट अफेयर्स संपादक हो। " +
-                        "दिए गए कच्चे नोट्स, समाचार या विषय को सख्त 4-लाइन हिंदी प्रारूप (संक्षिप्त क्रमांकित शीर्षक, प्रश्न, उत्तर, विस्तृत विवरण) में बदलो। " +
+                        "दिए गए वीडियो, ट्रांसक्रिप्ट या कच्चे नोट्स से सख्त 4-लाइन हिंदी प्रारूप " +
+                        "(संक्षिप्त क्रमांकित शीर्षक, प्रश्न, उत्तर, विस्तृत विवरण) में परीक्षा-उपयोगी प्रश्न तैयार करो। " +
                         "किसी भी वीडियो टाइमस्टैम्प का उपयोग न करो।"
                 )
             }
@@ -163,37 +167,10 @@ class CurrentAffairsAiService {
         return withTimeout(FALLBACK_TIMEOUT_MS) { block(fallback) }
     }
 
-    suspend fun formatNotesToFourLinePattern(
-        rawInput: String,
-        date: String,
-        category: CurrentAffairCategory
-    ): List<QaItem> {
-        val prompt = buildString {
-            appendLine("तारीख: $date")
-            appendLine("श्रेणी: ${category.labelHi}")
-            appendLine("नीचे दिए गए कच्चे नोट्स या समाचार को सख्त 4-लाइन हिंदी करंट अफेयर प्रश्नों (बिना किसी टाइमस्टैम्प के) में व्यवस्थित करो:")
-            appendLine()
-            appendLine(rawInput.trim())
-        }
-
-        val jsonString = runWithFallback(
-            primary = primaryStructuredModel,
-            fallback = fallbackStructuredModel
-        ) { model ->
-            val buffer = StringBuilder()
-            model.generateContentStream(prompt).collect { chunk ->
-                val delta = chunk.text
-                if (!delta.isNullOrEmpty()) {
-                    buffer.append(delta)
-                }
-            }
-            buffer.toString()
-        }
-
+    private fun parseStructuredQaJson(jsonString: String): List<QaItem> {
         if (jsonString.isBlank()) {
             throw IllegalStateException("Gemini से खाली उत्तर प्राप्त हुआ। कृपया पुनः प्रयास करें।")
         }
-
         val root = JSONObject(jsonString)
         val arr = root.getJSONArray("items")
         val now = System.currentTimeMillis()
@@ -222,6 +199,93 @@ class CurrentAffairsAiService {
             }
         }
         return result
+    }
+
+    private suspend fun streamStructuredContent(requestContent: Content): List<QaItem> {
+        val jsonString = runWithFallback(
+            primary = primaryStructuredModel,
+            fallback = fallbackStructuredModel
+        ) { model ->
+            val buffer = StringBuilder()
+            model.generateContentStream(requestContent).collect { chunk ->
+                val delta = chunk.text
+                if (!delta.isNullOrEmpty()) {
+                    buffer.append(delta)
+                }
+            }
+            buffer.toString()
+        }
+        return parseStructuredQaJson(jsonString)
+    }
+
+    suspend fun formatNotesToFourLinePattern(
+        rawInput: String,
+        date: String,
+        category: CurrentAffairCategory
+    ): List<QaItem> {
+        val promptText = buildString {
+            appendLine("तारीख: $date")
+            appendLine("श्रेणी: ${category.labelHi}")
+            appendLine("नीचे दिए गए कच्चे नोट्स या समाचार को सख्त 4-लाइन हिंदी करंट अफेयर प्रश्नों (बिना किसी टाइमस्टैम्प के) में व्यवस्थित करो:")
+            appendLine()
+            appendLine(rawInput.trim())
+        }
+        return streamStructuredContent(content { text(promptText) })
+    }
+
+    suspend fun extractFourLineNotesFromYouTube(
+        videoContext: YouTubeVideoContext,
+        date: String,
+        category: CurrentAffairCategory
+    ): List<QaItem> {
+        val contextMetaBlock = buildString {
+            appendLine("तारीख: $date")
+            appendLine("श्रेणी: ${category.labelHi}")
+            appendLine("YouTube लिंक: ${videoContext.watchUrl}")
+            if (videoContext.title.isNotBlank()) {
+                appendLine("वीडियो शीर्षक: ${videoContext.title}")
+            }
+            if (videoContext.authorName.isNotBlank()) {
+                appendLine("चैनल: ${videoContext.authorName}")
+            }
+            if (videoContext.description.isNotBlank()) {
+                appendLine("विवरण:")
+                appendLine(videoContext.description.take(2500))
+            }
+            if (videoContext.transcriptText.isNotBlank()) {
+                appendLine("कैप्शन/ट्रांसक्रिप्ट:")
+                appendLine(videoContext.transcriptText.take(10000))
+            }
+            appendLine()
+            appendLine(
+                "इस दैनिक करंट अफेयर्स क्लास वीडियो से मुख्य परीक्षा-उपयोगी प्रश्नों (लगभग 6 से 10 प्रश्न) को " +
+                    "सख्त 4-लाइन हिंदी प्रारूप (1. संक्षिप्त शीर्षक, प्रश्न, उत्तर, विस्तृत विवरण) में निकालो। " +
+                    "वीडियो के किसी भी टाइमस्टैम्प (जैसे 12:30) का उपयोग बिल्कुल न करो।"
+            )
+        }
+
+        // Prefer direct YouTube video analysis via fileData + metadata context
+        val videoRequest = content {
+            fileData(uri = videoContext.watchUrl, mimeType = "video/mp4")
+            text(contextMetaBlock)
+        }
+
+        return try {
+            streamStructuredContent(videoRequest)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // If direct video URI ingestion fails (e.g., live stream still processing or restricted),
+            // fall back to transcript/description extraction ONLY when real text context was fetched.
+            val hasTextContext = videoContext.transcriptText.isNotBlank() ||
+                videoContext.description.length > 60
+            if (hasTextContext) {
+                Log.w(TAG, "Direct YouTube video analysis failed; falling back to fetched transcript/description", e)
+                streamStructuredContent(content { text(contextMetaBlock) })
+            } else {
+                throw e
+            }
+        }
     }
 
     suspend fun streamQuickRevision(
