@@ -104,6 +104,7 @@ private fun CurrentAffairShell() {
     val lastSyncSummary by viewModel.lastSyncSummary.collectAsStateWithLifecycle()
     val isSyncing by viewModel.isSyncing.collectAsStateWithLifecycle()
     val syncProgressLabel by viewModel.syncProgressLabel.collectAsStateWithLifecycle()
+    val discoveredClasses by viewModel.discoveredClasses.collectAsStateWithLifecycle()
     val aiFormatState by viewModel.aiFormatState.collectAsStateWithLifecycle()
     val directExtractState by viewModel.directExtractState.collectAsStateWithLifecycle()
     val aiRevisionState by viewModel.aiRevisionState.collectAsStateWithLifecycle()
@@ -150,16 +151,29 @@ private fun CurrentAffairShell() {
                         pinnedItemsState = pinnedItemsState,
                         isSyncing = isSyncing,
                         syncProgressLabel = syncProgressLabel,
+                        discoveredClass = discoveredClasses[selectedCategory],
                         directExtractState = directExtractState,
                         aiRevisionState = aiRevisionState,
                         onSelectCategory = viewModel::selectCategory,
                         onSyncCheck = { viewModel.runDailySyncCheck(manual = true) },
                         onOpenPasteModal = viewModel::openPasteModal,
-                        onExtractYouTubeDirect = viewModel::extractAndSaveFromYouTubeUrl,
+                        onExtractYouTubeDirect = { url, dateOverride ->
+                            viewModel.extractAndSaveFromYouTubeUrl(url, dateOverride)
+                        },
                         onPrevMonth = { viewModel.changeMonth(-1) },
                         onNextMonth = { viewModel.changeMonth(1) },
                         onSelectDate = viewModel::selectDate,
+                        onJumpToSyncedDate = viewModel::selectDateAndFocusMonth,
                         onOpenVideoUrl = { url -> openExternalUrl(context, url) },
+                        onCopyRawUrl = { url, date, cat ->
+                            copyToClipboard(context, url)
+                            viewModel.logCopyAction(
+                                text = url,
+                                date = date,
+                                category = cat,
+                                toastMsg = "क्लास लिंक कॉपी हो गया"
+                            )
+                        },
                         onCopyLink = { rec ->
                             copyToClipboard(context, rec.videoUrl)
                             viewModel.logCopyAction(

@@ -53,8 +53,8 @@ object SyncAndVersionEngine {
     private const val TAG = "SyncAndVersionEngine"
     private const val NATIONAL_PLAYLIST_FEED =
         "https://www.youtube.com/feeds/videos.xml?playlist_id=PLOXTRjfQ1uOk"
-    private const val USER_AGENT =
-        "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
+    private const val DESKTOP_USER_AGENT =
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36"
 
     private val BLOCKED_KEYWORDS = listOf(
         "मैराथन", "महामैराथन", "marathon", "maha marathon",
@@ -69,20 +69,35 @@ object SyncAndVersionEngine {
 
     private val NATIONAL_CA_KEYWORDS = listOf(
         "current affairs", "current affair", "करंट अफेयर", "करेंट अफेयर",
-        "फूल पत्ती", "phool patti", "कुमार गौरव", "kumar gaurav",
-        "daily current", "दैनिक करंट", "ca class"
+        "करंट अफेयर्स", "करेंट अफेयर्स", "फूल पत्ती", "phool patti",
+        "कुमार गौरव", "kumar gaurav", "daily current", "दैनिक करंट", "ca class"
     )
 
     private val RAJASTHAN_CA_KEYWORDS = listOf(
         "current affairs", "current affair", "करंट अफेयर", "करेंट अफेयर",
-        "राजस्थान करंट", "rajasthan current", "daily current", "दैनिक करंट",
-        "नरेंद्र सर", "narendra sir"
+        "करंट अफेयर्स", "करेंट अफेयर्स", "राजस्थान करंट", "rajasthan current",
+        "daily current", "दैनिक करंट", "नरेंद्र सर", "narendra sir"
+    )
+
+    private val MONTH_MAP: Map<String, Int> = mapOf(
+        "jan" to 1, "january" to 1, "जनवरी" to 1,
+        "feb" to 2, "february" to 2, "फरवरी" to 2, "फ़रवरी" to 2,
+        "mar" to 3, "march" to 3, "मार्च" to 3,
+        "apr" to 4, "april" to 4, "अप्रैल" to 4,
+        "may" to 5, "मई" to 5,
+        "jun" to 6, "june" to 6, "जून" to 6,
+        "jul" to 7, "july" to 7, "जुलाई" to 7,
+        "aug" to 8, "august" to 8, "अगस्त" to 8,
+        "sep" to 9, "sept" to 9, "september" to 9, "सितंबर" to 9, "सितम्बर" to 9,
+        "oct" to 10, "october" to 10, "अक्टूबर" to 10, "अक्तूबर" to 10,
+        "nov" to 11, "november" to 11, "नवंबर" to 11, "नवम्बर" to 11,
+        "dec" to 12, "december" to 12, "दिसंबर" to 12, "दिसम्बर" to 12
     )
 
     private val httpClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
-            .connectTimeout(10, TimeUnit.SECONDS)
-            .readTimeout(12, TimeUnit.SECONDS)
+            .connectTimeout(12, TimeUnit.SECONDS)
+            .readTimeout(15, TimeUnit.SECONDS)
             .followRedirects(true)
             .build()
     }
@@ -138,6 +153,21 @@ object SyncAndVersionEngine {
         return sdf.format(Date(nowMillis))
     }
 
+    fun recentDatesIst(days: Int = 5, nowMillis: Long = System.currentTimeMillis()): List<String> {
+        val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply {
+            timeZone = TimeZone.getTimeZone("Asia/Kolkata")
+        }
+        val cal = Calendar.getInstance(TimeZone.getTimeZone("Asia/Kolkata")).apply {
+            timeInMillis = nowMillis
+        }
+        val result = mutableListOf<String>()
+        for (i in 0 until days.coerceAtLeast(1)) {
+            result.add(sdf.format(cal.time))
+            cal.add(Calendar.DAY_OF_YEAR, -1)
+        }
+        return result
+    }
+
     fun todayYearMonthIst(nowMillis: Long = System.currentTimeMillis()): Pair<Int, Int> {
         val cal = Calendar.getInstance(TimeZone.getTimeZone("Asia/Kolkata"))
         cal.timeInMillis = nowMillis
@@ -180,6 +210,62 @@ object SyncAndVersionEngine {
             }
         }
         return trimmed.take(10)
+    }
+
+    /**
+     * Parses an explicit class date from a YouTube title like:
+     * "10 Dec 2026 Current Affairs", "10 December Daily Current Affairs", "10 दिसंबर 2026", "10/12/2026".
+     * Crucial because Utkarsh schedules morning streams the previous evening (making RSS <published> 1 day early).
+     */
+    fun extractDateFromTitle(
+        title: String,
+        fallbackYear: Int = todayYearMonthIst().first
+    ): String? {
+        if (title.isBlank()) return null
+        val lower = title.lowercase(Locale.ROOT)
+
+        // Pattern 1: YYYY-MM-DD
+        Regex("\\b(20\\d{2})[-/](0?[1-9]|1[0-2])[-/](0?[1-9]|[12]\\d|3[01])\\b")
+            .find(lower)?.let { m ->
+                val y = m.groupValues[1].toInt()
+                val mo = m.groupValues[2].toInt()
+                val d = m.groupValues[3].toInt()
+                return String.format(Locale.US, "%04d-%02d-%02d", y, mo, d)
+            }
+
+        // Pattern 2: DD/MM/YYYY or DD-MM-YYYY
+        Regex("\\b(0?[1-9]|[12]\\d|3[01])[-/.](0?[1-9]|1[0-2])[-/.](20\\d{2})\\b")
+            .find(lower)?.let { m ->
+                val d = m.groupValues[1].toInt()
+                val mo = m.groupValues[2].toInt()
+                val y = m.groupValues[3].toInt()
+                return String.format(Locale.US, "%04d-%02d-%02d", y, mo, d)
+            }
+
+        // Pattern 3: "10 Dec 2026" / "10 December" / "10 दिसंबर 2026" / "10th Dec 2026"
+        val monthPattern = MONTH_MAP.keys.sortedByDescending { it.length }.joinToString("|") { Regex.escape(it) }
+        val dayMonthRegex = Regex(
+            "(?:^|[^\\d])(0?[1-9]|[12]\\d|3[01])(?:st|nd|rd|th)?\\s*[-,./]?\\s*($monthPattern)(?:\\s*[-,./]?\\s*(20\\d{2}))?"
+        )
+        dayMonthRegex.find(lower)?.let { m ->
+            val d = m.groupValues[1].toInt()
+            val mo = MONTH_MAP[m.groupValues[2]] ?: return@let
+            val y = m.groupValues[3].toIntOrNull() ?: fallbackYear
+            return String.format(Locale.US, "%04d-%02d-%02d", y, mo, d)
+        }
+
+        // Pattern 4: "Dec 10, 2026" / "December 10"
+        val monthDayRegex = Regex(
+            "($monthPattern)\\s+(0?[1-9]|[12]\\d|3[01])(?:st|nd|rd|th)?(?:\\s*,?\\s*(20\\d{2}))?"
+        )
+        monthDayRegex.find(lower)?.let { m ->
+            val mo = MONTH_MAP[m.groupValues[1]] ?: return@let
+            val d = m.groupValues[2].toInt()
+            val y = m.groupValues[3].toIntOrNull() ?: fallbackYear
+            return String.format(Locale.US, "%04d-%02d-%02d", y, mo, d)
+        }
+
+        return null
     }
 
     fun getRemainingDaysLabel(createdAtMillis: Long?, nowMillis: Long = System.currentTimeMillis()): String {
@@ -281,7 +367,7 @@ object SyncAndVersionEngine {
                 val encoded = URLEncoder.encode(watchUrl, "UTF-8")
                 val oembedReq = Request.Builder()
                     .url("https://www.youtube.com/oembed?url=$encoded&format=json")
-                    .header("User-Agent", USER_AGENT)
+                    .header("User-Agent", DESKTOP_USER_AGENT)
                     .build()
                 httpClient.newCall(oembedReq).execute().use { resp ->
                     if (resp.isSuccessful) {
@@ -297,12 +383,13 @@ object SyncAndVersionEngine {
                 Log.w(TAG, "oEmbed lookup failed for $videoId: ${e.message}")
             }
 
-            // 2. Fetch watch page for live status, exact IST broadcast date, description & captions
+            // 2. Fetch Desktop watch page for live status, exact IST broadcast date, description & captions
             try {
                 val pageReq = Request.Builder()
                     .url(watchUrl)
-                    .header("User-Agent", USER_AGENT)
+                    .header("User-Agent", DESKTOP_USER_AGENT)
                     .header("Accept-Language", "hi-IN,hi;q=0.9,en-US;q=0.8,en;q=0.7")
+                    .header("Cookie", "CONSENT=YES+cb")
                     .build()
                 val html = httpClient.newCall(pageReq).execute().use { resp ->
                     if (resp.isSuccessful) resp.body?.string().orEmpty() else ""
@@ -314,16 +401,17 @@ object SyncAndVersionEngine {
                         html.contains("\"status\":\"LIVE_STREAM_OFFLINE\"")
 
                     val startTs = Regex("\"startTimestamp\":\"([^\"]+)\"").find(html)?.groupValues?.get(1)
+                    val endTs = Regex("\"endTimestamp\":\"([^\"]+)\"").find(html)?.groupValues?.get(1)
                     val pubDateRaw = Regex("\"publishDate\":\"([^\"]+)\"").find(html)?.groupValues?.get(1)
                     val uploadDateRaw = Regex("\"uploadDate\":\"([^\"]+)\"").find(html)?.groupValues?.get(1)
-                    val bestDateRaw = startTs ?: pubDateRaw ?: uploadDateRaw
+                    val bestDateRaw = startTs ?: endTs ?: pubDateRaw ?: uploadDateRaw
                     if (!bestDateRaw.isNullOrBlank()) {
                         broadcastDateIst = parseIsoTimestampToIstDate(bestDateRaw)
                     }
 
                     val descMatch = Regex("\"shortDescription\":\"((?:\\\\.|[^\"\\\\])*)\"").find(html)
                     if (descMatch != null) {
-                        description = unescapeJsonString(descMatch.groupValues[1]).take(4000)
+                        description = unescapeJsonString(descMatch.groupValues[1]).take(4500)
                     }
                     if (title.isBlank()) {
                         val titleMatch = Regex("\"title\":\"((?:\\\\.|[^\"\\\\])*)\"").find(html)
@@ -337,12 +425,17 @@ object SyncAndVersionEngine {
                         val tracksJson = tracksMatch.groupValues[1]
                         val captionUrl = pickBestCaptionTrackUrl(tracksJson)
                         if (captionUrl.isNotBlank()) {
-                            transcript = fetchAndCleanCaptionText(captionUrl).take(14000)
+                            transcript = fetchAndCleanCaptionText(captionUrl).take(15000)
                         }
                     }
                 }
             } catch (e: Exception) {
                 Log.w(TAG, "Watch page / caption fetch failed for $videoId: ${e.message}")
+            }
+
+            // If title explicitly specifies the class date, prefer it when broadcastDateIst is missing
+            if (broadcastDateIst.isBlank() && title.isNotBlank()) {
+                broadcastDateIst = extractDateFromTitle(title).orEmpty()
             }
 
             YouTubeVideoContext(
@@ -387,19 +480,34 @@ object SyncAndVersionEngine {
         return try {
             val req = Request.Builder()
                 .url(captionUrl)
-                .header("User-Agent", USER_AGENT)
+                .header("User-Agent", DESKTOP_USER_AGENT)
+                .header("Cookie", "CONSENT=YES+cb")
                 .build()
             val xml = httpClient.newCall(req).execute().use { resp ->
                 if (resp.isSuccessful) resp.body?.string().orEmpty() else ""
             }
             if (xml.isBlank()) return ""
+
             val textRegex = Regex("<text[^>]*>(.*?)</text>", RegexOption.DOT_MATCHES_ALL)
-            val parts = textRegex.findAll(xml).map { m ->
+            val textParts = textRegex.findAll(xml).map { m ->
                 decodeHtmlEntities(m.groupValues[1])
+                    .replace(Regex("<[^>]+>"), " ")
                     .replace(Regex("\\s+"), " ")
                     .trim()
             }.filter { it.isNotEmpty() }.toList()
-            parts.joinToString(" ")
+            if (textParts.isNotEmpty()) {
+                return textParts.joinToString(" ")
+            }
+
+            // Newer srv3 timedtext uses <p> / <s> tags
+            val pRegex = Regex("<p[^>]*>(.*?)</p>", RegexOption.DOT_MATCHES_ALL)
+            val pParts = pRegex.findAll(xml).map { m ->
+                decodeHtmlEntities(m.groupValues[1])
+                    .replace(Regex("<[^>]+>"), " ")
+                    .replace(Regex("\\s+"), " ")
+                    .trim()
+            }.filter { it.isNotEmpty() }.toList()
+            pParts.joinToString(" ")
         } catch (_: Exception) {
             ""
         }
@@ -430,7 +538,7 @@ object SyncAndVersionEngine {
         try {
             val request = Request.Builder()
                 .url(feedUrl)
-                .header("User-Agent", USER_AGENT)
+                .header("User-Agent", DESKTOP_USER_AGENT)
                 .build()
             httpClient.newCall(request).execute().use { response ->
                 if (response.isSuccessful) {
@@ -468,41 +576,176 @@ object SyncAndVersionEngine {
     }
 
     /**
-     * Scans the channel's /streams tab to discover completed daily live classes even when
-     * frequent channel Shorts/uploads push the daily stream out of the 15-item RSS feed.
+     * Scans the channel's /streams tab with Desktop UA to discover completed daily live classes
+     * even when frequent channel Shorts/uploads push the daily stream out of the 15-item RSS feed.
      */
     private fun fetchRecentStreamCandidates(channelHandle: String): List<Pair<String, String>> {
         val found = mutableListOf<Pair<String, String>>()
         val seenIds = mutableSetOf<String>()
-        try {
-            val url = "https://www.youtube.com/$channelHandle/streams"
-            val req = Request.Builder()
-                .url(url)
-                .header("User-Agent", USER_AGENT)
-                .header("Accept-Language", "hi-IN,hi;q=0.9,en-US;q=0.8,en;q=0.7")
-                .build()
-            val html = httpClient.newCall(req).execute().use { resp ->
-                if (resp.isSuccessful) resp.body?.string().orEmpty() else ""
-            }
-            if (html.isBlank()) return emptyList()
-
-            val videoPairRegex = Regex(
-                "\"videoId\":\"([a-zA-Z0-9_-]{11})\".{0,450}?\"title\":\\{\"runs\":\\[\\{\"text\":\"((?:\\\\.|[^\"\\\\])*)\"",
-                RegexOption.DOT_MATCHES_ALL
-            )
-            for (m in videoPairRegex.findAll(html)) {
-                val vid = m.groupValues[1]
-                val title = unescapeJsonString(m.groupValues[2])
-                if (vid !in seenIds) {
-                    seenIds.add(vid)
-                    found.add(vid to title)
+        val urls = listOf(
+            "https://www.youtube.com/$channelHandle/streams",
+            "https://www.youtube.com/$channelHandle/videos"
+        )
+        for (url in urls) {
+            try {
+                val req = Request.Builder()
+                    .url(url)
+                    .header("User-Agent", DESKTOP_USER_AGENT)
+                    .header("Accept-Language", "hi-IN,hi;q=0.9,en-US;q=0.8,en;q=0.7")
+                    .header("Cookie", "CONSENT=YES+cb")
+                    .build()
+                val html = httpClient.newCall(req).execute().use { resp ->
+                    if (resp.isSuccessful) resp.body?.string().orEmpty() else ""
                 }
-                if (found.size >= 20) break
+                if (html.isBlank()) continue
+
+                // Desktop ytInitialData has videoRenderer -> videoId + thumbnails (~600-900 chars) + title.runs[0].text
+                val videoPairRegex = Regex(
+                    "\"videoId\":\"([a-zA-Z0-9_-]{11})\".{0,1400}?\"title\":\\{\"runs\":\\[\\{\"text\":\"((?:\\\\.|[^\"\\\\])*)\"",
+                    RegexOption.DOT_MATCHES_ALL
+                )
+                for (m in videoPairRegex.findAll(html)) {
+                    val vid = m.groupValues[1]
+                    val title = unescapeJsonString(m.groupValues[2])
+                    if (vid !in seenIds && title.isNotBlank()) {
+                        seenIds.add(vid)
+                        found.add(vid to title)
+                    }
+                    if (found.size >= 25) break
+                }
+                if (found.size >= 15) break
+            } catch (e: Exception) {
+                Log.w(TAG, "Channel tab scan skipped for $url: ${e.message}")
             }
-        } catch (e: Exception) {
-            Log.w(TAG, "Channel /streams scan skipped for $channelHandle: ${e.message}")
         }
         return found
+    }
+
+    private fun resolveBestClassDate(
+        title: String,
+        watchBroadcastDateIst: String,
+        rssPublishedDateIst: String
+    ): String {
+        val fallbackYear = watchBroadcastDateIst.take(4).toIntOrNull()
+            ?: rssPublishedDateIst.take(4).toIntOrNull()
+            ?: todayYearMonthIst().first
+        val titleDate = extractDateFromTitle(title, fallbackYear)
+        return when {
+            !titleDate.isNullOrBlank() -> titleDate
+            watchBroadcastDateIst.isNotBlank() -> watchBroadcastDateIst
+            else -> rssPublishedDateIst
+        }
+    }
+
+    /**
+     * Discovers all completed regular daily Current Affairs classes for a channel across RSS + /streams,
+     * attaching each video strictly to its exact IST broadcast/title date.
+     * Skips live streams, upcoming reminders, marathons, Sunday/weekly/monthly/yearly revisions, and non-CA classes.
+     */
+    suspend fun discoverCompletedDailyClasses(
+        category: CurrentAffairCategory,
+        allowedDates: Set<String>? = null,
+        maxWatchChecks: Int = 8
+    ): Pair<List<VideoFeedCandidate>, Int> = withContext(Dispatchers.IO) {
+        var skipped = 0
+        val matched = mutableListOf<VideoFeedCandidate>()
+        val seenVideoIds = mutableSetOf<String>()
+        val rawPool = mutableListOf<VideoFeedCandidate>()
+
+        val feedUrls = buildList {
+            add("https://www.youtube.com/feeds/videos.xml?channel_id=${category.channelId}")
+            if (category == CurrentAffairCategory.NATIONAL_INTERNATIONAL) {
+                add(NATIONAL_PLAYLIST_FEED)
+            }
+        }
+
+        for (feedUrl in feedUrls) {
+            for (candidate in fetchRssFeedEntries(feedUrl)) {
+                if (candidate.videoId in seenVideoIds) continue
+                seenVideoIds.add(candidate.videoId)
+                if (!isEligibleDailyClass(candidate, category)) {
+                    skipped++
+                    continue
+                }
+                rawPool.add(candidate)
+            }
+        }
+
+        // Always enrich with /streams so frequent channel Shorts never hide the daily Current Affairs class
+        for ((vid, title) in fetchRecentStreamCandidates(category.channelHandle)) {
+            if (vid in seenVideoIds) continue
+            seenVideoIds.add(vid)
+            val preCheck = VideoFeedCandidate(
+                videoId = vid,
+                title = title,
+                videoUrl = "https://www.youtube.com/watch?v=$vid",
+                publishedDateIst = ""
+            )
+            if (!isEligibleDailyClass(preCheck, category)) {
+                skipped++
+                continue
+            }
+            rawPool.add(preCheck)
+        }
+
+        // Prioritize candidates whose title date matches allowedDates (if specified)
+        val prioritized = if (!allowedDates.isNullOrEmpty()) {
+            rawPool.sortedByDescending { cand ->
+                val tDate = extractDateFromTitle(cand.title)
+                when {
+                    tDate != null && tDate in allowedDates -> 3
+                    cand.publishedDateIst in allowedDates -> 2
+                    else -> 1
+                }
+            }
+        } else {
+            rawPool
+        }
+
+        var checked = 0
+        val matchedDates = mutableSetOf<String>()
+        for (candidate in prioritized) {
+            if (checked >= maxWatchChecks) break
+
+            // Quick skip if title already clearly has an older date outside allowedDates
+            val titleDateHint = extractDateFromTitle(candidate.title)
+            if (!allowedDates.isNullOrEmpty() && titleDateHint != null && titleDateHint !in allowedDates) {
+                continue
+            }
+
+            checked++
+            val ctx = fetchYouTubeVideoContext(candidate.videoUrl)
+            if (ctx.isLiveNow || ctx.isUpcoming) {
+                skipped++
+                continue
+            }
+            val resolvedTitle = ctx.title.ifBlank { candidate.title }
+            val recheck = candidate.copy(title = resolvedTitle)
+            if (!isEligibleDailyClass(recheck, category)) {
+                skipped++
+                continue
+            }
+
+            val exactDate = resolveBestClassDate(
+                title = resolvedTitle,
+                watchBroadcastDateIst = ctx.broadcastDateIst,
+                rssPublishedDateIst = candidate.publishedDateIst
+            )
+            if (exactDate.isBlank()) continue
+            if (!allowedDates.isNullOrEmpty() && exactDate !in allowedDates) continue
+            if (exactDate in matchedDates) continue
+
+            matchedDates.add(exactDate)
+            matched.add(
+                candidate.copy(
+                    title = resolvedTitle,
+                    publishedDateIst = exactDate,
+                    liveStatus = "completed"
+                )
+            )
+        }
+
+        matched to skipped
     }
 
     suspend fun runSmartDailySyncCheck(
@@ -527,77 +770,11 @@ object SyncAndVersionEngine {
             )
         }
 
-        var skipped = 0
-        val matched = mutableListOf<VideoFeedCandidate>()
-        val seenVideoIds = mutableSetOf<String>()
-
-        // 1. Check official channel RSS feed (+ backup playlist for National)
-        val feedUrls = buildList {
-            add("https://www.youtube.com/feeds/videos.xml?channel_id=${category.channelId}")
-            if (category == CurrentAffairCategory.NATIONAL_INTERNATIONAL) {
-                add(NATIONAL_PLAYLIST_FEED)
-            }
-        }
-
-        for (feedUrl in feedUrls) {
-            for (candidate in fetchRssFeedEntries(feedUrl)) {
-                if (candidate.videoId in seenVideoIds) continue
-                seenVideoIds.add(candidate.videoId)
-
-                if (!isEligibleDailyClass(candidate, category)) {
-                    skipped++
-                    continue
-                }
-                if (candidate.publishedDateIst == targetDate) {
-                    // Verify on watch page that the stream is completed (not live/upcoming)
-                    val ctx = fetchYouTubeVideoContext(candidate.videoUrl)
-                    val exactDate = ctx.broadcastDateIst.ifBlank { candidate.publishedDateIst }
-                    if (ctx.isLiveNow || ctx.isUpcoming) {
-                        skipped++
-                    } else if (exactDate == targetDate) {
-                        matched.add(candidate.copy(publishedDateIst = exactDate))
-                    }
-                }
-            }
-        }
-
-        // 2. If RSS didn't have a match yet, scan the channel's /streams tab for completed daily live classes
-        if (matched.isEmpty()) {
-            val streamCandidates = fetchRecentStreamCandidates(category.channelHandle)
-            var checkedWatchPages = 0
-            for ((vid, title) in streamCandidates) {
-                if (vid in seenVideoIds) continue
-                seenVideoIds.add(vid)
-
-                val preCheck = VideoFeedCandidate(
-                    videoId = vid,
-                    title = title,
-                    videoUrl = "https://www.youtube.com/watch?v=$vid",
-                    publishedDateIst = ""
-                )
-                if (!isEligibleDailyClass(preCheck, category)) {
-                    skipped++
-                    continue
-                }
-                if (checkedWatchPages >= 5) break
-                checkedWatchPages++
-
-                val ctx = fetchYouTubeVideoContext(preCheck.videoUrl)
-                if (ctx.isLiveNow || ctx.isUpcoming) {
-                    skipped++
-                    continue
-                }
-                if (ctx.broadcastDateIst == targetDate) {
-                    matched.add(
-                        preCheck.copy(
-                            title = ctx.title.ifBlank { title },
-                            publishedDateIst = ctx.broadcastDateIst
-                        )
-                    )
-                    break
-                }
-            }
-        }
+        val (matched, skipped) = discoverCompletedDailyClasses(
+            category = category,
+            allowedDates = setOf(targetDate),
+            maxWatchChecks = 8
+        )
 
         val message = if (matched.isNotEmpty()) {
             "${category.channelHandle}: $targetDate की नियमित क्लास मिली ($skipped स्किप)"

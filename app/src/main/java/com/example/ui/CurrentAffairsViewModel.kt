@@ -55,6 +55,14 @@ sealed interface AiRevisionState {
     data class Error(val message: String) : AiRevisionState
 }
 
+data class DiscoveredClassInfo(
+    val date: String,
+    val category: CurrentAffairCategory,
+    val title: String,
+    val videoUrl: String,
+    val errorMessage: String? = null
+)
+
 class CurrentAffairsViewModel(
     private val repository: CurrentAffairsRepository,
     private val localPrefs: LocalPreferencesStore,
@@ -111,6 +119,11 @@ class CurrentAffairsViewModel(
 
     private val _syncProgressLabel = MutableStateFlow<String?>(null)
     val syncProgressLabel: StateFlow<String?> = _syncProgressLabel.asStateFlow()
+
+    private val _discoveredClasses =
+        MutableStateFlow<Map<CurrentAffairCategory, DiscoveredClassInfo>>(emptyMap())
+    val discoveredClasses: StateFlow<Map<CurrentAffairCategory, DiscoveredClassInfo>> =
+        _discoveredClasses.asStateFlow()
 
     private val _aiFormatState = MutableStateFlow<AiFormatState>(AiFormatState.Idle)
     val aiFormatState: StateFlow<AiFormatState> = _aiFormatState.asStateFlow()
@@ -170,7 +183,8 @@ class CurrentAffairsViewModel(
             )
 
     private val cleanedIds = mutableSetOf<String>()
-    private val attemptedAutoSyncKeys = mutableSetOf<String>()
+    private val completedAutoSyncKeys = mutableSetOf<String>()
+    private var autoSyncRunning = false
 
     init {
         viewModelScope.launch {
@@ -229,6 +243,19 @@ class CurrentAffairsViewModel(
         _selectedDate.value = dateStr
         _aiRevisionState.value = AiRevisionState.Idle
         _directExtractState.value = AiFormatState.Idle
+    }
+
+    fun selectDateAndFocusMonth(dateStr: String) {
+        selectDate(dateStr)
+        val parts = dateStr.split("-")
+        if (parts.size == 3) {
+            val y = parts[0].toIntOrNull()
+            val m = parts[1].toIntOrNull()
+            if (y != null && m != null && m in 1..12) {
+                _calYear.value = y
+                _calMonth.value = m
+            }
+        }
     }
 
     fun changeMonth(delta: Int) {
@@ -293,12 +320,17 @@ class CurrentAffairsViewModel(
      * Automatically checks both daily schedules when the app opens or resumes:
      * - National & International (@utkarshclasses13): 8:00 AM IST (after 6:30 AM morning class)
      * - Rajasthan (@utkarshrajasthanexams): 7:00 PM IST (after evening class)
-     * Strictly skips live/upcoming/marathon/Sunday classes and leaves holidays empty.
+     * Also backfills any missing completed regular daily classes from the last 5 days onto their
+     * exact IST broadcast dates. Strictly skips live/upcoming/marathon/Sunday classes and leaves
+     * holiday dates empty.
      */
     fun runAutomaticScheduleSync() {
+        if (autoSyncRunning) return
         viewModelScope.launch {
+            autoSyncRunning = true
             try {
                 val today = SyncAndVersionEngine.todayDateIst()
+                val recent5Days = SyncAndVersionEngine.recentDatesIst(days = 5)
                 val existingRecords = repository.observeDailyRecords().first()
 
                 val categoriesToCheck = listOf(
@@ -307,39 +339,78 @@ class CurrentAffairsViewModel(
                 )
 
                 for (category in categoriesToCheck) {
-                    val key = "${today}_${category.wireValue}"
-                    if (key in attemptedAutoSyncKeys) continue
-                    val alreadySaved = existingRecords.any {
-                        it.date == today && it.categoryEnum() == category && it.items.isNotEmpty()
-                    }
-                    if (alreadySaved) {
-                        attemptedAutoSyncKeys.add(key)
-                        continue
-                    }
-                    if (!SyncAndVersionEngine.isAfterScheduledSyncTimeIst(category)) {
-                        continue
-                    }
+                    val savedDatesForCategory = existingRecords
+                        .filter { it.categoryEnum() == category && it.items.isNotEmpty() }
+                        .map { it.date }
+                        .toSet()
 
-                    attemptedAutoSyncKeys.add(key)
+                    val afterScheduled = SyncAndVersionEngine.isAfterScheduledSyncTimeIst(category)
+                    val allowedDates = recent5Days.filter { date ->
+                        if (date == today) afterScheduled else true
+                    }.toSet()
+
+                    if (allowedDates.isEmpty()) continue
+
+                    val syncKey = "${today}_${category.wireValue}_${if (afterScheduled) "after" else "before"}"
+                    if (syncKey in completedAutoSyncKeys && today in savedDatesForCategory) continue
+                    if (syncKey in completedAutoSyncKeys && savedDatesForCategory.isNotEmpty()) continue
+
                     _isSyncing.value = true
-                    _syncProgressLabel.value = "${category.channelHandle} से आज ($today) की क्लास खोजी जा रही है..."
+                    _syncProgressLabel.value = "${category.channelHandle} से नियमित दैनिक क्लासेस जांची जा रही हैं..."
 
-                    val summary = SyncAndVersionEngine.runSmartDailySyncCheck(
-                        targetDate = today,
+                    val (discovered, skipped) = SyncAndVersionEngine.discoverCompletedDailyClasses(
                         category = category,
-                        manual = false
+                        allowedDates = allowedDates,
+                        maxWatchChecks = 8
                     )
-                    _lastSyncSummary.value = summary
 
-                    val matched = summary.matchedCandidates.firstOrNull()
-                    if (matched != null) {
-                        _syncProgressLabel.value = "${category.labelHi}: Gemini 4-लाइन नोट्स तैयार कर रहा है..."
-                        extractAndSaveInternal(
-                            videoUrl = matched.videoUrl,
-                            date = today,
+                    _lastSyncSummary.value = SyncCheckSummary(
+                        category = category,
+                        targetDate = today,
+                        checkedAtIstLabel = SyncAndVersionEngine.currentIstTimeLabel(),
+                        isAfterScheduledTimeIst = afterScheduled,
+                        skippedCount = skipped,
+                        matchedCandidates = discovered,
+                        statusMessageHi = if (discovered.isNotEmpty()) {
+                            "${category.channelHandle}: ${discovered.size} नियमित क्लास मिली ($skipped स्किप)"
+                        } else {
+                            "${category.channelHandle}: अभी कोई नई नियमित दैनिक क्लास नहीं मिली"
+                        }
+                    )
+
+                    val unsavedCandidates = discovered
+                        .filter { it.publishedDateIst !in savedDatesForCategory }
+                        .sortedByDescending { it.publishedDateIst }
+                        .take(2)
+
+                    var anySaved = false
+                    for (candidate in unsavedCandidates) {
+                        _syncProgressLabel.value = "${category.labelHi} (${candidate.publishedDateIst}): Gemini नोट्स तैयार कर रहा है..."
+                        val resultError = extractAndSaveInternal(
+                            videoUrl = candidate.videoUrl,
+                            date = candidate.publishedDateIst,
                             category = category,
                             showErrorToast = false
                         )
+                        if (resultError == null) {
+                            anySaved = true
+                            _discoveredClasses.value = _discoveredClasses.value - category
+                        } else {
+                            // Never fail silently: keep the discovered class link + friendly error visible
+                            _discoveredClasses.value = _discoveredClasses.value + (
+                                category to DiscoveredClassInfo(
+                                    date = candidate.publishedDateIst,
+                                    category = category,
+                                    title = candidate.title,
+                                    videoUrl = candidate.videoUrl,
+                                    errorMessage = resultError
+                                )
+                            )
+                        }
+                    }
+
+                    if (anySaved || unsavedCandidates.isEmpty()) {
+                        completedAutoSyncKeys.add(syncKey)
                     }
                 }
             } catch (e: CancellationException) {
@@ -347,6 +418,7 @@ class CurrentAffairsViewModel(
             } catch (e: Exception) {
                 Log.w(TAG, "Scheduled auto-sync encountered an error", e)
             } finally {
+                autoSyncRunning = false
                 _isSyncing.value = false
                 _syncProgressLabel.value = null
             }
@@ -359,39 +431,101 @@ class CurrentAffairsViewModel(
             val targetCategory = _selectedCategory.value
             if (manual) {
                 _isSyncing.value = true
+                _directExtractState.value = AiFormatState.Idle
                 _syncProgressLabel.value = "${targetCategory.channelHandle} पर $targetDate की नियमित क्लास खोजी जा रही है..."
             }
             try {
-                val summary = SyncAndVersionEngine.runSmartDailySyncCheck(
-                    targetDate = targetDate,
+                val recent5Days = SyncAndVersionEngine.recentDatesIst(days = 5)
+                val searchDates = (recent5Days + targetDate).toSet()
+                val (discoveredAll, skipped) = SyncAndVersionEngine.discoverCompletedDailyClasses(
                     category = targetCategory,
-                    manual = manual
+                    allowedDates = searchDates,
+                    maxWatchChecks = 8
+                )
+
+                val exactMatch = discoveredAll.firstOrNull { it.publishedDateIst == targetDate }
+                val summary = SyncCheckSummary(
+                    category = targetCategory,
+                    targetDate = targetDate,
+                    checkedAtIstLabel = SyncAndVersionEngine.currentIstTimeLabel(),
+                    isAfterScheduledTimeIst = SyncAndVersionEngine.isAfterScheduledSyncTimeIst(targetCategory),
+                    skippedCount = skipped,
+                    matchedCandidates = if (exactMatch != null) listOf(exactMatch) else discoveredAll,
+                    statusMessageHi = when {
+                        exactMatch != null ->
+                            "${targetCategory.channelHandle}: $targetDate की नियमित क्लास मिली ($skipped स्किप)"
+                        discoveredAll.isNotEmpty() ->
+                            "$targetDate को कोई नियमित क्लास नहीं मिली (${discoveredAll.first().publishedDateIst} की क्लास उपलब्ध)"
+                        else ->
+                            "$targetDate को कोई नियमित दैनिक करंट अफेयर क्लास नहीं मिली — तारीख खाली रखी गई है"
+                    }
                 )
                 _lastSyncSummary.value = summary
 
                 if (manual) {
-                    val existingRecords = (dailyRecordsState.value as? DataUiState.Success)?.data.orEmpty()
-                    val alreadyHasRecord = existingRecords.any {
-                        it.date == targetDate && it.categoryEnum() == targetCategory && it.items.isNotEmpty()
-                    }
-                    val matchedCandidate = summary.matchedCandidates.firstOrNull()
+                    val existingRecords = repository.observeDailyRecords().first()
+                    val savedDates = existingRecords
+                        .filter { it.categoryEnum() == targetCategory && it.items.isNotEmpty() }
+                        .map { it.date }
+                        .toSet()
 
-                    if (!alreadyHasRecord && matchedCandidate != null) {
+                    if (exactMatch != null && targetDate !in savedDates) {
                         _syncProgressLabel.value = "क्लास मिली — Gemini 4-लाइन नोट्स बना रहा है..."
-                        val saved = extractAndSaveInternal(
-                            videoUrl = matchedCandidate.videoUrl,
+                        val err = extractAndSaveInternal(
+                            videoUrl = exactMatch.videoUrl,
                             date = targetDate,
                             category = targetCategory,
                             showErrorToast = true
                         )
-                        if (saved) {
+                        if (err == null) {
+                            _discoveredClasses.value = _discoveredClasses.value - targetCategory
                             showToast("${targetCategory.labelHi} ($targetDate) सिंक होकर सेव हो गया")
+                        } else {
+                            _discoveredClasses.value = _discoveredClasses.value + (
+                                targetCategory to DiscoveredClassInfo(
+                                    date = targetDate,
+                                    category = targetCategory,
+                                    title = exactMatch.title,
+                                    videoUrl = exactMatch.videoUrl,
+                                    errorMessage = err
+                                )
+                            )
+                            showToast(err)
                         }
-                    } else if (alreadyHasRecord) {
+                    } else if (targetDate in savedDates) {
                         showToast("$targetDate का डेटा पहले से उपलब्ध है")
                     } else {
-                        // Strict Same-Date Rule: Never copy another day's class or marathon class
-                        showToast(summary.statusMessageHi)
+                        // Strict Same-Date Rule: Never copy another day's class onto targetDate.
+                        // Instead, save any unsaved recent completed class strictly onto ITS OWN date.
+                        val latestRecent = discoveredAll
+                            .filter { it.publishedDateIst !in savedDates }
+                            .maxByOrNull { it.publishedDateIst }
+                        if (latestRecent != null) {
+                            _syncProgressLabel.value = "${latestRecent.publishedDateIst} की नियमित क्लास सिंक हो रही है..."
+                            val err = extractAndSaveInternal(
+                                videoUrl = latestRecent.videoUrl,
+                                date = latestRecent.publishedDateIst,
+                                category = targetCategory,
+                                showErrorToast = false
+                            )
+                            if (err == null) {
+                                _discoveredClasses.value = _discoveredClasses.value - targetCategory
+                                showToast("${latestRecent.publishedDateIst} की क्लास सेव हुई ($targetDate खाली है)")
+                            } else {
+                                _discoveredClasses.value = _discoveredClasses.value + (
+                                    targetCategory to DiscoveredClassInfo(
+                                        date = latestRecent.publishedDateIst,
+                                        category = targetCategory,
+                                        title = latestRecent.title,
+                                        videoUrl = latestRecent.videoUrl,
+                                        errorMessage = err
+                                    )
+                                )
+                                showToast(summary.statusMessageHi)
+                            }
+                        } else {
+                            showToast(summary.statusMessageHi)
+                        }
                     }
                 }
             } catch (e: CancellationException) {
@@ -408,12 +542,15 @@ class CurrentAffairsViewModel(
         }
     }
 
+    /**
+     * Returns null on success, or a user-facing Hindi error message on failure.
+     */
     private suspend fun extractAndSaveInternal(
         videoUrl: String,
         date: String,
         category: CurrentAffairCategory,
         showErrorToast: Boolean
-    ): Boolean {
+    ): String? {
         return try {
             val videoContext = SyncAndVersionEngine.fetchYouTubeVideoContext(videoUrl)
             val parsedItems = aiService.extractFourLineNotesFromYouTube(
@@ -422,12 +559,11 @@ class CurrentAffairsViewModel(
                 category = category
             )
             if (parsedItems.isEmpty()) {
+                val msg = "इस YouTube वीडियो से कोई प्रश्न प्राप्त नहीं हुआ।"
                 if (showErrorToast) {
-                    _directExtractState.value = AiFormatState.Error(
-                        "इस YouTube वीडियो से कोई प्रश्न प्राप्त नहीं हुआ।"
-                    )
+                    _directExtractState.value = AiFormatState.Error(msg)
                 }
-                return false
+                return msg
             }
             val saveRes = repository.saveDailyRecord(
                 date = date,
@@ -444,20 +580,23 @@ class CurrentAffairsViewModel(
                     fullText = exportText
                 )
                 _directExtractState.value = AiFormatState.Idle
-                true
+                null
             } else {
-                false
+                val msg = "डेटा सेव करने में त्रुटि हुई।"
+                if (showErrorToast) {
+                    _directExtractState.value = AiFormatState.Error(msg)
+                }
+                msg
             }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             Log.e(TAG, "Auto extraction failed for $videoUrl", e)
+            val friendly = CurrentAffairsAiService.toFriendlyHindiError(e)
             if (showErrorToast) {
-                _directExtractState.value = AiFormatState.Error(
-                    e.localizedMessage ?: "YouTube वीडियो से प्रश्न निकालने में त्रुटि आई।"
-                )
+                _directExtractState.value = AiFormatState.Error(friendly)
             }
-            false
+            friendly
         }
     }
 
@@ -603,30 +742,32 @@ class CurrentAffairsViewModel(
             } catch (e: Exception) {
                 Log.e(TAG, "YouTube Gemini extraction failed", e)
                 _aiFormatState.value = AiFormatState.Error(
-                    e.localizedMessage ?: "YouTube वीडियो से प्रश्न निकालने में त्रुटि आई।"
+                    CurrentAffairsAiService.toFriendlyHindiError(e)
                 )
             }
         }
     }
 
-    fun extractAndSaveFromYouTubeUrl(videoUrl: String) {
+    fun extractAndSaveFromYouTubeUrl(videoUrl: String, targetDateOverride: String? = null) {
         val trimmedUrl = videoUrl.trim()
         if (!SyncAndVersionEngine.isYouTubeUrl(trimmedUrl)) {
             showToast("कृपया सही YouTube लिंक दर्ज करें")
             return
         }
-        val date = _selectedDate.value
+        val date = targetDateOverride?.takeIf { it.isNotBlank() } ?: _selectedDate.value
         val category = _selectedCategory.value
         viewModelScope.launch {
             _directExtractState.value = AiFormatState.Loading
-            val ok = extractAndSaveInternal(
+            val err = extractAndSaveInternal(
                 videoUrl = trimmedUrl,
                 date = date,
                 category = category,
                 showErrorToast = true
             )
-            if (ok) {
-                showToast("YouTube क्लास के प्रश्न और लिंक सेव हो गए")
+            if (err == null) {
+                _discoveredClasses.value = _discoveredClasses.value - category
+                selectDateAndFocusMonth(date)
+                showToast("YouTube क्लास के प्रश्न और लिंक ($date) सेव हो गए")
             }
         }
     }

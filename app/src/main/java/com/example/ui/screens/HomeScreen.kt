@@ -21,7 +21,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.CalendarMonth
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.EventBusy
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -46,6 +49,7 @@ import com.example.data.SeedData
 import com.example.ui.AiFormatState
 import com.example.ui.AiRevisionState
 import com.example.ui.DataUiState
+import com.example.ui.DiscoveredClassInfo
 import com.example.ui.components.AiRevisionCard
 import com.example.ui.components.CategorySwitcherBar
 import com.example.ui.components.DateMetaAndShareCard
@@ -64,16 +68,19 @@ fun HomeScreen(
     pinnedItemsState: DataUiState<List<PinnedItem>>,
     isSyncing: Boolean,
     syncProgressLabel: String?,
+    discoveredClass: DiscoveredClassInfo?,
     directExtractState: AiFormatState,
     aiRevisionState: AiRevisionState,
     onSelectCategory: (CurrentAffairCategory) -> Unit,
     onSyncCheck: () -> Unit,
     onOpenPasteModal: (String) -> Unit,
-    onExtractYouTubeDirect: (String) -> Unit,
+    onExtractYouTubeDirect: (String, String?) -> Unit,
     onPrevMonth: () -> Unit,
     onNextMonth: () -> Unit,
     onSelectDate: (String) -> Unit,
+    onJumpToSyncedDate: (String) -> Unit,
     onOpenVideoUrl: (String) -> Unit,
+    onCopyRawUrl: (String, String, CurrentAffairCategory) -> Unit,
     onCopyLink: (DailyRecord) -> Unit,
     onCopyAllNotes: (DailyRecord) -> Unit,
     onShareWhatsApp: (DailyRecord) -> Unit,
@@ -103,6 +110,10 @@ fun HomeScreen(
     val currentRecord = allRecords.firstOrNull {
         it.date == selectedDate && it.categoryEnum() == selectedCategory && it.items.isNotEmpty()
     }
+
+    val latestSyncedForCategory = allRecords
+        .filter { it.categoryEnum() == selectedCategory && it.items.isNotEmpty() && it.date != selectedDate }
+        .maxByOrNull { it.date }
 
     Box(
         modifier = Modifier.fillMaxSize(),
@@ -268,10 +279,118 @@ fun HomeScreen(
                 }
                 is DataUiState.Success -> {
                     if (currentRecord == null) {
+                        // Show discovered class from channel if Gemini extraction failed/pending
+                        if (discoveredClass != null) {
+                            item(key = "discovered_class_card") {
+                                val isExtracting = directExtractState is AiFormatState.Loading
+                                Surface(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(20.dp),
+                                    color = palette.surfaceCard,
+                                    border = BorderStroke(1.dp, palette.accentNational.copy(alpha = 0.45f))
+                                ) {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(16.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Text(
+                                            text = "${discoveredClass.category.channelHandle} पर नियमित क्लास मिली (${discoveredClass.date})",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = palette.accentNational,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Text(
+                                            text = discoveredClass.title,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            color = palette.textPrimary,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        if (!discoveredClass.errorMessage.isNullOrBlank()) {
+                                            Text(
+                                                text = discoveredClass.errorMessage,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.error
+                                            )
+                                        }
+                                        Button(
+                                            onClick = {
+                                                onExtractYouTubeDirect(
+                                                    discoveredClass.videoUrl,
+                                                    discoveredClass.date
+                                                )
+                                            },
+                                            enabled = !isExtracting && !isSyncing,
+                                            shape = RoundedCornerShape(14.dp),
+                                            colors = ButtonDefaults.buttonColors(
+                                                containerColor = palette.accentNational,
+                                                contentColor = MaterialTheme.colorScheme.onTertiary
+                                            ),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(48.dp)
+                                                .testTag("retry_discovered_extract_button")
+                                        ) {
+                                            if (isExtracting) {
+                                                CircularProgressIndicator(
+                                                    modifier = Modifier.size(18.dp),
+                                                    strokeWidth = 2.dp,
+                                                    color = MaterialTheme.colorScheme.onTertiary
+                                                )
+                                                Spacer(modifier = Modifier.width(8.dp))
+                                                Text(
+                                                    text = "Gemini 4-लाइन नोट्स बना रहा है...",
+                                                    style = MaterialTheme.typography.labelLarge,
+                                                    fontWeight = FontWeight.Bold
+                                                )
+                                            } else {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.AutoAwesome,
+                                                    contentDescription = null,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                                Spacer(modifier = Modifier.width(6.dp))
+                                                Text(
+                                                    text = "इस क्लास से 4-लाइन नोट्स निकालें",
+                                                    style = MaterialTheme.typography.labelLarge,
+                                                    fontWeight = FontWeight.Bold
+                                                )
+                                            }
+                                        }
+                                        Row(
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            GlassChipButton(
+                                                label = "लिंक कॉपी",
+                                                icon = Icons.Rounded.ContentCopy,
+                                                highlighted = false,
+                                                onClick = {
+                                                    onCopyRawUrl(
+                                                        discoveredClass.videoUrl,
+                                                        discoveredClass.date,
+                                                        discoveredClass.category
+                                                    )
+                                                }
+                                            )
+                                            GlassChipButton(
+                                                label = "YouTube खोलें",
+                                                icon = Icons.Rounded.PlayArrow,
+                                                highlighted = false,
+                                                onClick = { onOpenVideoUrl(discoveredClass.videoUrl) }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
                         item(key = "empty_date") {
                             val hasSuggestedNationalClass =
                                 selectedCategory == CurrentAffairCategory.NATIONAL_INTERNATIONAL &&
-                                    selectedDate == SeedData.SEED_DATE
+                                    selectedDate == SeedData.SEED_DATE &&
+                                    discoveredClass == null
                             val isExtracting = directExtractState is AiFormatState.Loading
 
                             Surface(
@@ -312,6 +431,17 @@ fun HomeScreen(
                                         textAlign = TextAlign.Center
                                     )
 
+                                    if (latestSyncedForCategory != null) {
+                                        Spacer(modifier = Modifier.height(12.dp))
+                                        GlassChipButton(
+                                            label = "नवीनतम सिंक क्लास देखें: ${latestSyncedForCategory.date}",
+                                            icon = Icons.Rounded.CalendarMonth,
+                                            highlighted = true,
+                                            testTag = "jump_latest_synced_date_button",
+                                            onClick = { onJumpToSyncedDate(latestSyncedForCategory.date) }
+                                        )
+                                    }
+
                                     if (directExtractState is AiFormatState.Error) {
                                         Spacer(modifier = Modifier.height(10.dp))
                                         Text(
@@ -326,7 +456,12 @@ fun HomeScreen(
 
                                     if (hasSuggestedNationalClass) {
                                         Button(
-                                            onClick = { onExtractYouTubeDirect(SeedData.NATIONAL_10_DEC_VIDEO_URL) },
+                                            onClick = {
+                                                onExtractYouTubeDirect(
+                                                    SeedData.NATIONAL_10_DEC_VIDEO_URL,
+                                                    selectedDate
+                                                )
+                                            },
                                             enabled = !isExtracting && !isSyncing,
                                             shape = RoundedCornerShape(14.dp),
                                             colors = ButtonDefaults.buttonColors(
@@ -365,12 +500,23 @@ fun HomeScreen(
                                             }
                                         }
                                         Spacer(modifier = Modifier.height(8.dp))
-                                        GlassChipButton(
-                                            label = "अन्य लिंक पेस्ट करें",
-                                            icon = Icons.Rounded.Add,
-                                            highlighted = false,
-                                            onClick = { onOpenPasteModal(SeedData.NATIONAL_10_DEC_VIDEO_URL) }
-                                        )
+                                        Row(
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            GlassChipButton(
+                                                label = if (isSyncing) "सिंक हो रहा..." else "चैनल सिंक चेक",
+                                                icon = Icons.Rounded.Sync,
+                                                highlighted = false,
+                                                onClick = onSyncCheck
+                                            )
+                                            GlassChipButton(
+                                                label = "अन्य लिंक पेस्ट करें",
+                                                icon = Icons.Rounded.Add,
+                                                highlighted = false,
+                                                onClick = { onOpenPasteModal(SeedData.NATIONAL_10_DEC_VIDEO_URL) }
+                                            )
+                                        }
                                     } else {
                                         Row(
                                             horizontalArrangement = Arrangement.spacedBy(8.dp),

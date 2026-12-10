@@ -26,6 +26,8 @@ import org.json.JSONObject
 private const val TAG = "CurrentAffairsAI"
 private const val PRIMARY_TIMEOUT_MS = 25_000L
 private const val FALLBACK_TIMEOUT_MS = 35_000L
+private const val VIDEO_PRIMARY_TIMEOUT_MS = 45_000L
+private const val VIDEO_FALLBACK_TIMEOUT_MS = 50_000L
 
 private val TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:429|503|504)\\b")
 private val NON_TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:400|401|403)\\b")
@@ -149,13 +151,15 @@ class CurrentAffairsAiService {
     private suspend fun <T> runWithFallback(
         primary: GenerativeModel,
         fallback: GenerativeModel,
+        primaryTimeoutMs: Long = PRIMARY_TIMEOUT_MS,
+        fallbackTimeoutMs: Long = FALLBACK_TIMEOUT_MS,
         block: suspend (GenerativeModel) -> T
     ): T {
         try {
-            return withTimeout(PRIMARY_TIMEOUT_MS) { block(primary) }
+            return withTimeout(primaryTimeoutMs) { block(primary) }
         } catch (e: TimeoutCancellationException) {
             currentCoroutineContext().ensureActive()
-            Log.w(TAG, "Primary model timed out after ${PRIMARY_TIMEOUT_MS}ms; falling back", e)
+            Log.w(TAG, "Primary model timed out after ${primaryTimeoutMs}ms; falling back", e)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -164,7 +168,7 @@ class CurrentAffairsAiService {
             }
             Log.w(TAG, "Primary model hit transient error; falling back", e)
         }
-        return withTimeout(FALLBACK_TIMEOUT_MS) { block(fallback) }
+        return withTimeout(fallbackTimeoutMs) { block(fallback) }
     }
 
     private fun parseStructuredQaJson(jsonString: String): List<QaItem> {
@@ -201,10 +205,16 @@ class CurrentAffairsAiService {
         return result
     }
 
-    private suspend fun streamStructuredContent(requestContent: Content): List<QaItem> {
+    private suspend fun streamStructuredContent(
+        requestContent: Content,
+        primaryTimeoutMs: Long = PRIMARY_TIMEOUT_MS,
+        fallbackTimeoutMs: Long = FALLBACK_TIMEOUT_MS
+    ): List<QaItem> {
         val jsonString = runWithFallback(
             primary = primaryStructuredModel,
-            fallback = fallbackStructuredModel
+            fallback = fallbackStructuredModel,
+            primaryTimeoutMs = primaryTimeoutMs,
+            fallbackTimeoutMs = fallbackTimeoutMs
         ) { model ->
             val buffer = StringBuilder()
             model.generateContentStream(requestContent).collect { chunk ->
@@ -250,40 +260,64 @@ class CurrentAffairsAiService {
             }
             if (videoContext.description.isNotBlank()) {
                 appendLine("विवरण:")
-                appendLine(videoContext.description.take(2500))
+                appendLine(videoContext.description.take(3000))
             }
             if (videoContext.transcriptText.isNotBlank()) {
                 appendLine("कैप्शन/ट्रांसक्रिप्ट:")
-                appendLine(videoContext.transcriptText.take(10000))
+                appendLine(videoContext.transcriptText.take(14000))
             }
             appendLine()
             appendLine(
-                "इस दैनिक करंट अफेयर्स क्लास वीडियो से मुख्य परीक्षा-उपयोगी प्रश्नों (लगभग 6 से 10 प्रश्न) को " +
+                "इस दैनिक करंट अफेयर्स क्लास से मुख्य परीक्षा-उपयोगी प्रश्नों (लगभग 6 से 10 प्रश्न) को " +
                     "सख्त 4-लाइन हिंदी प्रारूप (1. संक्षिप्त शीर्षक, प्रश्न, उत्तर, विस्तृत विवरण) में निकालो। " +
                     "वीडियो के किसी भी टाइमस्टैम्प (जैसे 12:30) का उपयोग बिल्कुल न करो।"
             )
         }
 
-        // Prefer direct YouTube video analysis via fileData + metadata context
+        // Fast Path: When real YouTube captions/transcript were fetched, analyze text directly (~3-6s)
+        // instead of streaming a 1-hour live recording over video URI (which frequently times out).
+        if (videoContext.transcriptText.length >= 150) {
+            return streamStructuredContent(content { text(contextMetaBlock) })
+        }
+
+        // Fallback Path 1: Analyze YouTube video directly via fileData with generous video timeout
         val videoRequest = content {
             fileData(uri = videoContext.watchUrl, mimeType = "video/mp4")
             text(contextMetaBlock)
         }
 
         return try {
-            streamStructuredContent(videoRequest)
+            streamStructuredContent(
+                requestContent = videoRequest,
+                primaryTimeoutMs = VIDEO_PRIMARY_TIMEOUT_MS,
+                fallbackTimeoutMs = VIDEO_FALLBACK_TIMEOUT_MS
+            )
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            // If direct video URI ingestion fails (e.g., live stream still processing or restricted),
-            // fall back to transcript/description extraction ONLY when real text context was fetched.
-            val hasTextContext = videoContext.transcriptText.isNotBlank() ||
-                videoContext.description.length > 60
-            if (hasTextContext) {
-                Log.w(TAG, "Direct YouTube video analysis failed; falling back to fetched transcript/description", e)
+            // Fallback Path 2: If video URI fails, fall back to fetched description/metadata if rich enough
+            val hasRichMetadata = videoContext.description.length > 80
+            if (hasRichMetadata) {
+                Log.w(TAG, "Direct YouTube video analysis failed; falling back to fetched video description", e)
                 streamStructuredContent(content { text(contextMetaBlock) })
             } else {
                 throw e
+            }
+        }
+    }
+
+    companion object {
+        fun toFriendlyHindiError(error: Exception): String {
+            val raw = error.message.orEmpty().lowercase()
+            return when {
+                error is TimeoutCancellationException || "timeout" in raw || "deadline" in raw ->
+                    "वीडियो विश्लेषण में समय समाप्त हो गया। कृपया पुनः प्रयास करें।"
+                "app check" in raw || "403" in raw ->
+                    "Gemini AI सत्यापन (App Check) अस्वीकृत हुआ। कृपया आधिकारिक Release APK या सत्यापित डिवाइस से प्रयास करें।"
+                "unable to resolve host" in raw || "network" in raw || "connect" in raw ->
+                    "इंटरनेट कनेक्शन उपलब्ध नहीं है। नेटवर्क जांच कर पुनः प्रयास करें।"
+                else ->
+                    error.localizedMessage ?: "YouTube वीडियो से प्रश्न निकालने में त्रुटि आई।"
             }
         }
     }

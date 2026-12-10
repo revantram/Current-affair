@@ -83,11 +83,30 @@ class ExampleRobolectricTest {
                 CurrentAffairCategory.NATIONAL_INTERNATIONAL
             )
         )
+
+        // Title date extraction handles English, Hindi, and numeric dates accurately
+        assertEquals(
+            "2026-12-10",
+            SyncAndVersionEngine.extractDateFromTitle("10 Dec 2026 Current Affairs | Kumar Gaurav Sir", 2026)
+        )
+        assertEquals(
+            "2026-12-10",
+            SyncAndVersionEngine.extractDateFromTitle("10 दिसंबर 2026 | फूल पत्ती वाली क्लास", 2026)
+        )
+        assertEquals(
+            "2026-12-09",
+            SyncAndVersionEngine.extractDateFromTitle("09/12/2026 Rajasthan Current Affairs | Narendra Sir", 2026)
+        )
+        assertEquals(5, SyncAndVersionEngine.recentDatesIst(5).size)
     }
 
     @Test
     fun repositorySeeds10Dec2026Successfully() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
+        val versionCfg = SyncAndVersionEngine.loadBundledVersionConfig(context)
+        assertEquals("1.1.0", versionCfg.currentVersion)
+        assertEquals("1.1.0", versionCfg.latestVersion)
+
         val repo = CurrentAffairsRepository(context)
         val seedResult = repo.seedInitial10DecIfMissing()
         assertTrue("Seed failed: ${seedResult.exceptionOrNull()}", seedResult.isSuccess)
