@@ -6,19 +6,31 @@ enum class CurrentAffairCategory(
     val wireValue: String,
     val labelHi: String,
     val sourceHintHi: String,
-    val sourceUrl: String
+    val sourceUrl: String,
+    val channelId: String,
+    val channelHandle: String,
+    val syncHourIst: Int,
+    val syncTimeLabelHi: String
 ) {
     RAJASTHAN(
         wireValue = "rajasthan",
         labelHi = "राजस्थान करंट अफेयर",
-        sourceHintHi = "स्रोत: Utkarsh Rajasthan (शाम)",
-        sourceUrl = "https://youtube.com/@utkarshrajasthanexams"
+        sourceHintHi = "स्रोत: @utkarshrajasthanexams (शाम • 7:00 PM सिंक)",
+        sourceUrl = "https://youtube.com/@utkarshrajasthanexams",
+        channelId = "UCxqCowPF4OO0AN17m12Nr0g",
+        channelHandle = "@utkarshrajasthanexams",
+        syncHourIst = 19,
+        syncTimeLabelHi = "शाम 7:00 PM IST"
     ),
     NATIONAL_INTERNATIONAL(
         wireValue = "national_international",
         labelHi = "राष्ट्रीय एवं अंतर्राष्ट्रीय",
-        sourceHintHi = "स्रोत: राष्ट्रीय/अंतर्राष्ट्रीय प्लेलिस्ट (सुबह 6:30)",
-        sourceUrl = "https://youtube.com/playlist?list=PLOXTRjfQ1uOk"
+        sourceHintHi = "स्रोत: @utkarshclasses13 (सुबह 6:30 • 8:00 AM सिंक)",
+        sourceUrl = "https://youtube.com/@utkarshclasses13",
+        channelId = "UCLuBF4Xr1-BIpcpFFm7zp7w",
+        channelHandle = "@utkarshclasses13",
+        syncHourIst = 8,
+        syncTimeLabelHi = "सुबह 8:00 AM IST"
     );
 
     companion object {

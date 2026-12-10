@@ -31,7 +31,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
@@ -101,6 +103,7 @@ private fun CurrentAffairShell() {
     val toastMessage by viewModel.toastMessage.collectAsStateWithLifecycle()
     val lastSyncSummary by viewModel.lastSyncSummary.collectAsStateWithLifecycle()
     val isSyncing by viewModel.isSyncing.collectAsStateWithLifecycle()
+    val syncProgressLabel by viewModel.syncProgressLabel.collectAsStateWithLifecycle()
     val aiFormatState by viewModel.aiFormatState.collectAsStateWithLifecycle()
     val directExtractState by viewModel.directExtractState.collectAsStateWithLifecycle()
     val aiRevisionState by viewModel.aiRevisionState.collectAsStateWithLifecycle()
@@ -108,6 +111,10 @@ private fun CurrentAffairShell() {
     val recordsState by viewModel.dailyRecordsState.collectAsStateWithLifecycle()
     val pinnedItemsState by viewModel.pinnedItemsState.collectAsStateWithLifecycle()
     val copyHistoryState by viewModel.copyHistoryState.collectAsStateWithLifecycle()
+
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        viewModel.runAutomaticScheduleSync()
+    }
 
     // Handle back navigation cleanly from Settings to Home
     BackHandler(enabled = activeTab == BottomNavTab.SETTINGS) {
@@ -142,6 +149,7 @@ private fun CurrentAffairShell() {
                         recordsState = recordsState,
                         pinnedItemsState = pinnedItemsState,
                         isSyncing = isSyncing,
+                        syncProgressLabel = syncProgressLabel,
                         directExtractState = directExtractState,
                         aiRevisionState = aiRevisionState,
                         onSelectCategory = viewModel::selectCategory,

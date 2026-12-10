@@ -348,15 +348,15 @@ fun SettingsScreen(
                 }
             }
 
-            // 6. 7:00 PM IST Auto-Sync Filter Status
+            // 5. Dual-Schedule Auto-Sync Filter Status (8:00 AM + 7:00 PM IST)
             item(key = "sync_rules") {
                 SettingsSectionCard(
-                    title = "7:00 PM IST ऑटो-सिंक फ़िल्टर नियम",
+                    title = "ऑटो-सिंक समय व फ़िल्टर नियम",
                     icon = Icons.Rounded.Sync,
                     iconTint = palette.accentPrimary
                 ) {
                     Text(
-                        text = "• केवल पूर्ण दैनिक करंट अफेयर्स क्लास सिंक होती है\n• लाइव स्ट्रीम, अपकमिंग रिमाइंडर और रविवार/मैराथन वीडियो स्किप होते हैं\n• सख्त उसी तारीख का मिलान (छुट्टी वाले दिन तारीख खाली रहेगी)",
+                        text = "• राष्ट्रीय/अंतर्राष्ट्रीय (@utkarshclasses13): सुबह 6:30 AM क्लास → सुबह 8:00 AM IST ऑटो-सिंक\n• राजस्थान (@utkarshrajasthanexams): शाम क्लास → शाम 7:00 PM IST ऑटो-सिंक\n• लाइव स्ट्रीम, अपकमिंग, रविवार व मैराथन क्लास हमेशा स्किप होंगी\n• सख्त तारीख नियम: जिस दिन नियमित क्लास न हो, वह तारीख खाली रहेगी",
                         style = MaterialTheme.typography.bodySmall,
                         color = palette.textSecondary
                     )

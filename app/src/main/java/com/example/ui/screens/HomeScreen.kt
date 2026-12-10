@@ -63,6 +63,7 @@ fun HomeScreen(
     recordsState: DataUiState<List<DailyRecord>>,
     pinnedItemsState: DataUiState<List<PinnedItem>>,
     isSyncing: Boolean,
+    syncProgressLabel: String?,
     directExtractState: AiFormatState,
     aiRevisionState: AiRevisionState,
     onSelectCategory: (CurrentAffairCategory) -> Unit,
@@ -136,7 +137,7 @@ fun HomeScreen(
                         border = BorderStroke(1.dp, palette.accentPrimary.copy(alpha = 0.34f))
                     ) {
                         Text(
-                            text = "7:00 PM ऑटो-सिंक",
+                            text = "8:00 AM • 7:00 PM सिंक",
                             style = MaterialTheme.typography.labelSmall,
                             color = palette.accentPrimary,
                             fontWeight = FontWeight.Bold,
@@ -201,6 +202,37 @@ fun HomeScreen(
                     onNextMonth = onNextMonth,
                     onSelectDate = onSelectDate
                 )
+            }
+
+            if (isSyncing && !syncProgressLabel.isNullOrBlank()) {
+                item(key = "sync_progress") {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(16.dp),
+                        color = palette.accentPrimary.copy(alpha = 0.14f),
+                        border = BorderStroke(1.dp, palette.accentPrimary.copy(alpha = 0.36f))
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.dp,
+                                color = palette.accentPrimary
+                            )
+                            Text(
+                                text = syncProgressLabel,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = palette.textPrimary,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+                }
             }
 
             // 5. Loading / Error / Empty / Notes Content
@@ -271,9 +303,9 @@ fun HomeScreen(
                                     Spacer(modifier = Modifier.height(6.dp))
                                     Text(
                                         text = if (hasSuggestedNationalClass) {
-                                            "राष्ट्रीय एवं अंतर्राष्ट्रीय क्लास लिंक (${SeedData.NATIONAL_10_DEC_VIDEO_URL}) से सीधे Gemini द्वारा 4-लाइन प्रश्न निकालें।"
+                                            "${selectedCategory.channelHandle} से सुबह 8:00 AM ऑटो-सिंक (या सीधे दिए गए लिंक से प्रश्न निकालें)।"
                                         } else {
-                                            "जिस दिन क्लास नहीं होती, वह तारीख खाली रहती है। आप किसी भी YouTube क्लास लिंक से सीधे प्रश्न निकाल सकते हैं।"
+                                            "जिस दिन क्लास नहीं होती या केवल मैराथन/रविवार क्लास होती है, वह तारीख खाली रहती है। ${selectedCategory.channelHandle} से जांचने के लिए नीचे दबाएं।"
                                         },
                                         style = MaterialTheme.typography.bodySmall,
                                         color = palette.textSecondary,
@@ -295,7 +327,7 @@ fun HomeScreen(
                                     if (hasSuggestedNationalClass) {
                                         Button(
                                             onClick = { onExtractYouTubeDirect(SeedData.NATIONAL_10_DEC_VIDEO_URL) },
-                                            enabled = !isExtracting,
+                                            enabled = !isExtracting && !isSyncing,
                                             shape = RoundedCornerShape(14.dp),
                                             colors = ButtonDefaults.buttonColors(
                                                 containerColor = palette.accentNational,
@@ -340,12 +372,23 @@ fun HomeScreen(
                                             onClick = { onOpenPasteModal(SeedData.NATIONAL_10_DEC_VIDEO_URL) }
                                         )
                                     } else {
-                                        GlassChipButton(
-                                            label = "YouTube लिंक से प्रश्न निकालें",
-                                            icon = Icons.Rounded.AutoAwesome,
-                                            highlighted = true,
-                                            onClick = { onOpenPasteModal("") }
-                                        )
+                                        Row(
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            GlassChipButton(
+                                                label = if (isSyncing) "सिंक हो रहा..." else "ऑटो-सिंक चेक",
+                                                icon = Icons.Rounded.Sync,
+                                                highlighted = true,
+                                                onClick = onSyncCheck
+                                            )
+                                            GlassChipButton(
+                                                label = "लिंक पेस्ट करें",
+                                                icon = Icons.Rounded.Add,
+                                                highlighted = false,
+                                                onClick = { onOpenPasteModal("") }
+                                            )
+                                        }
                                     }
                                 }
                             }

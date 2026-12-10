@@ -4,14 +4,15 @@ import android.content.Context
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollToNode
-import androidx.compose.ui.test.hasTestTag
 import androidx.test.core.app.ApplicationProvider
+import com.example.data.CurrentAffairCategory
 import com.example.data.CurrentAffairsRepository
 import com.example.data.SyncAndVersionEngine
+import com.example.data.VideoFeedCandidate
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -27,12 +28,60 @@ class ExampleRobolectricTest {
     val composeRule = createAndroidComposeRule<MainActivity>()
 
     @Test
-    fun istTimeLabelFormatsWithoutIllegalPatternCrash() {
+    fun istDateAndSmartDailyFilterRulesWorkAccurately() {
         val label = SyncAndVersionEngine.currentIstTimeLabel()
         assertTrue("Expected IST suffix but got: $label", label.endsWith(" IST"))
         assertEquals(
             "https://www.youtube.com/watch?v=Qco6VITvsXs",
             SyncAndVersionEngine.normalizeYouTubeWatchUrl("https://www.youtube.com/live/Qco6VITvsXs")
+        )
+        // 19:00 UTC on Dec 9 is 00:30 AM IST on Dec 10
+        assertEquals(
+            "2026-12-10",
+            SyncAndVersionEngine.parseIsoTimestampToIstDate("2026-12-09T19:00:00+00:00")
+        )
+
+        // Regular daily National/International class passes
+        assertTrue(
+            SyncAndVersionEngine.isEligibleDailyClass(
+                VideoFeedCandidate("v1", "10 December Daily Current Affairs | फूल पत्ती वाली क्लास | Kumar Gaurav Sir", "url", "2026-12-10"),
+                CurrentAffairCategory.NATIONAL_INTERNATIONAL
+            )
+        )
+        // Regular daily Rajasthan class passes
+        assertTrue(
+            SyncAndVersionEngine.isEligibleDailyClass(
+                VideoFeedCandidate("v2", "10 Dec Rajasthan Current Affairs | नरेंद्र सर", "url", "2026-12-10"),
+                CurrentAffairCategory.RAJASTHAN
+            )
+        )
+        // Marathon class strictly skipped
+        assertFalse(
+            SyncAndVersionEngine.isEligibleDailyClass(
+                VideoFeedCandidate("v3", "Current Affairs महामैराथन 2026 | Kumar Gaurav Sir", "url", "2026-12-10"),
+                CurrentAffairCategory.NATIONAL_INTERNATIONAL
+            )
+        )
+        // Sunday/weekly revision strictly skipped
+        assertFalse(
+            SyncAndVersionEngine.isEligibleDailyClass(
+                VideoFeedCandidate("v4", "रविवार साप्ताहिक करंट अफेयर रिवीजन", "url", "2026-12-10"),
+                CurrentAffairCategory.RAJASTHAN
+            )
+        )
+        // Non-Current-Affairs video strictly skipped
+        assertFalse(
+            SyncAndVersionEngine.isEligibleDailyClass(
+                VideoFeedCandidate("v5", "SSC GD Reasoning Practice Set 12", "url", "2026-12-10"),
+                CurrentAffairCategory.NATIONAL_INTERNATIONAL
+            )
+        )
+        // Live / upcoming stream strictly skipped
+        assertFalse(
+            SyncAndVersionEngine.isEligibleDailyClass(
+                VideoFeedCandidate("v6", "Daily Current Affairs Class", "url", "2026-12-10", liveStatus = "live"),
+                CurrentAffairCategory.NATIONAL_INTERNATIONAL
+            )
         )
     }
 
@@ -53,22 +102,18 @@ class ExampleRobolectricTest {
         assertEquals("करंट अफेयर", context.getString(R.string.app_name))
 
         composeRule.waitForIdle()
-        // Update popup must NOT block app launch
         composeRule.onNodeWithTag("update_later_button").assertDoesNotExist()
 
-        // Switch categories on Home screen
         composeRule.onNodeWithTag("category_tab_national").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("category_tab_rajasthan").performClick()
         composeRule.waitForIdle()
 
-        // Open and close manual paste modal
         composeRule.onNodeWithTag("open_paste_modal_button").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("paste_cancel_button").performClick()
         composeRule.waitForIdle()
 
-        // Navigate to Settings and back to Home
         composeRule.onNodeWithTag("bottom_nav_settings").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("bottom_nav_home").performClick()
