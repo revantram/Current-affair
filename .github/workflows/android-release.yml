@@ -1,0 +1,145 @@
+name: Build & Publish Android APK Release
+
+on:
+  push:
+    branches:
+      - main
+      - master
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    name: Build APK & Create GitHub Release
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Accept Android SDK licenses
+        run: |
+          if [ -n "$ANDROID_HOME" ] && [ -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" ]; then
+            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
+          fi
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "9.3.1"
+
+      - name: Prepare optional Firebase config & signing keystores
+        env:
+          GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
+          DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+        run: |
+          if [ ! -f app/google-services.json ] && [ -n "$GOOGLE_SERVICES_JSON_BASE64" ]; then
+            echo "$GOOGLE_SERVICES_JSON_BASE64" | base64 -d > app/google-services.json
+          fi
+
+          if [ -n "$DEBUG_KEYSTORE_BASE64" ]; then
+            echo "$DEBUG_KEYSTORE_BASE64" | base64 -d > debug.keystore
+          elif [ ! -f debug.keystore ]; then
+            if [ -f debug.keystore.base64 ]; then
+              base64 -d debug.keystore.base64 > debug.keystore
+            else
+              keytool -genkeypair -v \
+                -keystore debug.keystore \
+                -storepass android \
+                -alias androiddebugkey \
+                -keypass android \
+                -keyalg RSA \
+                -keysize 2048 \
+                -validity 10000 \
+                -dname "CN=Android Debug,O=Android,C=US"
+            fi
+          fi
+
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            echo "$KEYSTORE_BASE64" | base64 -d > my-upload-key.jks
+          fi
+
+      - name: Build Android APK
+        id: build
+        env:
+          KEYSTORE_PATH: ${{ github.workspace }}/my-upload-key.jks
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          if [ -f ./gradlew ]; then
+            chmod +x ./gradlew
+            GRADLE_CMD="./gradlew"
+          else
+            GRADLE_CMD="gradle"
+          fi
+
+          mkdir -p release-output
+
+          if [ -f my-upload-key.jks ] && [ -n "$STORE_PASSWORD" ] && [ -n "$KEY_PASSWORD" ]; then
+            echo "Building signed Release APK..."
+            $GRADLE_CMD :app:assembleRelease --no-daemon --stacktrace
+            APK_SRC="app/build/outputs/apk/release/app-release.apk"
+            BUILD_VARIANT="release"
+          else
+            echo "Building installable Debug APK (configure KEYSTORE_BASE64, STORE_PASSWORD, KEY_PASSWORD secrets for Release signing)..."
+            $GRADLE_CMD :app:assembleDebug --no-daemon --stacktrace
+            APK_SRC="app/build/outputs/apk/debug/app-debug.apk"
+            BUILD_VARIANT="debug"
+          fi
+
+          APP_VERSION=$(grep -E 'versionName\s*=' app/build.gradle.kts | head -n 1 | sed -E 's/.*"([^"]+)".*/\1/')
+          APP_VERSION="${APP_VERSION:-1.0.0}"
+
+          if [[ "${{ github.ref }}" == refs/tags/* ]]; then
+            RELEASE_TAG="${{ github.ref_name }}"
+          else
+            RELEASE_TAG="v${APP_VERSION}-build.${{ github.run_number }}"
+          fi
+
+          APK_NAME="CurrentAffair-${RELEASE_TAG}-${BUILD_VARIANT}.apk"
+          cp "$APK_SRC" "release-output/${APK_NAME}"
+
+          if [ -f app/src/main/assets/version.json ]; then
+            cp app/src/main/assets/version.json release-output/version.json
+          fi
+
+          echo "version=${APP_VERSION}" >> "$GITHUB_OUTPUT"
+          echo "tag=${RELEASE_TAG}" >> "$GITHUB_OUTPUT"
+          echo "variant=${BUILD_VARIANT}" >> "$GITHUB_OUTPUT"
+          echo "apk_path=release-output/${APK_NAME}" >> "$GITHUB_OUTPUT"
+          echo "apk_name=${APK_NAME}" >> "$GITHUB_OUTPUT"
+
+      - name: Upload APK build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.build.outputs.apk_name }}
+          path: ${{ steps.build.outputs.apk_path }}
+
+      - name: Publish New GitHub Release with APK
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.build.outputs.tag }}
+          name: "करंट अफेयर ${{ steps.build.outputs.tag }}"
+          make_latest: true
+          generate_release_notes: true
+          body: |
+            ## करंट अफेयर Android ऐप (${{ steps.build.outputs.tag }})
+
+            सीधे इंस्टॉल करने के लिए नीचे दिए गए **APK** फ़ाइल को डाउनलोड करें:
+            - **फ़ाइल:** `${{ steps.build.outputs.apk_name }}`
+            - **बिल्ड प्रकार:** `${{ steps.build.outputs.variant }}`
+            - **कमि‍ट:** `${{ github.sha }}`
+          files: |
+            ${{ steps.build.outputs.apk_path }}
+            release-output/version.json
