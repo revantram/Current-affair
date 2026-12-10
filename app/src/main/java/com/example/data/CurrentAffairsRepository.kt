@@ -122,6 +122,7 @@ class CurrentAffairsRepository(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            android.util.Log.e("CurrentAffairsRepo", "saveDailyRecord failed", e)
             Result.failure(e)
         }
     }
@@ -144,6 +145,7 @@ class CurrentAffairsRepository(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            android.util.Log.e("CurrentAffairsRepo", "seedInitial10DecIfMissing failed", e)
             Result.failure(e)
         }
     }

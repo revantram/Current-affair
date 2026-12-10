@@ -239,7 +239,11 @@ class CurrentAffairsViewModel(
     }
 
     fun openUpdateModal() {
-        _showUpdateModal.value = true
+        if (versionConfig.latestVersion != versionConfig.currentVersion) {
+            _showUpdateModal.value = true
+        } else {
+            showToast("आपका ऐप नवीनतम वर्ज़न (v${versionConfig.currentVersion}) पर है")
+        }
     }
 
     fun closeUpdateModal() {

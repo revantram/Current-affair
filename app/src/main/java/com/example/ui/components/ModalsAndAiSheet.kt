@@ -78,7 +78,7 @@ fun ManualPasteDialog(
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp),
             shape = RoundedCornerShape(24.dp),
-            color = palette.surfaceCard,
+            color = palette.surfaceCard.copy(alpha = 1f),
             border = BorderStroke(1.dp, palette.borderSubtle)
         ) {
             Column(
@@ -261,7 +261,7 @@ fun CleanUpdateDialog(
         Surface(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(24.dp),
-            color = palette.surfaceCard,
+            color = palette.surfaceCard.copy(alpha = 1f),
             border = BorderStroke(1.dp, palette.borderSubtle)
         ) {
             Column(modifier = Modifier.padding(20.dp)) {

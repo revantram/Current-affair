@@ -1,11 +1,11 @@
 {
   "currentVersion": "1.0.0",
-  "latestVersion": "1.1.0",
+  "latestVersion": "1.0.0",
   "releaseTitle": "नया अपडेट उपलब्ध है",
   "changelog": [
     "शाम 7:00 बजे ऑटो-सिंक में सुधार",
     "कैलेंडर डुअल डॉट और तेज़ लोडिंग",
     "5-दिन ऑटो-क्लीनअप अधिक स्थिर"
   ],
-  "downloadUrl": "https://github.com/meritaiyari/current-affair-app/releases/latest"
+  "downloadUrl": ""
 }

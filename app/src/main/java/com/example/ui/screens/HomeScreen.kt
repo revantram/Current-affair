@@ -171,7 +171,7 @@ fun HomeScreen(
                             onClick = onSyncCheck
                         )
                         GlassChipButton(
-                            label = "+ लिंक पेस्ट करें",
+                            label = "लिंक पेस्ट करें",
                             icon = Icons.Rounded.Add,
                             highlighted = true,
                             testTag = "open_paste_modal_button",

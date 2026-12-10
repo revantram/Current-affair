@@ -4,8 +4,13 @@ import android.content.Context
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.hasTestTag
 import androidx.test.core.app.ApplicationProvider
+import com.example.data.CurrentAffairsRepository
 import com.example.data.SyncAndVersionEngine
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -28,18 +33,24 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    fun appLaunchesDirectlyIntoHomeScreenWithoutCrash() {
+    fun repositorySeeds10Dec2026Successfully() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val repo = CurrentAffairsRepository(context)
+        val seedResult = repo.seedInitial10DecIfMissing()
+        assertTrue("Seed failed: ${seedResult.exceptionOrNull()}", seedResult.isSuccess)
+        val records = repo.observeDailyRecords().first()
+        assertTrue("Expected at least 1 seeded record, got ${records.size}", records.isNotEmpty())
+        assertEquals(7, records.first().items.size)
+    }
+
+    @Test
+    fun appLaunchesDirectlyIntoHomeWithSeedDataAndNoUpdatePopup() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         assertEquals("करंट अफेयर", context.getString(R.string.app_name))
 
         composeRule.waitForIdle()
-        // Dismiss update dialog if shown
-        try {
-            composeRule.onNodeWithTag("update_later_button").performClick()
-            composeRule.waitForIdle()
-        } catch (_: Throwable) {
-            // Update dialog might not be present
-        }
+        // Update popup must NOT block app launch
+        composeRule.onNodeWithTag("update_later_button").assertDoesNotExist()
 
         // Switch categories on Home screen
         composeRule.onNodeWithTag("category_tab_national").performClick()
