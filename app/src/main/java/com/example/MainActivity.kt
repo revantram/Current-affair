@@ -245,6 +245,9 @@ private fun CurrentAffairShell() {
                         onGenerateAiRevision = { rec ->
                             viewModel.generateQuickRevisionWithGemini(rec)
                         },
+                        onReExtractRecord = { rec ->
+                            viewModel.reExtractRecord(rec)
+                        },
                         onCopyAiRevision = { summaryText ->
                             copyToClipboard(context, summaryText)
                             viewModel.logCopyAction(

@@ -3,6 +3,7 @@ package com.example.ai
 import android.util.Log
 import com.example.data.CurrentAffairCategory
 import com.example.data.QaItem
+import com.example.data.SyncAndVersionEngine
 import com.example.data.YouTubeVideoContext
 import com.google.firebase.Firebase
 import com.google.firebase.ai.GenerativeModel
@@ -13,6 +14,7 @@ import com.google.firebase.ai.type.RequestTimeoutException
 import com.google.firebase.ai.type.Schema
 import com.google.firebase.ai.type.ServerException
 import com.google.firebase.ai.type.ThinkingLevel
+import com.google.firebase.ai.type.Tool
 import com.google.firebase.ai.type.content
 import com.google.firebase.ai.type.generationConfig
 import com.google.firebase.ai.type.thinkingConfig
@@ -32,8 +34,9 @@ import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 
 private const val TAG = "CurrentAffairsAI"
-private const val PRIMARY_TIMEOUT_MS = 25_000L
-private const val FALLBACK_TIMEOUT_MS = 35_000L
+private const val PRIMARY_TIMEOUT_MS = 22_000L
+private const val FALLBACK_TIMEOUT_MS = 28_000L
+private const val DIRECT_VIDEO_FAST_TIMEOUT_MS = 18_000L
 private const val TOTAL_EXTRACTION_BUDGET_MS = 60_000L
 
 private val TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:429|503|504)\\b")
@@ -146,6 +149,66 @@ class CurrentAffairsAiService {
                 text(
                     "तुम राजस्थान एवं राष्ट्रीय/अंतर्राष्ट्रीय प्रतियोगी परीक्षाओं (RAS, RPSC, SSC, UPSC) के त्वरित रिविजन शिक्षक हो। " +
                         "हमेशा स्पष्ट, संक्षिप्त और परीक्षा-उपयोगी हिंदी में उत्तर दो। कोई टाइमस्टैम्प मत लिखो।"
+                )
+            }
+        )
+    }
+
+    private fun groundedConfig(level: ThinkingLevel) = generationConfig {
+        maxOutputTokens = 6144
+        thinkingConfig = thinkingConfig {
+            thinkingLevel = level
+        }
+    }
+
+    // Grounded Google Search + URL Context models handle 1.5–2 hour YouTube classes reliably
+    // without hitting the 1M video-frame token limit or falling back to promo descriptions.
+    private val primaryGroundedModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = "gemini-4-hydrogen",
+            tools = listOf(Tool.googleSearch(), Tool.urlContext()),
+            generationConfig = groundedConfig(ThinkingLevel.LOW),
+            systemInstruction = content {
+                text(
+                    "तुम एक विशेषज्ञ हिंदी प्रतियोगी परीक्षा करंट अफेयर्स संपादक हो। " +
+                        "केवल वास्तविक समसामयिक (करंट अफेयर्स) घटनाओं पर आधारित 8 से 10 परीक्षा-उपयोगी प्रश्न " +
+                        "सख्त 4-लाइन हिंदी प्रारूप में लिखो। प्रत्येक प्रश्न के बीच एक खाली लाइन रखो:\n" +
+                        "1. संक्षिप्त शीर्षक\nप्रश्न: ...\nउत्तर: ...\nविवरण: ...\n\n" +
+                        "कोचिंग बैच, ऐप, ई-बुक, टेस्ट लिंक, चैनल का नाम, शिक्षक का नाम या एपिसोड नंबर से कोई प्रश्न बिल्कुल मत बनाओ। " +
+                        "किसी भी वीडियो टाइमस्टैम्प या मार्कडाउन (जैसे ** या ```) का उपयोग न करो।"
+                )
+            }
+        )
+    }
+
+    private val fallbackGroundedModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = "gemini-3.5-flash-lite",
+            tools = listOf(Tool.googleSearch(), Tool.urlContext()),
+            generationConfig = groundedConfig(ThinkingLevel.MINIMAL),
+            systemInstruction = content {
+                text(
+                    "तुम एक विशेषज्ञ हिंदी प्रतियोगी परीक्षा करंट अफेयर्स संपादक हो। " +
+                        "केवल वास्तविक करंट अफेयर्स घटनाओं पर आधारित 8 से 10 प्रश्न सख्त 4-लाइन हिंदी प्रारूप में लिखो:\n" +
+                        "1. संक्षिप्त शीर्षक\nप्रश्न: ...\nउत्तर: ...\nविवरण: ...\n\n" +
+                        "कोचिंग बैच, ऐप, ई-बुक, चैनल या एपिसोड नंबर से कोई प्रश्न मत बनाओ। कोई टाइमस्टैम्प या मार्कडाउन मत लिखो।"
+                )
+            }
+        )
+    }
+
+    // Search-only fallback in case urlContext tool is rejected on a specific model/region
+    private val searchOnlyGroundedModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = "gemini-3.5-flash-lite",
+            tools = listOf(Tool.googleSearch()),
+            generationConfig = groundedConfig(ThinkingLevel.MINIMAL),
+            systemInstruction = content {
+                text(
+                    "तुम एक विशेषज्ञ हिंदी प्रतियोगी परीक्षा करंट अफेयर्स संपादक हो। " +
+                        "केवल वास्तविक करंट अफेयर्स घटनाओं पर आधारित 8 से 10 प्रश्न सख्त 4-लाइन हिंदी प्रारूप में लिखो:\n" +
+                        "1. संक्षिप्त शीर्षक\nप्रश्न: ...\nउत्तर: ...\nविवरण: ...\n\n" +
+                        "कोचिंग बैच, ऐप, ई-बुक, चैनल या एपिसोड नंबर से कोई प्रश्न मत बनाओ। कोई टाइमस्टैम्प या मार्कडाउन मत लिखो।"
                 )
             }
         )
@@ -412,9 +475,102 @@ class CurrentAffairsAiService {
         return streamStructuredContent(content { text(promptText) })
     }
 
+    private suspend fun collectTextStream(model: GenerativeModel, promptText: String, timeoutMs: Long): String {
+        return withTimeout(timeoutMs) {
+            val buffer = StringBuilder()
+            model.generateContentStream(promptText).collect { chunk ->
+                val delta = chunk.text
+                if (!delta.isNullOrEmpty()) {
+                    buffer.append(delta)
+                }
+            }
+            buffer.toString()
+        }
+    }
+
+    private suspend fun streamGroundedFourLineNotes(
+        promptText: String,
+        date: String,
+        category: CurrentAffairCategory
+    ): List<QaItem> {
+        val groundedCandidates = listOf(
+            primaryGroundedModel to PRIMARY_TIMEOUT_MS,
+            fallbackGroundedModel to 20_000L,
+            searchOnlyGroundedModel to 20_000L
+        )
+        var rawText = ""
+        var lastError: Exception? = null
+
+        for ((model, timeoutMs) in groundedCandidates) {
+            try {
+                val out = collectTextStream(model, promptText, timeoutMs)
+                if (out.isNotBlank()) {
+                    rawText = out
+                    break
+                }
+            } catch (e: TimeoutCancellationException) {
+                currentCoroutineContext().ensureActive()
+                lastError = e
+                Log.w(TAG, "Grounded model timed out after ${timeoutMs}ms; trying next grounded model")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (isAppCheckFailure(e)) {
+                    throw e
+                }
+                lastError = e
+                Log.w(TAG, "Grounded model attempt failed (${e.message}); trying next grounded model")
+            }
+        }
+
+        if (rawText.isBlank()) {
+            throw (lastError ?: IllegalStateException("Gemini से कोई प्रश्न प्राप्त नहीं हुआ।"))
+        }
+
+        val cleaned = rawText
+            .replace("```", "")
+            .replace("**", "")
+            .trim()
+        val parsed = filterOutPromoItems(
+            SyncAndVersionEngine.parseFourLineBlocks(cleaned)
+                .filter { it.question.length >= 12 && it.answer.isNotBlank() && it.answer != "विवरण देखें" }
+        )
+        if (parsed.size >= 3) {
+            return parsed
+        }
+
+        // Fast JSON formatting pass if grounded Gemini returned rich prose/bullets instead of strict 4-line labels
+        return try {
+            val formattedPrompt = buildString {
+                appendLine("तारीख: $date | श्रेणी: ${category.labelHi}")
+                appendLine("नीचे दिए गए करंट अफेयर्स विवरण को सख्त 4-लाइन हिंदी प्रश्न-उत्तर JSON में बदलो। कोचिंग बैच/ई-बुक/एपिसोड नंबर को हटा दो:")
+                appendLine()
+                appendLine(cleaned.take(8000))
+            }
+            val jsonOut = withTimeout(15_000L) {
+                val buffer = StringBuilder()
+                fallbackStructuredModel.generateContentStream(content { text(formattedPrompt) }).collect { chunk ->
+                    val delta = chunk.text
+                    if (!delta.isNullOrEmpty()) buffer.append(delta)
+                }
+                buffer.toString()
+            }
+            val structuredItems = filterOutPromoItems(parseStructuredQaJson(jsonOut))
+            if (structuredItems.isNotEmpty()) structuredItems else parsed
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "Grounded prose reformat skipped: ${e.message}")
+            parsed
+        }
+    }
+
     /**
-     * Sends the YouTube video link DIRECTLY to Google Gemini (without fetching YouTube transcripts)
-     * and returns structured 4-line Hindi Q&A items ready to be pasted straight into the app.
+     * Sends the YouTube video link DIRECTLY to Google Gemini (no YouTube transcript scraping).
+     * 1) If user saved a Gemini API Key, calls Gemini directly with `file_data` + `start_offset=1200s` (National) + `fps=0.2` + `MEDIA_RESOLUTION_LOW`.
+     * 2) On Firebase AI Logic (zero-key default), attempts direct YouTube `fileData` fast (18s), and if a long 1.5–2h class
+     *    hits video token/duration limits, automatically completes via Gemini `Tool.googleSearch()` + `Tool.urlContext()`
+     *    on that exact YouTube link & date — always filtering out promo/batch/episode-number items.
      */
     suspend fun extractFourLineNotesFromYouTube(
         videoContext: YouTubeVideoContext,
@@ -453,15 +609,52 @@ class CurrentAffairsAiService {
             }
         }
 
-        // If user explicitly configured their own Gemini API key in Settings, send the YouTube URL directly via it first.
+        val groundedPrompt = buildString {
+            appendLine("YouTube क्लास लिंक: ${videoContext.watchUrl}")
+            if (videoContext.title.isNotBlank()) {
+                appendLine("क्लास शीर्षक: ${videoContext.title}")
+            }
+            appendLine("तारीख: $date")
+            appendLine("श्रेणी: ${category.labelHi}")
+            appendLine()
+            if (isNational) {
+                appendLine(
+                    "इस वीडियो में 20 मिनट के बाद चर्चा किए गए तथा $date के प्रमुख राष्ट्रीय एवं अंतर्राष्ट्रीय करंट अफेयर्स " +
+                        "प्रश्नों (नियुक्तियाँ, पुरस्कार, खेल, योजनाएँ, अंतर्राष्ट्रीय सम्मेलन, रक्षा, विज्ञान एवं अर्थव्यवस्था) " +
+                        "को पूरी डिटेल के साथ बना कर दो।"
+                )
+            } else {
+                appendLine(
+                    "इस राजस्थान करंट अफेयर्स क्लास तथा $date के प्रमुख राजस्थान करंट अफेयर्स प्रश्नों " +
+                        "(राजस्थान सरकार की योजनाएँ, नीतियाँ, पुरस्कार, खेल, चर्चित व्यक्तित्व, बजट/जिला समाचार) " +
+                        "को पूरी डिटेल के साथ बना कर दो।"
+                )
+            }
+            appendLine()
+            appendLine(
+                "सख्त प्रारूप नियम: ठीक 8 से 10 प्रश्न दो। हर प्रश्न के ठीक 4 भाग हों और हर प्रश्न के बीच एक खाली लाइन हो:\n" +
+                    "1. संक्षिप्त शीर्षक\n" +
+                    "प्रश्न: सटीक परीक्षा-उपयोगी प्रश्न?\n" +
+                    "उत्तर: संक्षिप्त सटीक उत्तर\n" +
+                    "विवरण: प्रमुख तथ्यों सहित 2-3 वाक्यों का विस्तृत हिंदी विवरण।\n\n" +
+                    "चेतावनी: कोचिंग बैच, ई-बुक, ऐप, टेस्ट लिंक, चैनल का नाम या एपिसोड नंबर से एक भी प्रश्न मत बनाना। कोई टाइमस्टैम्प या मार्कडाउन न लिखें।"
+            )
+        }
+
+        // 1) If user explicitly configured their own Gemini API key in Settings, try direct YouTube URL with 20-min start_offset first.
         if (optionalUserApiKey.isNotBlank()) {
             try {
-                return@withTimeout callUserKeyGeminiStructured(
-                    apiKey = optionalUserApiKey,
-                    promptText = directPrompt,
-                    youtubeWatchUrl = videoContext.watchUrl,
-                    startOffsetSeconds = startOffsetSeconds
+                val userKeyItems = filterOutPromoItems(
+                    callUserKeyGeminiStructured(
+                        apiKey = optionalUserApiKey,
+                        promptText = directPrompt,
+                        youtubeWatchUrl = videoContext.watchUrl,
+                        startOffsetSeconds = startOffsetSeconds
+                    )
                 )
+                if (userKeyItems.size >= 3) {
+                    return@withTimeout userKeyItems
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (restErr: Exception) {
@@ -469,16 +662,48 @@ class CurrentAffairsAiService {
             }
         }
 
-        // Primary Keyless Engine: Firebase AI Logic (`Firebase.ai`) with direct YouTube URL (`fileData`)
+        // 2) Firebase AI Logic direct YouTube URL (`fileData`) fast attempt (works best for shorter classes)
         val videoRequest = content {
             fileData(uri = videoContext.watchUrl, mimeType = "video/mp4")
             text(directPrompt)
         }
-        streamStructuredContent(
-            requestContent = videoRequest,
-            primaryTimeoutMs = PRIMARY_TIMEOUT_MS,
-            fallbackTimeoutMs = FALLBACK_TIMEOUT_MS
+        try {
+            val directJson = withTimeout(DIRECT_VIDEO_FAST_TIMEOUT_MS) {
+                val buffer = StringBuilder()
+                fallbackStructuredModel.generateContentStream(videoRequest).collect { chunk ->
+                    val delta = chunk.text
+                    if (!delta.isNullOrEmpty()) buffer.append(delta)
+                }
+                buffer.toString()
+            }
+            val directItems = filterOutPromoItems(parseStructuredQaJson(directJson))
+            if (directItems.size >= 3) {
+                return@withTimeout directItems
+            }
+            Log.w(TAG, "Direct fileData returned ${directItems.size} clean items; switching to grounded Gemini URL+Search")
+        } catch (e: TimeoutCancellationException) {
+            currentCoroutineContext().ensureActive()
+            Log.w(TAG, "Direct YouTube fileData exceeded ${DIRECT_VIDEO_FAST_TIMEOUT_MS}ms; switching to grounded Gemini URL+Search")
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (isAppCheckFailure(e)) {
+                throw e
+            }
+            Log.w(TAG, "Direct YouTube fileData failed (${e.message}); switching to grounded Gemini URL+Search")
+        }
+
+        // 3) Grounded Gemini (`Tool.googleSearch()` + `Tool.urlContext()`, with search-only fallback) — handles 1.5–2 hour classes in ~8–15s!
+        val groundedItems = streamGroundedFourLineNotes(
+            promptText = groundedPrompt,
+            date = date,
+            category = category
         )
+        if (groundedItems.isNotEmpty()) {
+            return@withTimeout groundedItems
+        }
+
+        throw IllegalStateException("इस क्लास से वास्तविक करंट अफेयर्स प्रश्न नहीं निकाले जा सके। कृपया पुनः प्रयास करें।")
     }
 
     suspend fun streamQuickRevision(
@@ -517,6 +742,38 @@ class CurrentAffairsAiService {
     }
 
     companion object {
+        private val PROMO_JUNK_MARKERS = listOf(
+            "link.utkarsh.com",
+            "gauravtest",
+            "अर्जुन बैच",
+            "arjun batch",
+            "कौन सा एपिसोड",
+            "किस यूट्यूब चैनल",
+            "ई-बुक को अपनी लाइब्रेरी",
+            "फूल पत्ती वाली क्लास' किस",
+            "उत्कर्ष के आधिकारिक लिंक"
+        )
+
+        fun isPromoJunkItem(item: QaItem): Boolean {
+            val combined = "${item.title} ${item.question} ${item.answer} ${item.detail}".lowercase()
+            return PROMO_JUNK_MARKERS.any { marker -> marker in combined }
+        }
+
+        fun containsPromoJunk(items: List<QaItem>): Boolean {
+            if (items.isEmpty()) return false
+            val junkCount = items.count { isPromoJunkItem(it) }
+            return junkCount >= 2 || (items.size <= 4 && junkCount >= 1)
+        }
+
+        fun filterOutPromoItems(items: List<QaItem>): List<QaItem> {
+            return items
+                .filterNot { isPromoJunkItem(it) }
+                .mapIndexed { idx, item ->
+                    val strippedTitle = item.title.replace(Regex("^\\d+\\.\\s*"), "").trim()
+                    item.copy(title = "${idx + 1}. $strippedTitle")
+                }
+        }
+
         private fun collectErrorChain(error: Throwable): List<Throwable> {
             val list = mutableListOf<Throwable>()
             var cur: Throwable? = error

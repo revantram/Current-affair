@@ -33,6 +33,7 @@ import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.School
 import androidx.compose.material.icons.rounded.Settings
@@ -397,6 +398,8 @@ fun DateMetaAndShareCard(
     onCopyMeriTaiyari: () -> Unit,
     onGenerateAiRevision: () -> Unit,
     isAiRevisionLoading: Boolean,
+    onReExtractRecord: () -> Unit,
+    isReExtracting: Boolean,
     modifier: Modifier = Modifier
 ) {
     val palette = LocalAppPalette.current
@@ -526,6 +529,13 @@ fun DateMetaAndShareCard(
                     accentOverride = palette.accentNational,
                     testTag = "gemini_quick_revision_button",
                     onClick = onGenerateAiRevision
+                )
+                GlassChipButton(
+                    label = if (isReExtracting) "अपडेट हो रहा..." else "दोबारा निकालें",
+                    icon = Icons.Rounded.Refresh,
+                    highlighted = false,
+                    testTag = "re_extract_record_button",
+                    onClick = onReExtractRecord
                 )
             }
         }

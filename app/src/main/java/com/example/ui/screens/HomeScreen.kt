@@ -92,6 +92,7 @@ fun HomeScreen(
     onCopyMeriTaiyari: (DailyRecord) -> Unit,
     onTogglePin: (QaItem, DailyRecord) -> Unit,
     onGenerateAiRevision: (DailyRecord) -> Unit,
+    onReExtractRecord: (DailyRecord) -> Unit,
     onCopyAiRevision: (String) -> Unit,
     onDismissAiRevision: () -> Unit
 ) {
@@ -574,7 +575,9 @@ fun HomeScreen(
                                 onCopyMeriTaiyari = { onCopyMeriTaiyari(currentRecord) },
                                 onGenerateAiRevision = { onGenerateAiRevision(currentRecord) },
                                 isAiRevisionLoading = aiRevisionState is AiRevisionState.Loading ||
-                                    aiRevisionState is AiRevisionState.Streaming
+                                    aiRevisionState is AiRevisionState.Streaming,
+                                onReExtractRecord = { onReExtractRecord(currentRecord) },
+                                isReExtracting = directExtractState is AiFormatState.Loading
                             )
                         }
 

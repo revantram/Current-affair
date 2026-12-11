@@ -102,5 +102,16 @@ class SyncEngineUnitTest {
         )
         val hindiOtherMsg = com.example.ai.CurrentAffairsAiService.toFriendlyHindiError(wrappedOther)
         assertTrue("Expected inner cause in Hindi error but got: $hindiOtherMsg", "Unsupported YouTube URI" in hindiOtherMsg)
+
+        // Promo-junk detector catches description/batch/episode promo cards and preserves real CA Q&As
+        val mixedItems = listOf(
+            com.example.data.QaItem("1", "1. दैनिक करेंट अफेयर्स एपिसोड 2253", "कौन सा एपिसोड 11 दिसंबर को प्रसारित किया गया?", "एपिसोड 2253", "विवरण"),
+            com.example.data.QaItem("2", "2. अर्जुन बैच और स्टेटिक जीके", "कौन सा विशेष बैच संचालित किया जा रहा है?", "अर्जुन बैच 2.0", "http://link.utkarsh.com/GauravTest"),
+            com.example.data.QaItem("3", "3. राष्ट्रीय मानवाधिकार दिवस 2026", "प्रतिवर्ष मानवाधिकार दिवस कब मनाया जाता है?", "10 दिसंबर", "संयुक्त राष्ट्र द्वारा 1948 में मानवाधिकार घोषणा अपनाई गई थी।")
+        )
+        assertTrue(com.example.ai.CurrentAffairsAiService.containsPromoJunk(mixedItems))
+        val cleanedItems = com.example.ai.CurrentAffairsAiService.filterOutPromoItems(mixedItems)
+        assertEquals(1, cleanedItems.size)
+        assertEquals("1. राष्ट्रीय मानवाधिकार दिवस 2026", cleanedItems.first().title)
     }
 }

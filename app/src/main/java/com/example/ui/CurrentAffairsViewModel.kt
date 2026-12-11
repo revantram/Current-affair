@@ -443,7 +443,11 @@ class CurrentAffairsViewModel(
                 for (category in categoriesToCheck) {
                     currentCoroutineContext().ensureActive()
                     val savedDatesForCategory = existingRecords
-                        .filter { it.categoryEnum() == category && it.items.isNotEmpty() }
+                        .filter {
+                            it.categoryEnum() == category &&
+                                it.items.isNotEmpty() &&
+                                !CurrentAffairsAiService.containsPromoJunk(it.items)
+                        }
                         .map { it.date }
                         .toSet()
 
@@ -575,7 +579,11 @@ class CurrentAffairsViewModel(
                 if (manual) {
                     val existingRecords = repository.observeDailyRecords().first()
                     val savedDates = existingRecords
-                        .filter { it.categoryEnum() == targetCategory && it.items.isNotEmpty() }
+                        .filter {
+                            it.categoryEnum() == targetCategory &&
+                                it.items.isNotEmpty() &&
+                                !CurrentAffairsAiService.containsPromoJunk(it.items)
+                        }
                         .map { it.date }
                         .toSet()
 
@@ -938,6 +946,37 @@ class CurrentAffairsViewModel(
                     )
                 }
                 showToast(err)
+            }
+        }
+    }
+
+    fun reExtractRecord(record: DailyRecord) {
+        val url = record.videoUrl.trim()
+        if (!SyncAndVersionEngine.isYouTubeUrl(url)) {
+            showToast("इस तारीख में मान्य YouTube लिंक नहीं है")
+            return
+        }
+        cancelActiveSync(showFeedback = false)
+        val category = record.categoryEnum()
+        activeSyncJob = viewModelScope.launch {
+            _isSyncing.value = true
+            _directExtractState.value = AiFormatState.Loading
+            _syncProgressLabel.value = "${category.labelHi} (${record.date}): नए करंट अफेयर्स प्रश्न निकाले जा रहे हैं..."
+            try {
+                val err = extractAndSaveInternal(
+                    videoUrl = url,
+                    date = record.date,
+                    category = category,
+                    showErrorToast = true
+                )
+                if (err == null) {
+                    showToast("${record.date} के प्रश्न अपडेट हो गए")
+                } else {
+                    showToast(err)
+                }
+            } finally {
+                _isSyncing.value = false
+                _syncProgressLabel.value = null
             }
         }
     }
