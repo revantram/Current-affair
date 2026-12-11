@@ -1,5 +1,6 @@
 package com.example.ui
 
+import android.content.Context
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -11,6 +12,7 @@ import com.example.data.CurrentAffairCategory
 import com.example.data.CurrentAffairsRepository
 import com.example.data.DailyRecord
 import com.example.data.FIVE_DAYS_MILLIS
+import com.example.data.GeminiShareSyncEngine
 import com.example.data.LocalPreferencesStore
 import com.example.data.PinnedItem
 import com.example.data.QaItem
@@ -69,6 +71,7 @@ data class DiscoveredClassInfo(
 )
 
 class CurrentAffairsViewModel(
+    private val appContext: Context,
     private val repository: CurrentAffairsRepository,
     private val localPrefs: LocalPreferencesStore,
     private val aiService: CurrentAffairsAiService,
@@ -127,6 +130,9 @@ class CurrentAffairsViewModel(
 
     private val _githubRepo = MutableStateFlow(versionConfig.githubRepo)
     val githubRepo: StateFlow<String> = _githubRepo.asStateFlow()
+
+    private val _geminiShareUrl = MutableStateFlow(GeminiShareSyncEngine.DEFAULT_GEMINI_SHARE_URL)
+    val geminiShareUrl: StateFlow<String> = _geminiShareUrl.asStateFlow()
 
     private val _toastMessage = MutableStateFlow<String?>(null)
     val toastMessage: StateFlow<String?> = _toastMessage.asStateFlow()
@@ -204,6 +210,7 @@ class CurrentAffairsViewModel(
 
     private val cleanedIds = mutableSetOf<String>()
     private val completedAutoSyncKeys = mutableSetOf<String>()
+    private var lastAutoGeminiShareSyncKey: String? = null
     private var activeSyncJob: Job? = null
     private var lastAutoUpdateCheckMillis: Long = 0L
 
@@ -225,12 +232,19 @@ class CurrentAffairsViewModel(
             }
         }
         viewModelScope.launch {
+            localPrefs.geminiShareUrl.collect { savedUrl ->
+                _geminiShareUrl.value = savedUrl
+            }
+        }
+        viewModelScope.launch {
             repository.seedInitial10DecIfMissing()
-            // Wait briefly for stored preferences (optional API key / repo) before initial sync
+            // Wait briefly for stored preferences (optional API key / repo / Gemini share link) before initial sync
             val savedKey = localPrefs.customGeminiApiKey.first()
             _customGeminiApiKey.value = savedKey
             val savedRepo = localPrefs.githubRepo.first()
             if (savedRepo.isNotBlank()) _githubRepo.value = savedRepo
+            val savedShareUrl = localPrefs.geminiShareUrl.first()
+            _geminiShareUrl.value = savedShareUrl
 
             // Run update check and schedule sync in parallel on launch
             checkForAppUpdates(manual = false)
@@ -411,6 +425,193 @@ class CurrentAffairsViewModel(
         }
     }
 
+    fun saveGeminiShareUrl(url: String) {
+        val cleaned = GeminiShareSyncEngine.extractGeminiShareUrl(url) ?: url.trim()
+        _geminiShareUrl.value = cleaned
+        viewModelScope.launch {
+            localPrefs.saveGeminiShareUrl(cleaned)
+            lastAutoGeminiShareSyncKey = null
+            if (GeminiShareSyncEngine.isGeminiShareUrl(cleaned)) {
+                showToast("Gemini चैट लिंक सेव हुआ — प्रश्न सिंक हो रहे हैं...")
+                syncFromGeminiShareLink(manual = true)
+            } else if (cleaned.isBlank()) {
+                showToast("डिफ़ॉल्ट Gemini चैट लिंक पुनः सेट किया गया")
+            } else {
+                showToast("कृपया मान्य https://share.gemini.google/... लिंक डालें")
+            }
+        }
+    }
+
+    fun syncFromGeminiShareLink(manual: Boolean = true) {
+        val shareUrl = _geminiShareUrl.value.trim()
+        if (!GeminiShareSyncEngine.isGeminiShareUrl(shareUrl)) {
+            if (manual) {
+                showToast("सेटिंग्स में मान्य Gemini शेयर लिंक सेव करें")
+            }
+            return
+        }
+        if (manual) {
+            cancelActiveSync(showFeedback = false)
+        }
+        activeSyncJob = viewModelScope.launch {
+            _isSyncing.value = true
+            _syncProgressLabel.value = "जुड़े हुए Gemini चैट से राजस्थान व राष्ट्रीय प्रश्न लाए जा रहे हैं..."
+            try {
+                val importedCount = syncFromGeminiShareInternal(shareUrl = shareUrl, showFeedback = manual)
+                if (importedCount > 0) {
+                    val today = SyncAndVersionEngine.todayDateIst()
+                    val after7Pm = SyncAndVersionEngine.isAfterScheduledSyncTimeIst(CurrentAffairCategory.RAJASTHAN)
+                    lastAutoGeminiShareSyncKey = "${today}_${if (after7Pm) "after7pm" else "before7pm"}_$shareUrl"
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } finally {
+                _isSyncing.value = false
+                _syncProgressLabel.value = null
+            }
+        }
+    }
+
+    private suspend fun syncFromGeminiShareInternal(
+        shareUrl: String,
+        showFeedback: Boolean
+    ): Int {
+        return try {
+            val rawText = GeminiShareSyncEngine.extractTextFromGeminiShareUrl(
+                context = appContext,
+                shareUrl = shareUrl,
+                timeoutMs = 16_000L
+            )
+            saveParsedGeminiChatText(
+                rawText = rawText,
+                sourceUrl = shareUrl,
+                showFeedback = showFeedback
+            )
+        } catch (e: TimeoutCancellationException) {
+            currentCoroutineContext().ensureActive()
+            Log.w(TAG, "Gemini Share sync timed out for $shareUrl", e)
+            if (showFeedback) {
+                showToast("Gemini चैट लोड होने में समय समाप्त हो गया। कृपया पुनः प्रयास करें।")
+            }
+            0
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "Gemini Share sync failed for $shareUrl", e)
+            if (showFeedback) {
+                showToast(e.message ?: "Gemini चैट से प्रश्न पढ़ने में समस्या आई")
+            }
+            0
+        }
+    }
+
+    private suspend fun saveParsedGeminiChatText(
+        rawText: String,
+        sourceUrl: String,
+        showFeedback: Boolean
+    ): Int {
+        val today = SyncAndVersionEngine.todayDateIst()
+        val batches = GeminiShareSyncEngine.parseGeminiChatIntoCategoryRecords(
+            rawText = rawText,
+            fallbackDate = today
+        )
+        if (batches.isEmpty()) {
+            if (showFeedback) {
+                showToast("Gemini चैट में अभी प्रश्न-उत्तर नहीं मिले। नया शेयर लिंक या टेक्स्ट पेस्ट करें।")
+            }
+            return 0
+        }
+
+        var totalQuestions = 0
+        var latestForActiveCategory: String? = null
+        val savedCategoryLabels = mutableSetOf<String>()
+
+        for (batch in batches) {
+            val saveRes = repository.saveDailyRecord(
+                date = batch.date,
+                category = batch.category,
+                videoId = "gemini_share_${batch.date}_${batch.category.wireValue}",
+                videoUrl = sourceUrl,
+                items = batch.items
+            )
+            if (saveRes.isSuccess) {
+                totalQuestions += batch.items.size
+                savedCategoryLabels.add(batch.category.labelHi)
+                _discoveredClasses.value = _discoveredClasses.value - batch.category
+                if (batch.category == _selectedCategory.value) {
+                    if (latestForActiveCategory == null || batch.date > latestForActiveCategory) {
+                        latestForActiveCategory = batch.date
+                    }
+                }
+                val exportText = SyncAndVersionEngine.formatFullExport(batch.date, sourceUrl, batch.items)
+                repository.addCopyHistory(
+                    date = batch.date,
+                    category = batch.category,
+                    fullText = exportText
+                )
+            }
+        }
+
+        if (totalQuestions > 0) {
+            val targetDate = latestForActiveCategory ?: batches.first().date
+            selectDateAndFocusMonth(targetDate)
+            _lastSyncSummary.value = SyncCheckSummary(
+                category = _selectedCategory.value,
+                targetDate = targetDate,
+                checkedAtIstLabel = SyncAndVersionEngine.currentIstTimeLabel(),
+                isAfterScheduledTimeIst = SyncAndVersionEngine.isAfterScheduledSyncTimeIst(CurrentAffairCategory.RAJASTHAN),
+                skippedCount = 0,
+                matchedCandidates = emptyList(),
+                statusMessageHi = "Gemini चैट सिंक सफल: ${savedCategoryLabels.joinToString(" + ")} ($totalQuestions प्रश्न)"
+            )
+            if (showFeedback) {
+                showToast("Gemini चैट से $totalQuestions प्रश्न (${savedCategoryLabels.joinToString(" + ")}) सेव हो गए")
+            }
+        }
+        return totalQuestions
+    }
+
+    /**
+     * Handles incoming Android Share (`ACTION_SEND` text/plain) directly from the Google Gemini app
+     * or YouTube app so 1 tap imports either a Gemini share link, YouTube URL, or full Q&A text.
+     */
+    fun handleSharedIncomingText(sharedText: String) {
+        val trimmed = sharedText.trim()
+        if (trimmed.isBlank()) return
+        _activeTab.value = BottomNavTab.HOME
+
+        val geminiUrl = GeminiShareSyncEngine.extractGeminiShareUrl(trimmed)
+        if (geminiUrl != null && trimmed.length <= 260) {
+            saveGeminiShareUrl(geminiUrl)
+            return
+        }
+
+        if (SyncAndVersionEngine.isYouTubeUrl(trimmed) && trimmed.length <= 260) {
+            extractAndSaveFromYouTubeUrl(trimmed)
+            return
+        }
+
+        // Direct Q&A text shared from the Gemini app -> parse & split Rajasthan + National immediately
+        cancelActiveSync(showFeedback = false)
+        activeSyncJob = viewModelScope.launch {
+            _isSyncing.value = true
+            _syncProgressLabel.value = "शेयर किए गए Gemini नोट्स सेव किए जा रहे हैं..."
+            try {
+                val count = saveParsedGeminiChatText(
+                    rawText = trimmed,
+                    sourceUrl = _geminiShareUrl.value.ifBlank { GeminiShareSyncEngine.DEFAULT_GEMINI_SHARE_URL },
+                    showFeedback = true
+                )
+                if (count == 0) {
+                    openPasteModal("")
+                }
+            } finally {
+                _isSyncing.value = false
+                _syncProgressLabel.value = null
+            }
+        }
+    }
+
     fun closeUpdateModal() {
         _showUpdateModal.value = false
     }
@@ -462,6 +663,21 @@ class CurrentAffairsViewModel(
             try {
                 val today = SyncAndVersionEngine.todayDateIst()
                 val recent5Days = SyncAndVersionEngine.recentDatesIst(days = 5)
+
+                // Step 1: Sync directly from the user's connected Gemini Share Chat (7:00 PM IST daily source)
+                val shareUrl = _geminiShareUrl.value.trim()
+                val after7Pm = SyncAndVersionEngine.isAfterScheduledSyncTimeIst(CurrentAffairCategory.RAJASTHAN)
+                val shareSyncKey = "${today}_${if (after7Pm) "after7pm" else "before7pm"}_$shareUrl"
+                if (GeminiShareSyncEngine.isGeminiShareUrl(shareUrl) && lastAutoGeminiShareSyncKey != shareSyncKey) {
+                    _isSyncing.value = true
+                    _syncProgressLabel.value = "Gemini शेयर चैट से आज के राजस्थान व राष्ट्रीय प्रश्न जांचे जा रहे हैं..."
+                    val imported = syncFromGeminiShareInternal(shareUrl = shareUrl, showFeedback = false)
+                    lastAutoGeminiShareSyncKey = shareSyncKey
+                    if (imported > 0) {
+                        showToast("Gemini चैट से $imported करंट अफेयर प्रश्न ऑटो-अपडेट हो गए")
+                    }
+                }
+
                 val existingRecords = repository.observeDailyRecords().first()
 
                 val currentCat = _selectedCategory.value
@@ -982,8 +1198,12 @@ class CurrentAffairsViewModel(
 
     fun reExtractRecord(record: DailyRecord) {
         val url = record.videoUrl.trim()
+        if (GeminiShareSyncEngine.isGeminiShareUrl(url)) {
+            syncFromGeminiShareLink(manual = true)
+            return
+        }
         if (!SyncAndVersionEngine.isYouTubeUrl(url)) {
-            showToast("इस तारीख में मान्य YouTube लिंक नहीं है")
+            showToast("इस तारीख में मान्य YouTube या Gemini लिंक नहीं है")
             return
         }
         cancelActiveSync(showFeedback = false)

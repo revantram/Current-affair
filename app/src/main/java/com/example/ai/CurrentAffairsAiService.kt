@@ -528,6 +528,22 @@ class CurrentAffairsAiService {
         }
 
         if (rawText.isBlank()) {
+            // If grounding tools (urlContext / googleSearch) failed due to non-AppCheck errors
+            // (e.g., tool unsupported/403 on free tier), fall back to standard Firebase AI structured generation.
+            if (lastError != null && isAppCheckFailure(lastError)) {
+                throw lastError
+            }
+            onProgress("स्टैंडर्ड Gemini मॉडल से प्रश्न बनाए जा रहे हैं...")
+            val fallbackStructured = filterOutPromoItems(
+                streamStructuredContent(
+                    requestContent = content { text(promptText) },
+                    primaryTimeoutMs = 16_000L,
+                    fallbackTimeoutMs = 16_000L
+                )
+            )
+            if (fallbackStructured.isNotEmpty()) {
+                return fallbackStructured
+            }
             throw (lastError ?: IllegalStateException("Gemini से कोई प्रश्न प्राप्त नहीं हुआ।"))
         }
 
@@ -776,8 +792,7 @@ class CurrentAffairsAiService {
                 "appcheck" in chainText ||
                 "recaptcha" in chainText ||
                 "attestation" in chainText ||
-                "403" in chainText ||
-                "permission_denied" in chainText
+                "firebase app check" in chainText
         }
 
         fun toFriendlyHindiError(error: Throwable): String {
@@ -785,7 +800,7 @@ class CurrentAffairsAiService {
             val fullLower = chain.joinToString(" | ") { t ->
                 "${t::class.simpleName.orEmpty()}: ${t.message.orEmpty()}"
             }.lowercase()
-            val innerDetail = chain.drop(1)
+            val innerDetail = chain
                 .mapNotNull { it.message?.trim()?.takeIf(String::isNotBlank) }
                 .firstOrNull { !it.equals("Something unexpected happened.", ignoreCase = true) }
 
@@ -796,7 +811,7 @@ class CurrentAffairsAiService {
                     "deadline" in fullLower ->
                     "YouTube वीडियो विश्लेषण में समय समाप्त हो गया (60 सेकंड)। कृपया पुनः प्रयास करें।"
                 isAppCheckFailure(error) ->
-                    "Firebase App Check अस्वीकृत हुआ। सेटिंग्स में अपना फ्री Gemini API Key डालकर 15 सेकंड में सीधे नोट्स निकालें।"
+                    "Firebase App Check अस्वीकृत हुआ (${innerDetail?.take(70) ?: "403"})। कृपया नवीनतम Release अपडेट इंस्टॉल करें या सेटिंग्स में अपना फ्री Gemini API Key डालें।"
                 "401" in fullLower || "api key not valid" in fullLower || "api_key_invalid" in fullLower ->
                     "आपका Gemini API Key अमान्य है। कृपया सेटिंग्स में सही Key जांचें।"
                 "429" in fullLower || "quota" in fullLower || "resource_exhausted" in fullLower ->

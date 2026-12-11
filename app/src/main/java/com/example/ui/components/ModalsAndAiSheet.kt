@@ -14,10 +14,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.ContentCopy
-import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -46,6 +43,7 @@ import com.example.data.CurrentAffairCategory
 import com.example.data.VersionConfig
 import com.example.ui.AiFormatState
 import com.example.ui.AiRevisionState
+import com.example.ui.theme.AppIcons
 import com.example.ui.theme.LocalAppPalette
 
 @Composable
@@ -211,7 +209,7 @@ fun ManualPasteDialog(
                                 )
                             } else {
                                 Icon(
-                                    imageVector = Icons.Rounded.AutoAwesome,
+                                    imageVector = AppIcons.AutoAwesome,
                                     contentDescription = null,
                                     modifier = Modifier.size(16.dp)
                                 )
@@ -341,13 +339,13 @@ fun CleanUpdateDialog(
                     )
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.Download,
+                        imageVector = AppIcons.Download,
                         contentDescription = null,
                         modifier = Modifier.size(18.dp)
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
-                        text = "अभी डाउनलोड करें",
+                        text = "अभी डाउनलोड व अपडेट करें",
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.Bold
                     )
@@ -403,7 +401,7 @@ fun AiRevisionCard(
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.AutoAwesome,
+                        imageVector = AppIcons.AutoAwesome,
                         contentDescription = null,
                         tint = palette.accentNational,
                         modifier = Modifier.size(18.dp)
@@ -419,7 +417,7 @@ fun AiRevisionCard(
                     if (state is AiRevisionState.Success) {
                         IconButton(onClick = { onCopySummary(state.text) }) {
                             Icon(
-                                imageVector = Icons.Rounded.ContentCopy,
+                                imageVector = AppIcons.ContentCopy,
                                 contentDescription = "रिविजन कॉपी करें",
                                 tint = palette.textSecondary,
                                 modifier = Modifier.size(18.dp)

@@ -131,4 +131,52 @@ class SyncEngineUnitTest {
         assertEquals("10 दिसंबर", parsedCompact[1].answer)
         assertTrue(SyncAndVersionEngine.isRemoteReleaseNewer("v1.7.0-build.14", "v1.6.0-build.13", "1.6.0"))
     }
+
+    @Test
+    fun geminiShareChatParserSplitsRajasthanAndNationalAccurately() {
+        assertEquals(
+            "https://share.gemini.google/ssF5SxSPJXSj",
+            com.example.data.GeminiShareSyncEngine.extractGeminiShareUrl(
+                "Check this out https://share.gemini.google/ssF5SxSPJXSj today"
+            )
+        )
+        assertTrue(
+            com.example.data.GeminiShareSyncEngine.isGeminiShareUrl(
+                com.example.data.GeminiShareSyncEngine.DEFAULT_GEMINI_SHARE_URL
+            )
+        )
+
+        val sampleChatText = """
+            Gemini
+            Sign in
+            11 दिसंबर 2026 करंट अफेयर्स
+
+            राजस्थान करंट अफेयर्स
+            1. प्रवासी राजस्थानी दिवस 2026
+            प्रश्न: प्रवासी राजस्थानी दिवस 2026 का मुख्य सम्मेलन किस शहर में आयोजित किया गया?
+            उत्तर: जयपुर
+            विवरण: जयपुर में प्रवासी राजस्थानियों के निवेश और संस्कृति को बढ़ावा देने हेतु यह सम्मेलन आयोजित हुआ।
+
+            राष्ट्रीय एवं अंतर्राष्ट्रीय करंट अफेयर्स
+            1. विश्व मानवाधिकार दिवस 2026
+            प्रश्न: प्रतिवर्ष अंतरराष्ट्रीय मानवाधिकार दिवस कब मनाया जाता है?
+            उत्तर: 10 दिसंबर
+            विवरण: संयुक्त राष्ट्र महासभा ने 10 दिसंबर 1948 को मानवाधिकार घोषणा पत्र अपनाया था।
+
+            Published using Google Gemini
+        """.trimIndent()
+
+        val batches = com.example.data.GeminiShareSyncEngine.parseGeminiChatIntoCategoryRecords(
+            rawText = sampleChatText,
+            fallbackDate = "2026-12-11"
+        )
+        assertEquals(2, batches.size)
+        val rajBatch = batches.firstOrNull { it.category == CurrentAffairCategory.RAJASTHAN }
+        val natBatch = batches.firstOrNull { it.category == CurrentAffairCategory.NATIONAL_INTERNATIONAL }
+        assertTrue("Expected Rajasthan batch", rajBatch != null && rajBatch.items.size == 1)
+        assertTrue("Expected National batch", natBatch != null && natBatch.items.size == 1)
+        assertEquals("2026-12-11", rajBatch!!.date)
+        assertEquals("जयपुर", rajBatch.items.first().answer)
+        assertEquals("10 दिसंबर", natBatch!!.items.first().answer)
+    }
 }

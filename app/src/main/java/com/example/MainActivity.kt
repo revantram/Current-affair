@@ -54,24 +54,51 @@ import com.example.ui.screens.SettingsScreen
 import com.example.ui.theme.CurrentAffairTheme
 import com.example.ui.theme.LocalAppPalette
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 class MainActivity : ComponentActivity() {
+    private val _incomingSharedText = MutableStateFlow<String?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
         // STEP 1: Configure Firebase App Check with launch intent before any UI or AI calls
         configureAppCheck(this, intent)
+        captureSharedIntent(intent)
 
         enableEdgeToEdge()
 
         setContent {
-            CurrentAffairShell()
+            val sharedText by _incomingSharedText.asStateFlow().collectAsStateWithLifecycle()
+            CurrentAffairShell(
+                incomingSharedText = sharedText,
+                onConsumeSharedText = { _incomingSharedText.value = null }
+            )
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        captureSharedIntent(intent)
+    }
+
+    private fun captureSharedIntent(intent: Intent?) {
+        if (intent?.action == Intent.ACTION_SEND && intent.type?.startsWith("text/") == true) {
+            val shared = intent.getStringExtra(Intent.EXTRA_TEXT)?.trim()
+            if (!shared.isNullOrBlank()) {
+                _incomingSharedText.value = shared
+            }
         }
     }
 }
 
 @Composable
-private fun CurrentAffairShell() {
+private fun CurrentAffairShell(
+    incomingSharedText: String? = null,
+    onConsumeSharedText: () -> Unit = {}
+) {
     val context = LocalContext.current
 
     val viewModel: CurrentAffairsViewModel = viewModel(
@@ -81,6 +108,7 @@ private fun CurrentAffairShell() {
                     "APPLICATION_KEY missing from CreationExtras"
                 }
                 CurrentAffairsViewModel(
+                    appContext = app.applicationContext,
                     repository = CurrentAffairsRepository(app),
                     localPrefs = LocalPreferencesStore(app),
                     aiService = CurrentAffairsAiService(),
@@ -105,6 +133,7 @@ private fun CurrentAffairShell() {
     val isCheckingUpdate by viewModel.isCheckingUpdate.collectAsStateWithLifecycle()
     val customGeminiApiKey by viewModel.customGeminiApiKey.collectAsStateWithLifecycle()
     val githubRepo by viewModel.githubRepo.collectAsStateWithLifecycle()
+    val geminiShareUrl by viewModel.geminiShareUrl.collectAsStateWithLifecycle()
     val toastMessage by viewModel.toastMessage.collectAsStateWithLifecycle()
     val lastSyncSummary by viewModel.lastSyncSummary.collectAsStateWithLifecycle()
     val isSyncing by viewModel.isSyncing.collectAsStateWithLifecycle()
@@ -117,6 +146,13 @@ private fun CurrentAffairShell() {
     val recordsState by viewModel.dailyRecordsState.collectAsStateWithLifecycle()
     val pinnedItemsState by viewModel.pinnedItemsState.collectAsStateWithLifecycle()
     val copyHistoryState by viewModel.copyHistoryState.collectAsStateWithLifecycle()
+
+    LaunchedEffect(incomingSharedText) {
+        if (!incomingSharedText.isNullOrBlank()) {
+            onConsumeSharedText()
+            viewModel.handleSharedIncomingText(incomingSharedText)
+        }
+    }
 
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         viewModel.checkForAppUpdates(manual = false)
@@ -164,6 +200,7 @@ private fun CurrentAffairShell() {
                         aiRevisionState = aiRevisionState,
                         onSelectCategory = viewModel::selectCategory,
                         onSyncCheck = { viewModel.runDailySyncCheck(manual = true) },
+                        onSyncGeminiChat = { viewModel.syncFromGeminiShareLink(manual = true) },
                         onCancelSync = { viewModel.cancelActiveSync(showFeedback = true) },
                         onOpenUpdateModal = viewModel::openUpdateModal,
                         onOpenSettings = { viewModel.selectTab(BottomNavTab.SETTINGS) },
@@ -277,6 +314,7 @@ private fun CurrentAffairShell() {
                         isCheckingUpdate = isCheckingUpdate,
                         customGeminiApiKey = customGeminiApiKey,
                         githubRepo = githubRepo,
+                        geminiShareUrl = geminiShareUrl,
                         onSelectBackground = viewModel::setBackgroundTheme,
                         onSelectFontSize = viewModel::setFontSize,
                         onCopyPinnedItem = { pin ->
@@ -300,6 +338,9 @@ private fun CurrentAffairShell() {
                             )
                         },
                         onSyncCheck = { viewModel.runDailySyncCheck(manual = true) },
+                        onSyncGeminiChat = { viewModel.syncFromGeminiShareLink(manual = true) },
+                        onSaveGeminiShareUrl = viewModel::saveGeminiShareUrl,
+                        onOpenGeminiShareUrl = { url -> openExternalUrl(context, url) },
                         onSaveCustomGeminiApiKey = viewModel::saveCustomGeminiApiKey,
                         onSaveGithubRepo = viewModel::saveGithubRepo,
                         onCheckUpdate = { viewModel.checkForAppUpdates(manual = true) }

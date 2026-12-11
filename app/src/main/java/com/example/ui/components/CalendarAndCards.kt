@@ -25,17 +25,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
-import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material.icons.outlined.StarOutline
-import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.CalendarMonth
-import androidx.compose.material.icons.rounded.ContentCopy
-import androidx.compose.material.icons.rounded.Description
-import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Schedule
-import androidx.compose.material.icons.rounded.School
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Star
@@ -66,6 +57,7 @@ import com.example.data.QaItem
 import com.example.data.SyncAndVersionEngine
 import com.example.ui.BottomNavTab
 import com.example.ui.theme.DisplayOutfitFontFamily
+import com.example.ui.theme.AppIcons
 import com.example.ui.theme.LocalAppPalette
 import java.util.Calendar
 import java.util.Locale
@@ -436,7 +428,7 @@ fun DateMetaAndShareCard(
                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.Schedule,
+                            imageVector = AppIcons.Schedule,
                             contentDescription = null,
                             tint = palette.accentRajasthan,
                             modifier = Modifier.size(13.dp)
@@ -479,7 +471,7 @@ fun DateMetaAndShareCard(
                     )
                     GlassChipButton(
                         label = "लिंक कॉपी",
-                        icon = Icons.Rounded.Link,
+                        icon = AppIcons.Link,
                         highlighted = false,
                         testTag = "copy_video_link_button",
                         onClick = onCopyLink
@@ -496,7 +488,7 @@ fun DateMetaAndShareCard(
             ) {
                 GlassChipButton(
                     label = "पूरा डेटा कॉपी",
-                    icon = Icons.Rounded.ContentCopy,
+                    icon = AppIcons.ContentCopy,
                     highlighted = true,
                     testTag = "copy_all_notes_button",
                     onClick = onCopyAllNotes
@@ -510,21 +502,21 @@ fun DateMetaAndShareCard(
                 )
                 GlassChipButton(
                     label = "Google Docs",
-                    icon = Icons.Rounded.Description,
+                    icon = AppIcons.Description,
                     highlighted = false,
                     testTag = "copy_google_docs_button",
                     onClick = onCopyGoogleDocs
                 )
                 GlassChipButton(
                     label = "Meri Taiyari",
-                    icon = Icons.Rounded.School,
+                    icon = AppIcons.School,
                     highlighted = false,
                     testTag = "copy_meri_taiyari_button",
                     onClick = onCopyMeriTaiyari
                 )
                 GlassChipButton(
                     label = if (isAiRevisionLoading) "रिविजन बन रहा..." else "Gemini रिविजन",
-                    icon = Icons.Rounded.AutoAwesome,
+                    icon = AppIcons.AutoAwesome,
                     highlighted = true,
                     accentOverride = palette.accentNational,
                     testTag = "gemini_quick_revision_button",
@@ -642,7 +634,7 @@ fun StudyQaCard(
                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         Icon(
-                            imageVector = if (isPinned) Icons.Rounded.Star else Icons.Outlined.StarOutline,
+                            imageVector = if (isPinned) Icons.Rounded.Star else AppIcons.StarOutline,
                             contentDescription = if (isPinned) "पिन हटाएं" else "पिन करें",
                             tint = if (isPinned) palette.accentRajasthan else palette.textMuted,
                             modifier = Modifier.size(15.dp)
@@ -738,7 +730,7 @@ fun LiquidGlassBottomNavBar(
             ) {
                 LiquidNavTabItem(
                     label = "मुख्य मेनू",
-                    icon = if (activeTab == BottomNavTab.HOME) Icons.Rounded.CalendarMonth else Icons.Outlined.CalendarMonth,
+                    icon = AppIcons.CalendarMonth,
                     selected = activeTab == BottomNavTab.HOME,
                     testTag = "bottom_nav_home",
                     onClick = { onSelectTab(BottomNavTab.HOME) },

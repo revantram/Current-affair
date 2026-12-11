@@ -22,15 +22,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.Bookmark
-import androidx.compose.material.icons.rounded.ContentCopy
-import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.FormatSize
-import androidx.compose.material.icons.rounded.History
-import androidx.compose.material.icons.rounded.Palette
-import androidx.compose.material.icons.rounded.Sync
-import androidx.compose.material.icons.rounded.SystemUpdate
+import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -62,6 +54,7 @@ import com.example.data.SyncCheckSummary
 import com.example.data.VersionConfig
 import com.example.ui.DataUiState
 import com.example.ui.components.GlassChipButton
+import com.example.ui.theme.AppIcons
 import com.example.ui.theme.AuroraTop
 import com.example.ui.theme.LocalAppPalette
 import com.example.ui.theme.OceanTop
@@ -122,7 +115,7 @@ fun SettingsScreen(
             item(key = "background_theme") {
                 SettingsSectionCard(
                     title = "बैकग्राउंड और ग्लास थीम",
-                    icon = Icons.Rounded.Palette,
+                    icon = AppIcons.Palette,
                     iconTint = palette.accentNational
                 ) {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -173,7 +166,7 @@ fun SettingsScreen(
             item(key = "font_size") {
                 SettingsSectionCard(
                     title = "फ़ॉन्ट साइज़ (पढ़ने के लिए)",
-                    icon = Icons.Rounded.FormatSize,
+                    icon = AppIcons.FormatSize,
                     iconTint = palette.accentRajasthan
                 ) {
                     Row(
@@ -216,7 +209,7 @@ fun SettingsScreen(
             item(key = "pinned_collection") {
                 SettingsSectionCard(
                     title = "महत्वपूर्ण संग्रह (Pinned — 5-दिन डिलीट से सुरक्षित)",
-                    icon = Icons.Rounded.Bookmark,
+                    icon = AppIcons.Bookmark,
                     iconTint = palette.accentRajasthan
                 ) {
                     if (pinnedItems.isEmpty()) {
@@ -274,7 +267,7 @@ fun SettingsScreen(
                                                 modifier = Modifier.size(36.dp)
                                             ) {
                                                 Icon(
-                                                    imageVector = Icons.Rounded.ContentCopy,
+                                                    imageVector = AppIcons.ContentCopy,
                                                     contentDescription = "कॉपी करें",
                                                     tint = palette.accentPrimary,
                                                     modifier = Modifier.size(18.dp)
@@ -285,7 +278,7 @@ fun SettingsScreen(
                                                 modifier = Modifier.size(36.dp)
                                             ) {
                                                 Icon(
-                                                    imageVector = Icons.Rounded.DeleteOutline,
+                                                    imageVector = Icons.Rounded.Delete,
                                                     contentDescription = "पिन हटाएं",
                                                     tint = palette.textMuted,
                                                     modifier = Modifier.size(18.dp)
@@ -304,7 +297,7 @@ fun SettingsScreen(
             item(key = "copy_history") {
                 SettingsSectionCard(
                     title = "कॉपी-पेस्ट हिस्ट्री (केवल 5 दिन सुरक्षित)",
-                    icon = Icons.Rounded.History,
+                    icon = AppIcons.History,
                     iconTint = palette.accentNational
                 ) {
                     if (copyHistory.isEmpty()) {
@@ -368,7 +361,7 @@ fun SettingsScreen(
             item(key = "sync_rules") {
                 SettingsSectionCard(
                     title = "ऑटो-सिंक समय व फ़िल्टर नियम",
-                    icon = Icons.Rounded.Sync,
+                    icon = AppIcons.Sync,
                     iconTint = palette.accentPrimary
                 ) {
                     Text(
@@ -387,7 +380,7 @@ fun SettingsScreen(
                     Spacer(modifier = Modifier.height(10.dp))
                     GlassChipButton(
                         label = "अभी सिंक चेक करें",
-                        icon = Icons.Rounded.Sync,
+                        icon = AppIcons.Sync,
                         highlighted = false,
                         testTag = "settings_sync_now_button",
                         onClick = onSyncCheck
@@ -409,7 +402,7 @@ fun SettingsScreen(
                 )
                 SettingsSectionCard(
                     title = "Google Gemini इंजन (YouTube → प्रश्न)",
-                    icon = Icons.Rounded.AutoAwesome,
+                    icon = AppIcons.AutoAwesome,
                     iconTint = palette.accentNational
                 ) {
                     Text(
@@ -469,7 +462,7 @@ fun SettingsScreen(
                 )
                 SettingsSectionCard(
                     title = "ऐप ऑटो-अपडेट (बिना पुराना ऐप हटाए)",
-                    icon = Icons.Rounded.SystemUpdate,
+                    icon = AppIcons.SystemUpdate,
                     iconTint = palette.accentPrimary
                 ) {
                     Row(
