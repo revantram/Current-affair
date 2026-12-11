@@ -16,6 +16,8 @@ private val Context.appSettingsDataStore: DataStore<Preferences> by preferencesD
 class LocalPreferencesStore(private val context: Context) {
     private val keyBg = stringPreferencesKey("background_theme")
     private val keyFont = stringPreferencesKey("font_size")
+    private val keyCustomGeminiApiKey = stringPreferencesKey("custom_gemini_api_key")
+    private val keyGithubRepo = stringPreferencesKey("github_update_repo")
 
     val backgroundTheme: Flow<AppBackgroundTheme> = context.appSettingsDataStore.data.map { prefs ->
         AppBackgroundTheme.fromWire(prefs[keyBg])
@@ -25,11 +27,32 @@ class LocalPreferencesStore(private val context: Context) {
         AppFontSize.fromWire(prefs[keyFont])
     }
 
+    val customGeminiApiKey: Flow<String> = context.appSettingsDataStore.data.map { prefs ->
+        prefs[keyCustomGeminiApiKey].orEmpty()
+    }
+
+    val githubRepo: Flow<String> = context.appSettingsDataStore.data.map { prefs ->
+        prefs[keyGithubRepo].orEmpty()
+    }
+
     suspend fun saveBackgroundTheme(theme: AppBackgroundTheme) {
         context.appSettingsDataStore.edit { it[keyBg] = theme.wireValue }
     }
 
     suspend fun saveFontSize(fontSize: AppFontSize) {
         context.appSettingsDataStore.edit { it[keyFont] = fontSize.wireValue }
+    }
+
+    suspend fun saveCustomGeminiApiKey(apiKey: String) {
+        context.appSettingsDataStore.edit { it[keyCustomGeminiApiKey] = apiKey.trim() }
+    }
+
+    suspend fun saveGithubRepo(repo: String) {
+        context.appSettingsDataStore.edit {
+            it[keyGithubRepo] = repo.trim()
+                .removePrefix("https://github.com/")
+                .removePrefix("http://github.com/")
+                .trim('/')
+        }
     }
 }

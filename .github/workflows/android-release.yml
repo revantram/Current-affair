@@ -113,6 +113,8 @@ jobs:
           KEYSTORE_PATH: ${{ github.workspace }}/my-upload-key.jks
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          GITHUB_REPO_SLUG: ${{ github.repository }}
+          GITHUB_RUN_NUM: ${{ github.run_number }}
           GRADLE_OPTS: "-Xmx3g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8"
         run: |
           if [ -f ./gradlew ]; then
@@ -124,33 +126,40 @@ jobs:
 
           mkdir -p release-output
 
+          APP_VERSION=$(grep -E 'versionName\s*=' app/build.gradle.kts | head -n 1 | sed -E 's/.*"([^"]+)".*/\1/')
+          APP_VERSION="${APP_VERSION:-1.2.0}"
+          APP_VERSION_CODE=$((10 + GITHUB_RUN_NUM))
+
+          if [[ "${{ github.ref }}" == refs/tags/* ]]; then
+            RELEASE_TAG="${{ github.ref_name }}"
+          else
+            RELEASE_TAG="v${APP_VERSION}-build.${GITHUB_RUN_NUM}"
+          fi
+
+          # Embed GitHub repository and exact release tag into bundled version.json for in-app auto-update checks
+          if [ -f app/src/main/assets/version.json ]; then
+            python3 -c 'import json,sys; p="app/src/main/assets/version.json"; d=json.load(open(p,encoding="utf-8")); d.update({"currentVersion":sys.argv[1],"latestVersion":sys.argv[1],"releaseTag":sys.argv[2],"githubRepo":sys.argv[3]}); json.dump(d,open(p,"w",encoding="utf-8"),ensure_ascii=False,indent=2)' "$APP_VERSION" "$RELEASE_TAG" "$GITHUB_REPO_SLUG"
+          fi
+
           GRADLE_FLAGS=(
             "--no-daemon"
             "--no-configuration-cache"
             "--console=plain"
+            "-PappVersionCode=${APP_VERSION_CODE}"
             "-Dorg.gradle.jvmargs=-Xmx3g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8"
             "-Dorg.gradle.workers.max=2"
           )
 
           if [ -f my-upload-key.jks ] && [ -n "$STORE_PASSWORD" ] && [ -n "$KEY_PASSWORD" ]; then
-            echo "Building signed Release APK..."
+            echo "Building signed Release APK (versionCode=${APP_VERSION_CODE})..."
             $GRADLE_CMD :app:assembleRelease "${GRADLE_FLAGS[@]}"
             APK_SRC="app/build/outputs/apk/release/app-release.apk"
             BUILD_VARIANT="release"
           else
-            echo "Building installable Debug APK..."
+            echo "Building installable Debug APK (versionCode=${APP_VERSION_CODE})..."
             $GRADLE_CMD :app:assembleDebug "${GRADLE_FLAGS[@]}"
             APK_SRC="app/build/outputs/apk/debug/app-debug.apk"
             BUILD_VARIANT="debug"
-          fi
-
-          APP_VERSION=$(grep -E 'versionName\s*=' app/build.gradle.kts | head -n 1 | sed -E 's/.*"([^"]+)".*/\1/')
-          APP_VERSION="${APP_VERSION:-1.0.0}"
-
-          if [[ "${{ github.ref }}" == refs/tags/* ]]; then
-            RELEASE_TAG="${{ github.ref_name }}"
-          else
-            RELEASE_TAG="v${APP_VERSION}-build.${{ github.run_number }}"
           fi
 
           APK_NAME="CurrentAffair-${RELEASE_TAG}-${BUILD_VARIANT}.apk"

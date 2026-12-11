@@ -1,0 +1,84 @@
+package com.example
+
+import com.example.data.CurrentAffairCategory
+import com.example.data.SyncAndVersionEngine
+import com.example.data.VideoFeedCandidate
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class SyncEngineUnitTest {
+
+    @Test
+    fun syncFiltersAndTitleDatesAndReleaseVersionWork() {
+        val label = SyncAndVersionEngine.currentIstTimeLabel()
+        assertTrue("Expected IST suffix but got: $label", label.endsWith(" IST"))
+
+        assertEquals(
+            "https://www.youtube.com/watch?v=Qco6VITvsXs",
+            SyncAndVersionEngine.normalizeYouTubeWatchUrl("https://www.youtube.com/live/Qco6VITvsXs")
+        )
+        assertEquals(
+            "2026-12-10",
+            SyncAndVersionEngine.parseIsoTimestampToIstDate("2026-12-09T19:00:00+00:00")
+        )
+
+        // Regular daily National/International class including "SSC GD Special" passes
+        assertTrue(
+            SyncAndVersionEngine.isEligibleDailyClass(
+                VideoFeedCandidate("v1", "10 Dec 2026 Current Affairs | SSC GD Special | Kumar Gaurav Sir", "url", "2026-12-10"),
+                CurrentAffairCategory.NATIONAL_INTERNATIONAL
+            )
+        )
+        // Regular daily Rajasthan class passes
+        assertTrue(
+            SyncAndVersionEngine.isEligibleDailyClass(
+                VideoFeedCandidate("v2", "10 Dec Rajasthan Current Affairs | नरेंद्र सर", "url", "2026-12-10"),
+                CurrentAffairCategory.RAJASTHAN
+            )
+        )
+        // Marathon & Sunday revision strictly skipped
+        assertFalse(
+            SyncAndVersionEngine.isEligibleDailyClass(
+                VideoFeedCandidate("v3", "Current Affairs महामैराथन 2026 | Kumar Gaurav Sir", "url", "2026-12-10"),
+                CurrentAffairCategory.NATIONAL_INTERNATIONAL
+            )
+        )
+        assertFalse(
+            SyncAndVersionEngine.isEligibleDailyClass(
+                VideoFeedCandidate("v4", "रविवार साप्ताहिक करंट अफेयर रिवीजन", "url", "2026-12-10"),
+                CurrentAffairCategory.RAJASTHAN
+            )
+        )
+
+        // Title date extraction handles English, Hindi, and numeric formats
+        assertEquals(
+            "2026-12-10",
+            SyncAndVersionEngine.extractDateFromTitle("10 Dec 2026 Current Affairs | Kumar Gaurav Sir", 2026)
+        )
+        assertEquals(
+            "2026-12-10",
+            SyncAndVersionEngine.extractDateFromTitle("10 दिसंबर 2026 | फूल पत्ती वाली क्लास", 2026)
+        )
+        assertEquals(
+            "2026-12-09",
+            SyncAndVersionEngine.extractDateFromTitle("09/12/2026 Rajasthan Current Affairs | Narendra Sir", 2026)
+        )
+        assertEquals(5, SyncAndVersionEngine.recentDatesIst(5).size)
+
+        // GitHub release version comparator
+        assertTrue(SyncAndVersionEngine.isRemoteReleaseNewer("v1.2.0-build.15", "v1.2.0-build.14", "1.2.0"))
+        assertTrue(SyncAndVersionEngine.isRemoteReleaseNewer("v1.3.0-build.1", "v1.2.0-build.14", "1.2.0"))
+        assertFalse(SyncAndVersionEngine.isRemoteReleaseNewer("v1.2.0-build.14", "v1.2.0-build.14", "1.2.0"))
+
+        // ytInitialPlayerResponse extraction isolates current video from sidebar live streams
+        val sampleHtml = """
+            <script>var ytInitialPlayerResponse = {"playabilityStatus":{"status":"OK"},"videoDetails":{"isLive":false,"isUpcoming":false}};</script>
+            <script>var ytInitialData = {"sidebar":{"isLiveNow":true,"isUpcoming":true}};</script>
+        """.trimIndent()
+        val player = SyncAndVersionEngine.extractPlayerResponseJson(sampleHtml)
+        assertNotNull(player)
+    }
+}

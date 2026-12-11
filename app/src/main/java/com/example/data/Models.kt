@@ -108,8 +108,10 @@ data class CopyHistoryEntry(
 
 @JsonClass(generateAdapter = true)
 data class VersionConfig(
-    val currentVersion: String = "1.0.0",
-    val latestVersion: String = "1.1.0",
+    val currentVersion: String = "1.2.0",
+    val latestVersion: String = "1.2.0",
+    val releaseTag: String = "v1.2.0",
+    val githubRepo: String = "",
     val releaseTitle: String = "नया अपडेट उपलब्ध है",
     val changelog: List<String> = emptyList(),
     val downloadUrl: String = ""

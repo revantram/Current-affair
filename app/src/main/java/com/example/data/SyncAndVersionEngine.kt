@@ -56,15 +56,17 @@ object SyncAndVersionEngine {
     private const val DESKTOP_USER_AGENT =
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36"
 
+    // Strictly skip marathons, Sunday/weekly/monthly/yearly compilations, and Shorts —
+    // without falsely blocking regular daily classes labeled "SSC Special" or "with Revision".
     private val BLOCKED_KEYWORDS = listOf(
         "मैराथन", "महामैराथन", "marathon", "maha marathon",
         "sunday", "रविवार", "साप्ताहिक", "weekly",
         "monthly", "मासिक", "अर्धवार्षिक", "half yearly",
-        "वार्षिक", "yearly", "annual", "revision", "रिवीजन",
-        "महामुकाबला", "upcoming", "special", "स्पेशल",
-        "top 100", "top 50", "top 200", "ब्रह्मास्त्र", "brahmastra",
-        "संपूर्ण", "complete month", "full month", "6 month", "6 महीने",
-        "12 महीने", "one shot", "वन शॉट", "#shorts", "shorts"
+        "वार्षिक", "yearly", "yearly revision", "monthly revision", "weekly revision",
+        "साप्ताहिक रिवीजन", "मासिक रिवीजन", "वार्षिक रिवीजन",
+        "महामुकाबला", "top 100", "top 200", "ब्रह्मास्त्र", "brahmastra",
+        "संपूर्ण माह", "संपूर्ण वर्ष", "complete month", "full month",
+        "6 month", "6 महीने", "12 महीने", "one shot", "वन शॉट", "#shorts", "shorts"
     )
 
     private val NATIONAL_CA_KEYWORDS = listOf(
@@ -215,7 +217,6 @@ object SyncAndVersionEngine {
     /**
      * Parses an explicit class date from a YouTube title like:
      * "10 Dec 2026 Current Affairs", "10 December Daily Current Affairs", "10 दिसंबर 2026", "10/12/2026".
-     * Crucial because Utkarsh schedules morning streams the previous evening (making RSS <published> 1 day early).
      */
     fun extractDateFromTitle(
         title: String,
@@ -224,7 +225,6 @@ object SyncAndVersionEngine {
         if (title.isBlank()) return null
         val lower = title.lowercase(Locale.ROOT)
 
-        // Pattern 1: YYYY-MM-DD
         Regex("\\b(20\\d{2})[-/](0?[1-9]|1[0-2])[-/](0?[1-9]|[12]\\d|3[01])\\b")
             .find(lower)?.let { m ->
                 val y = m.groupValues[1].toInt()
@@ -233,7 +233,6 @@ object SyncAndVersionEngine {
                 return String.format(Locale.US, "%04d-%02d-%02d", y, mo, d)
             }
 
-        // Pattern 2: DD/MM/YYYY or DD-MM-YYYY
         Regex("\\b(0?[1-9]|[12]\\d|3[01])[-/.](0?[1-9]|1[0-2])[-/.](20\\d{2})\\b")
             .find(lower)?.let { m ->
                 val d = m.groupValues[1].toInt()
@@ -242,7 +241,6 @@ object SyncAndVersionEngine {
                 return String.format(Locale.US, "%04d-%02d-%02d", y, mo, d)
             }
 
-        // Pattern 3: "10 Dec 2026" / "10 December" / "10 दिसंबर 2026" / "10th Dec 2026"
         val monthPattern = MONTH_MAP.keys.sortedByDescending { it.length }.joinToString("|") { Regex.escape(it) }
         val dayMonthRegex = Regex(
             "(?:^|[^\\d])(0?[1-9]|[12]\\d|3[01])(?:st|nd|rd|th)?\\s*[-,./]?\\s*($monthPattern)(?:\\s*[-,./]?\\s*(20\\d{2}))?"
@@ -254,7 +252,6 @@ object SyncAndVersionEngine {
             return String.format(Locale.US, "%04d-%02d-%02d", y, mo, d)
         }
 
-        // Pattern 4: "Dec 10, 2026" / "December 10"
         val monthDayRegex = Regex(
             "($monthPattern)\\s+(0?[1-9]|[12]\\d|3[01])(?:st|nd|rd|th)?(?:\\s*,?\\s*(20\\d{2}))?"
         )
@@ -341,6 +338,53 @@ object SyncAndVersionEngine {
         }
     }
 
+    /**
+     * Extracts ONLY the current video's `ytInitialPlayerResponse` JSON object from the watch page HTML,
+     * preventing unrelated live/upcoming sidebar videos in `ytInitialData` from causing false positives.
+     */
+    internal fun extractPlayerResponseJson(html: String): JSONObject? {
+        val markers = listOf(
+            "var ytInitialPlayerResponse = ",
+            "ytInitialPlayerResponse = "
+        )
+        for (marker in markers) {
+            val startIdx = html.indexOf(marker)
+            if (startIdx < 0) continue
+            val jsonStart = html.indexOf('{', startIdx + marker.length)
+            if (jsonStart < 0) continue
+            var depth = 0
+            var inString = false
+            var escaped = false
+            for (i in jsonStart until html.length) {
+                val ch = html[i]
+                if (escaped) {
+                    escaped = false
+                    continue
+                }
+                if (ch == '\\' && inString) {
+                    escaped = true
+                    continue
+                }
+                if (ch == '"') {
+                    inString = !inString
+                } else if (!inString) {
+                    if (ch == '{') depth++
+                    else if (ch == '}') {
+                        depth--
+                        if (depth == 0) {
+                            return try {
+                                JSONObject(html.substring(jsonStart, i + 1))
+                            } catch (_: Exception) {
+                                null
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return null
+    }
+
     suspend fun fetchYouTubeVideoContext(videoUrl: String): YouTubeVideoContext =
         withContext(Dispatchers.IO) {
             val trimmed = videoUrl.trim()
@@ -383,7 +427,7 @@ object SyncAndVersionEngine {
                 Log.w(TAG, "oEmbed lookup failed for $videoId: ${e.message}")
             }
 
-            // 2. Fetch Desktop watch page for live status, exact IST broadcast date, description & captions
+            // 2. Fetch Desktop watch page & inspect ONLY ytInitialPlayerResponse for THIS video
             try {
                 val pageReq = Request.Builder()
                     .url(watchUrl)
@@ -396,36 +440,46 @@ object SyncAndVersionEngine {
                 }
 
                 if (html.isNotBlank()) {
-                    isLiveNow = html.contains("\"isLiveNow\":true")
-                    isUpcoming = html.contains("\"isUpcoming\":true") ||
-                        html.contains("\"status\":\"LIVE_STREAM_OFFLINE\"")
+                    val playerJson = extractPlayerResponseJson(html)
+                    if (playerJson != null) {
+                        val playabilityStatus = playerJson.optJSONObject("playabilityStatus")
+                        val statusStr = playabilityStatus?.optString("status").orEmpty()
+                        val videoDetails = playerJson.optJSONObject("videoDetails")
+                        val microformat = playerJson.optJSONObject("microformat")
+                            ?.optJSONObject("playerMicroformatRenderer")
+                        val liveDetails = microformat?.optJSONObject("liveBroadcastDetails")
 
-                    val startTs = Regex("\"startTimestamp\":\"([^\"]+)\"").find(html)?.groupValues?.get(1)
-                    val endTs = Regex("\"endTimestamp\":\"([^\"]+)\"").find(html)?.groupValues?.get(1)
-                    val pubDateRaw = Regex("\"publishDate\":\"([^\"]+)\"").find(html)?.groupValues?.get(1)
-                    val uploadDateRaw = Regex("\"uploadDate\":\"([^\"]+)\"").find(html)?.groupValues?.get(1)
-                    val bestDateRaw = startTs ?: endTs ?: pubDateRaw ?: uploadDateRaw
-                    if (!bestDateRaw.isNullOrBlank()) {
-                        broadcastDateIst = parseIsoTimestampToIstDate(bestDateRaw)
-                    }
+                        isLiveNow = liveDetails?.optBoolean("isLiveNow", false) == true ||
+                            videoDetails?.optBoolean("isLive", false) == true
+                        isUpcoming = videoDetails?.optBoolean("isUpcoming", false) == true ||
+                            statusStr == "LIVE_STREAM_OFFLINE"
 
-                    val descMatch = Regex("\"shortDescription\":\"((?:\\\\.|[^\"\\\\])*)\"").find(html)
-                    if (descMatch != null) {
-                        description = unescapeJsonString(descMatch.groupValues[1]).take(4500)
-                    }
-                    if (title.isBlank()) {
-                        val titleMatch = Regex("\"title\":\"((?:\\\\.|[^\"\\\\])*)\"").find(html)
-                        if (titleMatch != null) {
-                            title = unescapeJsonString(titleMatch.groupValues[1]).take(300)
+                        if (title.isBlank()) {
+                            title = videoDetails?.optString("title").orEmpty().trim().take(300)
                         }
-                    }
+                        if (author.isBlank()) {
+                            author = videoDetails?.optString("author").orEmpty().trim()
+                        }
+                        description = videoDetails?.optString("shortDescription").orEmpty().take(4500)
 
-                    val tracksMatch = Regex("\"captionTracks\":(\\[.*?\\])").find(html)
-                    if (tracksMatch != null) {
-                        val tracksJson = tracksMatch.groupValues[1]
-                        val captionUrl = pickBestCaptionTrackUrl(tracksJson)
-                        if (captionUrl.isNotBlank()) {
-                            transcript = fetchAndCleanCaptionText(captionUrl).take(15000)
+                        val startTs = liveDetails?.optString("startTimestamp").orEmpty()
+                        val endTs = liveDetails?.optString("endTimestamp").orEmpty()
+                        val pubDateRaw = microformat?.optString("publishDate").orEmpty()
+                        val uploadDateRaw = microformat?.optString("uploadDate").orEmpty()
+                        val bestDateRaw = listOf(startTs, endTs, pubDateRaw, uploadDateRaw)
+                            .firstOrNull { it.isNotBlank() }
+                        if (!bestDateRaw.isNullOrBlank()) {
+                            broadcastDateIst = parseIsoTimestampToIstDate(bestDateRaw)
+                        }
+
+                        val captionTracks = playerJson.optJSONObject("captions")
+                            ?.optJSONObject("playerCaptionsTracklistRenderer")
+                            ?.optJSONArray("captionTracks")
+                        if (captionTracks != null && captionTracks.length() > 0) {
+                            val captionUrl = pickBestCaptionTrackUrl(captionTracks)
+                            if (captionUrl.isNotBlank()) {
+                                transcript = fetchAndCleanCaptionText(captionUrl).take(15000)
+                            }
                         }
                     }
                 }
@@ -433,7 +487,6 @@ object SyncAndVersionEngine {
                 Log.w(TAG, "Watch page / caption fetch failed for $videoId: ${e.message}")
             }
 
-            // If title explicitly specifies the class date, prefer it when broadcastDateIst is missing
             if (broadcastDateIst.isBlank() && title.isNotBlank()) {
                 broadcastDateIst = extractDateFromTitle(title).orEmpty()
             }
@@ -452,9 +505,8 @@ object SyncAndVersionEngine {
             )
         }
 
-    private fun pickBestCaptionTrackUrl(tracksJson: String): String {
+    private fun pickBestCaptionTrackUrl(arr: JSONArray): String {
         return try {
-            val arr = JSONArray(tracksJson)
             var hiUrl = ""
             var enUrl = ""
             var fallbackUrl = ""
@@ -499,7 +551,6 @@ object SyncAndVersionEngine {
                 return textParts.joinToString(" ")
             }
 
-            // Newer srv3 timedtext uses <p> / <s> tags
             val pRegex = Regex("<p[^>]*>(.*?)</p>", RegexOption.DOT_MATCHES_ALL)
             val pParts = pRegex.findAll(xml).map { m ->
                 decodeHtmlEntities(m.groupValues[1])
@@ -576,8 +627,8 @@ object SyncAndVersionEngine {
     }
 
     /**
-     * Scans the channel's /streams tab with Desktop UA to discover completed daily live classes
-     * even when frequent channel Shorts/uploads push the daily stream out of the 15-item RSS feed.
+     * Scans the channel's /streams and /videos tabs by splitting on `"videoRenderer":{`
+     * so large thumbnail JSON blocks never prevent discovering a completed daily live class.
      */
     private fun fetchRecentStreamCandidates(channelHandle: String): List<Pair<String, String>> {
         val found = mutableListOf<Pair<String, String>>()
@@ -586,6 +637,10 @@ object SyncAndVersionEngine {
             "https://www.youtube.com/$channelHandle/streams",
             "https://www.youtube.com/$channelHandle/videos"
         )
+        val vidRegex = Regex("\"videoId\":\"([a-zA-Z0-9_-]{11})\"")
+        val titleRunsRegex = Regex("\"title\":\\{\"runs\":\\[\\{\"text\":\"((?:\\\\.|[^\"\\\\])*)\"")
+        val titleSimpleRegex = Regex("\"title\":\\{\"simpleText\":\"((?:\\\\.|[^\"\\\\])*)\"")
+
         for (url in urls) {
             try {
                 val req = Request.Builder()
@@ -599,19 +654,20 @@ object SyncAndVersionEngine {
                 }
                 if (html.isBlank()) continue
 
-                // Desktop ytInitialData has videoRenderer -> videoId + thumbnails (~600-900 chars) + title.runs[0].text
-                val videoPairRegex = Regex(
-                    "\"videoId\":\"([a-zA-Z0-9_-]{11})\".{0,1400}?\"title\":\\{\"runs\":\\[\\{\"text\":\"((?:\\\\.|[^\"\\\\])*)\"",
-                    RegexOption.DOT_MATCHES_ALL
-                )
-                for (m in videoPairRegex.findAll(html)) {
-                    val vid = m.groupValues[1]
-                    val title = unescapeJsonString(m.groupValues[2])
-                    if (vid !in seenIds && title.isNotBlank()) {
+                val chunks = html.split("\"videoRenderer\":{")
+                for (i in 1 until chunks.size) {
+                    val block = chunks[i].take(3500)
+                    val vid = vidRegex.find(block)?.groupValues?.get(1).orEmpty()
+                    if (vid.isBlank() || vid in seenIds) continue
+                    val rawTitle = titleRunsRegex.find(block)?.groupValues?.get(1)
+                        ?: titleSimpleRegex.find(block)?.groupValues?.get(1)
+                        ?: ""
+                    val title = unescapeJsonString(rawTitle).trim()
+                    if (title.isNotBlank()) {
                         seenIds.add(vid)
                         found.add(vid to title)
                     }
-                    if (found.size >= 25) break
+                    if (found.size >= 30) break
                 }
                 if (found.size >= 15) break
             } catch (e: Exception) {
@@ -637,11 +693,6 @@ object SyncAndVersionEngine {
         }
     }
 
-    /**
-     * Discovers all completed regular daily Current Affairs classes for a channel across RSS + /streams,
-     * attaching each video strictly to its exact IST broadcast/title date.
-     * Skips live streams, upcoming reminders, marathons, Sunday/weekly/monthly/yearly revisions, and non-CA classes.
-     */
     suspend fun discoverCompletedDailyClasses(
         category: CurrentAffairCategory,
         allowedDates: Set<String>? = null,
@@ -671,7 +722,6 @@ object SyncAndVersionEngine {
             }
         }
 
-        // Always enrich with /streams so frequent channel Shorts never hide the daily Current Affairs class
         for ((vid, title) in fetchRecentStreamCandidates(category.channelHandle)) {
             if (vid in seenVideoIds) continue
             seenVideoIds.add(vid)
@@ -688,7 +738,6 @@ object SyncAndVersionEngine {
             rawPool.add(preCheck)
         }
 
-        // Prioritize candidates whose title date matches allowedDates (if specified)
         val prioritized = if (!allowedDates.isNullOrEmpty()) {
             rawPool.sortedByDescending { cand ->
                 val tDate = extractDateFromTitle(cand.title)
@@ -707,7 +756,6 @@ object SyncAndVersionEngine {
         for (candidate in prioritized) {
             if (checked >= maxWatchChecks) break
 
-            // Quick skip if title already clearly has an older date outside allowedDates
             val titleDateHint = extractDateFromTitle(candidate.title)
             if (!allowedDates.isNullOrEmpty() && titleDateHint != null && titleDateHint !in allowedDates) {
                 continue
@@ -757,7 +805,6 @@ object SyncAndVersionEngine {
         val afterScheduled = isAfterScheduledSyncTimeIst(category)
         val timeLabel = currentIstTimeLabel()
 
-        // Automatic background check waits until 8:00 AM IST (National) or 7:00 PM IST (Rajasthan)
         if (!manual && isToday && !afterScheduled) {
             return@withContext SyncCheckSummary(
                 category = category,
@@ -800,6 +847,116 @@ object SyncAndVersionEngine {
         } catch (e: Exception) {
             Log.w(TAG, "Failed to parse version.json: ${e.message}")
             VersionConfig()
+        }
+    }
+
+    /**
+     * Compares a remote GitHub Release tag (e.g. "v1.2.0-build.14" or "v1.3.0") against the
+     * installed app's tag/version so automatic in-app update prompts trigger reliably.
+     */
+    fun isRemoteReleaseNewer(
+        remoteTag: String,
+        installedTag: String,
+        installedVersion: String
+    ): Boolean {
+        val cleanRemote = remoteTag.trim()
+        if (cleanRemote.isBlank()) return false
+        if (cleanRemote.equals(installedTag.trim(), ignoreCase = true)) return false
+
+        fun parseVersionTuple(raw: String): List<Int> {
+            val base = raw.lowercase(Locale.ROOT).removePrefix("v")
+            val mainPart = base.substringBefore("-")
+            val buildNum = Regex("build\\.(\\d+)").find(base)?.groupValues?.get(1)?.toIntOrNull() ?: 0
+            val nums = mainPart.split(".").map { it.toIntOrNull() ?: 0 }
+            val major = nums.getOrElse(0) { 0 }
+            val minor = nums.getOrElse(1) { 0 }
+            val patch = nums.getOrElse(2) { 0 }
+            return listOf(major, minor, patch, buildNum)
+        }
+
+        val r = parseVersionTuple(cleanRemote)
+        val installedBasis = if (installedTag.contains("build.")) installedTag else installedVersion
+        val c = parseVersionTuple(installedBasis)
+        for (i in 0 until 4) {
+            if (r[i] != c[i]) return r[i] > c[i]
+        }
+        return false
+    }
+
+    /**
+     * Checks the official GitHub Releases API for the latest APK release so users automatically
+     * see new updates inside the app and download the matching signed APK in 1 tap.
+     */
+    suspend fun checkGitHubReleaseUpdate(
+        githubRepo: String,
+        installedConfig: VersionConfig
+    ): VersionConfig? = withContext(Dispatchers.IO) {
+        val cleanRepo = githubRepo.trim()
+            .removePrefix("https://github.com/")
+            .removePrefix("http://github.com/")
+            .trim('/')
+        if (cleanRepo.isBlank() || !cleanRepo.contains("/")) return@withContext null
+
+        try {
+            val req = Request.Builder()
+                .url("https://api.github.com/repos/$cleanRepo/releases/latest")
+                .header("Accept", "application/vnd.github+json")
+                .header("User-Agent", "CurrentAffairAndroidApp")
+                .build()
+            httpClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@withContext null
+                val body = resp.body?.string().orEmpty()
+                if (body.isBlank()) return@withContext null
+
+                val json = JSONObject(body)
+                val tagName = json.optString("tag_name").trim()
+                val releaseName = json.optString("name").trim().ifBlank { "नया अपडेट उपलब्ध है" }
+                val htmlUrl = json.optString("html_url").trim()
+                val rawNotes = json.optString("body").trim()
+
+                var apkUrl = ""
+                val assets = json.optJSONArray("assets")
+                if (assets != null) {
+                    for (i in 0 until assets.length()) {
+                        val asset = assets.getJSONObject(i)
+                        val name = asset.optString("name").lowercase(Locale.ROOT)
+                        val url = asset.optString("browser_download_url").trim()
+                        if (name.endsWith(".apk") && url.isNotBlank()) {
+                            apkUrl = url
+                            break
+                        }
+                    }
+                }
+
+                val isNewer = isRemoteReleaseNewer(
+                    remoteTag = tagName,
+                    installedTag = installedConfig.releaseTag,
+                    installedVersion = installedConfig.currentVersion
+                )
+                if (!isNewer) return@withContext null
+
+                val changelogLines = rawNotes
+                    .lines()
+                    .map { it.trim().removePrefix("-").removePrefix("*").removePrefix("•").trim() }
+                    .filter { it.isNotBlank() && !it.startsWith("#") }
+                    .take(4)
+                    .ifEmpty {
+                        listOf("नया सुधारित APK वर्ज़न ($tagName) अब सीधे डाउनलोड के लिए तैयार है।")
+                    }
+
+                VersionConfig(
+                    currentVersion = installedConfig.currentVersion,
+                    latestVersion = tagName.removePrefix("v"),
+                    releaseTag = tagName,
+                    githubRepo = cleanRepo,
+                    releaseTitle = releaseName,
+                    changelog = changelogLines,
+                    downloadUrl = apkUrl.ifBlank { htmlUrl }
+                )
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "GitHub release check skipped for $cleanRepo: ${e.message}")
+            null
         }
     }
 }

@@ -84,6 +84,33 @@ class ExampleRobolectricTest {
             )
         )
 
+        // Daily class with "SSC Special" or "with Revision" passes cleanly
+        assertTrue(
+            SyncAndVersionEngine.isEligibleDailyClass(
+                VideoFeedCandidate("v7", "10 Dec 2026 Current Affairs | SSC GD Special | Kumar Gaurav Sir", "url", "2026-12-10"),
+                CurrentAffairCategory.NATIONAL_INTERNATIONAL
+            )
+        )
+
+        // ytInitialPlayerResponse parser ignores unrelated live sidebar videos in ytInitialData
+        val sampleWatchHtml = """
+            <script>var ytInitialPlayerResponse = {"playabilityStatus":{"status":"OK"},"videoDetails":{"title":"10 Dec Daily Current Affairs","isLive":false,"isUpcoming":false},"microformat":{"playerMicroformatRenderer":{"liveBroadcastDetails":{"isLiveNow":false,"startTimestamp":"2026-12-10T01:00:00+00:00"}}}};</script>
+            <script>var ytInitialData = {"sidebar":{"isLiveNow":true,"isUpcoming":true}};</script>
+        """.trimIndent()
+        val parsedPlayer = SyncAndVersionEngine.extractPlayerResponseJson(sampleWatchHtml)
+        assertTrue(parsedPlayer != null)
+        assertFalse(
+            parsedPlayer!!.getJSONObject("microformat")
+                .getJSONObject("playerMicroformatRenderer")
+                .getJSONObject("liveBroadcastDetails")
+                .getBoolean("isLiveNow")
+        )
+
+        // GitHub release version comparator accurately detects newer tags/builds
+        assertTrue(SyncAndVersionEngine.isRemoteReleaseNewer("v1.2.0-build.15", "v1.2.0-build.14", "1.2.0"))
+        assertTrue(SyncAndVersionEngine.isRemoteReleaseNewer("v1.3.0-build.1", "v1.2.0-build.14", "1.2.0"))
+        assertFalse(SyncAndVersionEngine.isRemoteReleaseNewer("v1.2.0-build.14", "v1.2.0-build.14", "1.2.0"))
+
         // Title date extraction handles English, Hindi, and numeric dates accurately
         assertEquals(
             "2026-12-10",
@@ -104,8 +131,8 @@ class ExampleRobolectricTest {
     fun repositorySeeds10Dec2026Successfully() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val versionCfg = SyncAndVersionEngine.loadBundledVersionConfig(context)
-        assertEquals("1.1.0", versionCfg.currentVersion)
-        assertEquals("1.1.0", versionCfg.latestVersion)
+        assertEquals("1.2.0", versionCfg.currentVersion)
+        assertEquals("1.2.0", versionCfg.latestVersion)
 
         val repo = CurrentAffairsRepository(context)
         val seedResult = repo.seedInitial10DecIfMissing()

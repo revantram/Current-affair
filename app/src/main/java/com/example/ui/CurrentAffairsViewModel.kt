@@ -106,7 +106,17 @@ class CurrentAffairsViewModel(
     )
     val showUpdateModal: StateFlow<Boolean> = _showUpdateModal.asStateFlow()
 
-    val appVersionConfig: VersionConfig = versionConfig
+    private val _availableUpdateConfig = MutableStateFlow(versionConfig)
+    val availableUpdateConfig: StateFlow<VersionConfig> = _availableUpdateConfig.asStateFlow()
+
+    private val _isCheckingUpdate = MutableStateFlow(false)
+    val isCheckingUpdate: StateFlow<Boolean> = _isCheckingUpdate.asStateFlow()
+
+    private val _customGeminiApiKey = MutableStateFlow("")
+    val customGeminiApiKey: StateFlow<String> = _customGeminiApiKey.asStateFlow()
+
+    private val _githubRepo = MutableStateFlow(versionConfig.githubRepo)
+    val githubRepo: StateFlow<String> = _githubRepo.asStateFlow()
 
     private val _toastMessage = MutableStateFlow<String?>(null)
     val toastMessage: StateFlow<String?> = _toastMessage.asStateFlow()
@@ -194,8 +204,25 @@ class CurrentAffairsViewModel(
             localPrefs.fontSize.collect { _fontSize.value = it }
         }
         viewModelScope.launch {
+            localPrefs.customGeminiApiKey.collect { _customGeminiApiKey.value = it }
+        }
+        viewModelScope.launch {
+            localPrefs.githubRepo.collect { savedRepo ->
+                if (savedRepo.isNotBlank()) {
+                    _githubRepo.value = savedRepo
+                }
+            }
+        }
+        viewModelScope.launch {
             repository.seedInitial10DecIfMissing()
+            // Wait briefly for stored preferences (optional API key / repo) before initial sync
+            val savedKey = localPrefs.customGeminiApiKey.first()
+            _customGeminiApiKey.value = savedKey
+            val savedRepo = localPrefs.githubRepo.first()
+            if (savedRepo.isNotBlank()) _githubRepo.value = savedRepo
+
             runAutomaticScheduleSync()
+            checkForAppUpdates(manual = false)
         }
     }
 
@@ -282,11 +309,73 @@ class CurrentAffairsViewModel(
         _showPasteModal.value = false
     }
 
-    fun openUpdateModal() {
-        if (versionConfig.latestVersion != versionConfig.currentVersion) {
-            _showUpdateModal.value = true
-        } else {
-            showToast("आपका ऐप नवीनतम वर्ज़न (v${versionConfig.currentVersion}) पर है")
+    fun checkForAppUpdates(manual: Boolean) {
+        viewModelScope.launch {
+            val repo = _githubRepo.value.ifBlank { versionConfig.githubRepo }
+            if (repo.isBlank()) {
+                if (manual) {
+                    if (_availableUpdateConfig.value.latestVersion != _availableUpdateConfig.value.currentVersion) {
+                        _showUpdateModal.value = true
+                    } else {
+                        showToast("आपका ऐप नवीनतम वर्ज़न (v${versionConfig.currentVersion}) पर है")
+                    }
+                }
+                return@launch
+            }
+            if (manual) _isCheckingUpdate.value = true
+            try {
+                val remoteUpdate = SyncAndVersionEngine.checkGitHubReleaseUpdate(
+                    githubRepo = repo,
+                    installedConfig = versionConfig
+                )
+                if (remoteUpdate != null) {
+                    _availableUpdateConfig.value = remoteUpdate
+                    _showUpdateModal.value = true
+                } else if (manual) {
+                    showToast("आपका ऐप नवीनतम वर्ज़न (${versionConfig.releaseTag}) पर है")
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Update check failed", e)
+                if (manual) {
+                    showToast("अपडेट जांचने में समस्या आई, इंटरनेट जांचें")
+                }
+            } finally {
+                _isCheckingUpdate.value = false
+            }
+        }
+    }
+
+    fun saveCustomGeminiApiKey(apiKey: String) {
+        val trimmed = apiKey.trim()
+        _customGeminiApiKey.value = trimmed
+        viewModelScope.launch {
+            localPrefs.saveCustomGeminiApiKey(trimmed)
+            if (trimmed.isNotBlank()) {
+                showToast("Gemini API Key सेव हो गई — अब ऑटो-सिंक चलाया जा रहा है")
+                completedAutoSyncKeys.clear()
+                runAutomaticScheduleSync()
+            } else {
+                showToast("कस्टम Gemini API Key हटाई गई (डिफ़ॉल्ट Firebase AI सक्रिय)")
+            }
+        }
+    }
+
+    fun saveGithubRepo(repo: String) {
+        val cleaned = repo.trim()
+            .removePrefix("https://github.com/")
+            .removePrefix("http://github.com/")
+            .trim('/')
+        _githubRepo.value = cleaned
+        viewModelScope.launch {
+            localPrefs.saveGithubRepo(cleaned)
+            if (cleaned.isNotBlank()) {
+                showToast("GitHub रिपॉजिटरी सेव हुई — अपडेट जांचा जा रहा है...")
+                checkForAppUpdates(manual = true)
+            } else {
+                showToast("GitHub रिपॉजिटरी साफ़ की गई")
+            }
         }
     }
 
@@ -556,7 +645,8 @@ class CurrentAffairsViewModel(
             val parsedItems = aiService.extractFourLineNotesFromYouTube(
                 videoContext = videoContext,
                 date = date,
-                category = category
+                category = category,
+                optionalUserApiKey = _customGeminiApiKey.value
             )
             if (parsedItems.isEmpty()) {
                 val msg = "इस YouTube वीडियो से कोई प्रश्न प्राप्त नहीं हुआ।"
@@ -687,7 +777,8 @@ class CurrentAffairsViewModel(
                 val parsedItems = aiService.formatNotesToFourLinePattern(
                     rawInput = rawInput,
                     date = _selectedDate.value,
-                    category = _selectedCategory.value
+                    category = _selectedCategory.value,
+                    optionalUserApiKey = _customGeminiApiKey.value
                 )
                 if (parsedItems.isEmpty()) {
                     _aiFormatState.value = AiFormatState.Error("कोई वैध प्रश्न नहीं बन सका। थोड़ा और विवरण दें।")
@@ -724,7 +815,8 @@ class CurrentAffairsViewModel(
                 val parsedItems = aiService.extractFourLineNotesFromYouTube(
                     videoContext = videoContext,
                     date = date,
-                    category = category
+                    category = category,
+                    optionalUserApiKey = _customGeminiApiKey.value
                 )
                 if (parsedItems.isEmpty()) {
                     _aiFormatState.value = AiFormatState.Error(

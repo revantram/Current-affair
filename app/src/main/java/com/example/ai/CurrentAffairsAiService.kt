@@ -17,11 +17,19 @@ import com.google.firebase.ai.type.content
 import com.google.firebase.ai.type.generationConfig
 import com.google.firebase.ai.type.thinkingConfig
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
 import org.json.JSONObject
+import java.util.concurrent.TimeUnit
 
 private const val TAG = "CurrentAffairsAI"
 private const val PRIMARY_TIMEOUT_MS = 25_000L
@@ -44,6 +52,14 @@ private val TRANSIENT_SERVER_ERROR_PHRASES = listOf(
 )
 
 class CurrentAffairsAiService {
+
+    private val restClient: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(55, TimeUnit.SECONDS)
+            .writeTimeout(20, TimeUnit.SECONDS)
+            .build()
+    }
 
     private val qaListSchema = Schema.obj(
         properties = mapOf(
@@ -172,10 +188,15 @@ class CurrentAffairsAiService {
     }
 
     private fun parseStructuredQaJson(jsonString: String): List<QaItem> {
-        if (jsonString.isBlank()) {
+        val cleaned = jsonString.trim()
+            .removePrefix("```json")
+            .removePrefix("```")
+            .removeSuffix("```")
+            .trim()
+        if (cleaned.isBlank()) {
             throw IllegalStateException("Gemini से खाली उत्तर प्राप्त हुआ। कृपया पुनः प्रयास करें।")
         }
-        val root = JSONObject(jsonString)
+        val root = JSONObject(cleaned)
         val arr = root.getJSONArray("items")
         val now = System.currentTimeMillis()
         val result = mutableListOf<QaItem>()
@@ -228,10 +249,121 @@ class CurrentAffairsAiService {
         return parseStructuredQaJson(jsonString)
     }
 
+    /**
+     * Optional end-user Gemini API key fallback (only used when user explicitly enters their own key
+     * in Settings). Supports direct YouTube URL analysis (`file_data.file_uri`) + structured JSON output.
+     */
+    private suspend fun callUserKeyGeminiStructured(
+        apiKey: String,
+        promptText: String,
+        youtubeWatchUrl: String? = null
+    ): List<QaItem> = withContext(Dispatchers.IO) {
+        val models = listOf("gemini-2.5-flash", "gemini-2.0-flash")
+        var lastError: Exception? = null
+
+        for (model in models) {
+            try {
+                val parts = JSONArray()
+                if (!youtubeWatchUrl.isNullOrBlank()) {
+                    parts.put(
+                        JSONObject().put(
+                            "file_data",
+                            JSONObject().put("file_uri", youtubeWatchUrl)
+                        )
+                    )
+                }
+                parts.put(JSONObject().put("text", promptText))
+
+                val schemaObj = JSONObject()
+                    .put("type", "OBJECT")
+                    .put(
+                        "properties",
+                        JSONObject().put(
+                            "items",
+                            JSONObject()
+                                .put("type", "ARRAY")
+                                .put(
+                                    "items",
+                                    JSONObject()
+                                        .put("type", "OBJECT")
+                                        .put(
+                                            "properties",
+                                            JSONObject()
+                                                .put("title", JSONObject().put("type", "STRING"))
+                                                .put("question", JSONObject().put("type", "STRING"))
+                                                .put("answer", JSONObject().put("type", "STRING"))
+                                                .put("detail", JSONObject().put("type", "STRING"))
+                                        )
+                                        .put("required", JSONArray(listOf("title", "question", "answer", "detail")))
+                                )
+                        )
+                    )
+                    .put("required", JSONArray(listOf("items")))
+
+                val payload = JSONObject()
+                    .put(
+                        "system_instruction",
+                        JSONObject().put(
+                            "parts",
+                            JSONArray().put(
+                                JSONObject().put(
+                                    "text",
+                                    "तुम एक विशेषज्ञ हिंदी प्रतियोगी परीक्षा करंट अफेयर्स संपादक हो। " +
+                                        "सख्त 4-लाइन हिंदी प्रारूप (संक्षिप्त क्रमांकित शीर्षक, प्रश्न, उत्तर, विस्तृत विवरण) में " +
+                                        "बिना किसी टाइमस्टैम्प के परीक्षा-उपयोगी प्रश्न तैयार करो।"
+                                )
+                            )
+                        )
+                    )
+                    .put(
+                        "contents",
+                        JSONArray().put(JSONObject().put("role", "user").put("parts", parts))
+                    )
+                    .put(
+                        "generationConfig",
+                        JSONObject()
+                            .put("responseMimeType", "application/json")
+                            .put("responseSchema", schemaObj)
+                            .put("maxOutputTokens", 8192)
+                    )
+
+                val req = Request.Builder()
+                    .url("https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent")
+                    .header("x-goog-api-key", apiKey.trim())
+                    .post(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
+                    .build()
+
+                restClient.newCall(req).execute().use { resp ->
+                    val bodyStr = resp.body?.string().orEmpty()
+                    if (!resp.isSuccessful) {
+                        throw IllegalStateException("Gemini API HTTP ${resp.code}: ${bodyStr.take(240)}")
+                    }
+                    val root = JSONObject(bodyStr)
+                    val textOut = root.optJSONArray("candidates")
+                        ?.optJSONObject(0)
+                        ?.optJSONObject("content")
+                        ?.optJSONArray("parts")
+                        ?.optJSONObject(0)
+                        ?.optString("text")
+                        .orEmpty()
+                    val parsed = parseStructuredQaJson(textOut)
+                    if (parsed.isNotEmpty()) return@withContext parsed
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                lastError = e
+                Log.w(TAG, "User-key Gemini REST call failed on $model: ${e.message}")
+            }
+        }
+        throw (lastError ?: IllegalStateException("Gemini API से कोई प्रश्न नहीं मिला।"))
+    }
+
     suspend fun formatNotesToFourLinePattern(
         rawInput: String,
         date: String,
-        category: CurrentAffairCategory
+        category: CurrentAffairCategory,
+        optionalUserApiKey: String = ""
     ): List<QaItem> {
         val promptText = buildString {
             appendLine("तारीख: $date")
@@ -240,13 +372,24 @@ class CurrentAffairsAiService {
             appendLine()
             appendLine(rawInput.trim())
         }
-        return streamStructuredContent(content { text(promptText) })
+        return try {
+            streamStructuredContent(content { text(promptText) })
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (optionalUserApiKey.isNotBlank()) {
+                callUserKeyGeminiStructured(optionalUserApiKey, promptText)
+            } else {
+                throw e
+            }
+        }
     }
 
     suspend fun extractFourLineNotesFromYouTube(
         videoContext: YouTubeVideoContext,
         date: String,
-        category: CurrentAffairCategory
+        category: CurrentAffairCategory,
+        optionalUserApiKey: String = ""
     ): List<QaItem> {
         val contextMetaBlock = buildString {
             appendLine("तारीख: $date")
@@ -274,52 +417,65 @@ class CurrentAffairsAiService {
             )
         }
 
-        // Fast Path: When real YouTube captions/transcript were fetched, analyze text directly (~3-6s)
-        // instead of streaming a 1-hour live recording over video URI (which frequently times out).
-        if (videoContext.transcriptText.length >= 150) {
-            return streamStructuredContent(content { text(contextMetaBlock) })
-        }
+        // Primary Engine: Firebase AI Logic (zero API key required)
+        val firebaseError: Exception? = try {
+            // Fast Path: When real YouTube captions/transcript were fetched, analyze text directly (~3-6s)
+            if (videoContext.transcriptText.length >= 150) {
+                return streamStructuredContent(content { text(contextMetaBlock) })
+            }
 
-        // Fallback Path 1: Analyze YouTube video directly via fileData with generous video timeout
-        val videoRequest = content {
-            fileData(uri = videoContext.watchUrl, mimeType = "video/mp4")
-            text(contextMetaBlock)
-        }
-
-        return try {
-            streamStructuredContent(
-                requestContent = videoRequest,
-                primaryTimeoutMs = VIDEO_PRIMARY_TIMEOUT_MS,
-                fallbackTimeoutMs = VIDEO_FALLBACK_TIMEOUT_MS
-            )
+            // Multimodal Video Path: Send YouTube video URL directly via fileData
+            val videoRequest = content {
+                fileData(uri = videoContext.watchUrl, mimeType = "video/mp4")
+                text(contextMetaBlock)
+            }
+            try {
+                return streamStructuredContent(
+                    requestContent = videoRequest,
+                    primaryTimeoutMs = VIDEO_PRIMARY_TIMEOUT_MS,
+                    fallbackTimeoutMs = VIDEO_FALLBACK_TIMEOUT_MS
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (videoErr: Exception) {
+                if (videoContext.description.length > 80) {
+                    Log.w(TAG, "Direct YouTube video analysis failed; falling back to fetched video description", videoErr)
+                    return streamStructuredContent(content { text(contextMetaBlock) })
+                }
+                throw videoErr
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            // Fallback Path 2: If video URI fails, fall back to fetched description/metadata if rich enough
-            val hasRichMetadata = videoContext.description.length > 80
-            if (hasRichMetadata) {
-                Log.w(TAG, "Direct YouTube video analysis failed; falling back to fetched video description", e)
-                streamStructuredContent(content { text(contextMetaBlock) })
-            } else {
-                throw e
-            }
+            Log.w(TAG, "Firebase AI Logic YouTube extraction failed: ${e.message}", e)
+            e
         }
-    }
 
-    companion object {
-        fun toFriendlyHindiError(error: Exception): String {
-            val raw = error.message.orEmpty().lowercase()
-            return when {
-                error is TimeoutCancellationException || "timeout" in raw || "deadline" in raw ->
-                    "वीडियो विश्लेषण में समय समाप्त हो गया। कृपया पुनः प्रयास करें।"
-                "app check" in raw || "403" in raw ->
-                    "Gemini AI सत्यापन (App Check) अस्वीकृत हुआ। कृपया आधिकारिक Release APK या सत्यापित डिवाइस से प्रयास करें।"
-                "unable to resolve host" in raw || "network" in raw || "connect" in raw ->
-                    "इंटरनेट कनेक्शन उपलब्ध नहीं है। नेटवर्क जांच कर पुनः प्रयास करें।"
-                else ->
-                    error.localizedMessage ?: "YouTube वीडियो से प्रश्न निकालने में त्रुटि आई।"
+        // Optional Fallback: User-provided Gemini API key saved in Settings
+        if (optionalUserApiKey.isNotBlank()) {
+            val useVideoUri = videoContext.transcriptText.length < 150
+            return try {
+                callUserKeyGeminiStructured(
+                    apiKey = optionalUserApiKey,
+                    promptText = contextMetaBlock,
+                    youtubeWatchUrl = if (useVideoUri) videoContext.watchUrl else null
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (restErr: Exception) {
+                if (useVideoUri && (videoContext.description.length > 80 || videoContext.title.isNotBlank())) {
+                    callUserKeyGeminiStructured(
+                        apiKey = optionalUserApiKey,
+                        promptText = contextMetaBlock,
+                        youtubeWatchUrl = null
+                    )
+                } else {
+                    throw restErr
+                }
             }
         }
+
+        throw (firebaseError ?: IllegalStateException("YouTube वीडियो से प्रश्न नहीं निकाले जा सके।"))
     }
 
     suspend fun streamQuickRevision(
@@ -354,6 +510,24 @@ class CurrentAffairsAiService {
                 }
             }
             accumulated.toString()
+        }
+    }
+
+    companion object {
+        fun toFriendlyHindiError(error: Exception): String {
+            val raw = error.message.orEmpty().lowercase()
+            return when {
+                error is TimeoutCancellationException || "timeout" in raw || "deadline" in raw ->
+                    "वीडियो विश्लेषण में समय समाप्त हो गया। कृपया पुनः प्रयास करें।"
+                "app check" in raw || "403" in raw ->
+                    "Firebase App Check अस्वीकृत हुआ। आप सेटिंग्स में अपना वैकल्पिक Gemini API Key डालकर तुरंत प्रश्न निकाल सकते हैं।"
+                "401" in raw || "api key not valid" in raw ->
+                    "आपका Gemini API Key अमान्य है। कृपया सेटिंग्स में सही Key जांचें।"
+                "unable to resolve host" in raw || "network" in raw || "connect" in raw ->
+                    "इंटरनेट कनेक्शन उपलब्ध नहीं है। नेटवर्क जांच कर पुनः प्रयास करें।"
+                else ->
+                    error.localizedMessage ?: "YouTube वीडियो से प्रश्न निकालने में त्रुटि आई।"
+            }
         }
     }
 }

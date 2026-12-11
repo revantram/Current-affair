@@ -22,6 +22,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
@@ -33,9 +34,15 @@ import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -43,6 +50,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.AppBackgroundTheme
@@ -68,17 +76,25 @@ fun SettingsScreen(
     copyHistoryState: DataUiState<List<CopyHistoryEntry>>,
     lastSyncSummary: SyncCheckSummary?,
     versionConfig: VersionConfig,
+    isCheckingUpdate: Boolean,
+    customGeminiApiKey: String,
+    githubRepo: String,
     onSelectBackground: (AppBackgroundTheme) -> Unit,
     onSelectFontSize: (AppFontSize) -> Unit,
     onCopyPinnedItem: (PinnedItem) -> Unit,
     onUnpinItem: (String) -> Unit,
     onRecopyHistory: (CopyHistoryEntry) -> Unit,
     onSyncCheck: () -> Unit,
+    onSaveCustomGeminiApiKey: (String) -> Unit,
+    onSaveGithubRepo: (String) -> Unit,
     onCheckUpdate: () -> Unit
 ) {
     val palette = LocalAppPalette.current
     val pinnedItems = (pinnedItemsState as? DataUiState.Success)?.data.orEmpty()
     val copyHistory = (copyHistoryState as? DataUiState.Success)?.data.orEmpty()
+
+    var geminiKeyDraft by rememberSaveable(customGeminiApiKey) { mutableStateOf(customGeminiApiKey) }
+    var githubRepoDraft by rememberSaveable(githubRepo) { mutableStateOf(githubRepo) }
 
     Box(
         modifier = Modifier.fillMaxSize(),
@@ -153,7 +169,7 @@ fun SettingsScreen(
                 }
             }
 
-            // 3. 3 Font Sizes
+            // 2. 3 Font Sizes
             item(key = "font_size") {
                 SettingsSectionCard(
                     title = "फ़ॉन्ट साइज़ (पढ़ने के लिए)",
@@ -196,7 +212,7 @@ fun SettingsScreen(
                 }
             }
 
-            // 4. Pinned Collection (महत्वपूर्ण संग्रह — exempt from 5-day auto-delete)
+            // 3. Pinned Collection (महत्वपूर्ण संग्रह — exempt from 5-day auto-delete)
             item(key = "pinned_collection") {
                 SettingsSectionCard(
                     title = "महत्वपूर्ण संग्रह (Pinned — 5-दिन डिलीट से सुरक्षित)",
@@ -284,7 +300,7 @@ fun SettingsScreen(
                 }
             }
 
-            // 5. 5-Day Copy-Paste History
+            // 4. 5-Day Copy-Paste History
             item(key = "copy_history") {
                 SettingsSectionCard(
                     title = "कॉपी-पेस्ट हिस्ट्री (केवल 5 दिन सुरक्षित)",
@@ -379,10 +395,80 @@ fun SettingsScreen(
                 }
             }
 
-            // 7. App Version & Update Check
-            item(key = "app_update") {
+            // 6. Optional Gemini API Key Fallback (User-Requested Backup for Direct YouTube Extraction)
+            item(key = "gemini_api_settings") {
+                val fieldColors = OutlinedTextFieldDefaults.colors(
+                    focusedTextColor = palette.textPrimary,
+                    unfocusedTextColor = palette.textPrimary,
+                    focusedContainerColor = palette.surfaceElevated,
+                    unfocusedContainerColor = palette.surfaceElevated,
+                    focusedBorderColor = palette.accentNational,
+                    unfocusedBorderColor = palette.borderSubtle,
+                    focusedPlaceholderColor = palette.textMuted,
+                    unfocusedPlaceholderColor = palette.textMuted
+                )
                 SettingsSectionCard(
-                    title = "ऐप अपडेट",
+                    title = "Google Gemini इंजन (YouTube → प्रश्न)",
+                    icon = Icons.Rounded.AutoAwesome,
+                    iconTint = palette.accentNational
+                ) {
+                    Text(
+                        text = "डिफ़ॉल्ट रूप से ऐप बिना Key के Firebase AI Logic से चलता है। यदि आप अपना Google AI Studio Gemini API Key जोड़ना चाहें (वैकल्पिक बैकअप), तो नीचे पेस्ट करके सेव करें:",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = palette.textSecondary
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    OutlinedTextField(
+                        value = geminiKeyDraft,
+                        onValueChange = { geminiKeyDraft = it },
+                        placeholder = { Text("वैकल्पिक Gemini API Key पेस्ट करें...") },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = fieldColors,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("settings_gemini_key_input")
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        GlassChipButton(
+                            label = "Key सेव करें",
+                            highlighted = true,
+                            testTag = "settings_save_gemini_key_button",
+                            onClick = { onSaveCustomGeminiApiKey(geminiKeyDraft) }
+                        )
+                        if (customGeminiApiKey.isNotBlank()) {
+                            GlassChipButton(
+                                label = "Key हटाएं",
+                                highlighted = false,
+                                onClick = {
+                                    geminiKeyDraft = ""
+                                    onSaveCustomGeminiApiKey("")
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+
+            // 7. Automatic In-App GitHub Release Update Checker
+            item(key = "app_update") {
+                val fieldColors = OutlinedTextFieldDefaults.colors(
+                    focusedTextColor = palette.textPrimary,
+                    unfocusedTextColor = palette.textPrimary,
+                    focusedContainerColor = palette.surfaceElevated,
+                    unfocusedContainerColor = palette.surfaceElevated,
+                    focusedBorderColor = palette.accentPrimary,
+                    unfocusedBorderColor = palette.borderSubtle,
+                    focusedPlaceholderColor = palette.textMuted,
+                    unfocusedPlaceholderColor = palette.textMuted
+                )
+                SettingsSectionCard(
+                    title = "ऐप ऑटो-अपडेट (बिना पुराना ऐप हटाए)",
                     icon = Icons.Rounded.SystemUpdate,
                     iconTint = palette.accentPrimary
                 ) {
@@ -391,18 +477,46 @@ fun SettingsScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(
-                            text = "वर्तमान वर्ज़न: v${versionConfig.currentVersion}",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = palette.textSecondary
-                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "वर्तमान वर्ज़न: v${versionConfig.currentVersion}",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = palette.textPrimary,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = "नया अपडेट आते ही ऐप के अंदर अपने आप पॉपअप दिखेगा और डेटा सुरक्षित रखते हुए सीधे अपडेट होगा।",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = palette.textMuted
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
                         GlassChipButton(
-                            label = "अपडेट जांचें",
+                            label = if (isCheckingUpdate) "जांच..." else "अपडेट जांचें",
                             highlighted = true,
                             testTag = "check_update_button",
                             onClick = onCheckUpdate
                         )
                     }
+                    Spacer(modifier = Modifier.height(10.dp))
+                    OutlinedTextField(
+                        value = githubRepoDraft,
+                        onValueChange = { githubRepoDraft = it },
+                        placeholder = { Text("GitHub रिपॉजिटरी (जैसे username/repo)") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
+                        colors = fieldColors,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("settings_github_repo_input")
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    GlassChipButton(
+                        label = "रिपॉजिटरी सेव व चेक करें",
+                        highlighted = false,
+                        testTag = "settings_save_github_repo_button",
+                        onClick = { onSaveGithubRepo(githubRepoDraft) }
+                    )
                 }
             }
         }

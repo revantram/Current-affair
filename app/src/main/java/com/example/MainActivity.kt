@@ -100,6 +100,10 @@ private fun CurrentAffairShell() {
     val showPasteModal by viewModel.showPasteModal.collectAsStateWithLifecycle()
     val pasteModalInitialUrl by viewModel.pasteModalInitialUrl.collectAsStateWithLifecycle()
     val showUpdateModal by viewModel.showUpdateModal.collectAsStateWithLifecycle()
+    val availableUpdateConfig by viewModel.availableUpdateConfig.collectAsStateWithLifecycle()
+    val isCheckingUpdate by viewModel.isCheckingUpdate.collectAsStateWithLifecycle()
+    val customGeminiApiKey by viewModel.customGeminiApiKey.collectAsStateWithLifecycle()
+    val githubRepo by viewModel.githubRepo.collectAsStateWithLifecycle()
     val toastMessage by viewModel.toastMessage.collectAsStateWithLifecycle()
     val lastSyncSummary by viewModel.lastSyncSummary.collectAsStateWithLifecycle()
     val isSyncing by viewModel.isSyncing.collectAsStateWithLifecycle()
@@ -259,7 +263,10 @@ private fun CurrentAffairShell() {
                         pinnedItemsState = pinnedItemsState,
                         copyHistoryState = copyHistoryState,
                         lastSyncSummary = lastSyncSummary,
-                        versionConfig = viewModel.appVersionConfig,
+                        versionConfig = availableUpdateConfig,
+                        isCheckingUpdate = isCheckingUpdate,
+                        customGeminiApiKey = customGeminiApiKey,
+                        githubRepo = githubRepo,
                         onSelectBackground = viewModel::setBackgroundTheme,
                         onSelectFontSize = viewModel::setFontSize,
                         onCopyPinnedItem = { pin ->
@@ -283,7 +290,9 @@ private fun CurrentAffairShell() {
                             )
                         },
                         onSyncCheck = { viewModel.runDailySyncCheck(manual = true) },
-                        onCheckUpdate = viewModel::openUpdateModal
+                        onSaveCustomGeminiApiKey = viewModel::saveCustomGeminiApiKey,
+                        onSaveGithubRepo = viewModel::saveGithubRepo,
+                        onCheckUpdate = { viewModel.checkForAppUpdates(manual = true) }
                     )
                 }
             }
@@ -342,12 +351,12 @@ private fun CurrentAffairShell() {
             // Clean Premium Auto-Update Popup
             if (showUpdateModal) {
                 CleanUpdateDialog(
-                    versionConfig = viewModel.appVersionConfig,
+                    versionConfig = availableUpdateConfig,
                     onDownloadClick = {
                         viewModel.closeUpdateModal()
-                        viewModel.showToast("नया अपडेट (v${viewModel.appVersionConfig.latestVersion}) डाउनलोड शुरू हो गया है...")
-                        if (viewModel.appVersionConfig.downloadUrl.isNotBlank()) {
-                            openExternalUrl(context, viewModel.appVersionConfig.downloadUrl)
+                        viewModel.showToast("नया अपडेट (v${availableUpdateConfig.latestVersion}) डाउनलोड शुरू हो गया है...")
+                        if (availableUpdateConfig.downloadUrl.isNotBlank()) {
+                            openExternalUrl(context, availableUpdateConfig.downloadUrl)
                         }
                     },
                     onLaterClick = viewModel::closeUpdateModal
