@@ -101,6 +101,7 @@ private fun CurrentAffairShell() {
     val pasteModalInitialUrl by viewModel.pasteModalInitialUrl.collectAsStateWithLifecycle()
     val showUpdateModal by viewModel.showUpdateModal.collectAsStateWithLifecycle()
     val availableUpdateConfig by viewModel.availableUpdateConfig.collectAsStateWithLifecycle()
+    val isUpdateAvailable by viewModel.isUpdateAvailable.collectAsStateWithLifecycle()
     val isCheckingUpdate by viewModel.isCheckingUpdate.collectAsStateWithLifecycle()
     val customGeminiApiKey by viewModel.customGeminiApiKey.collectAsStateWithLifecycle()
     val githubRepo by viewModel.githubRepo.collectAsStateWithLifecycle()
@@ -118,6 +119,7 @@ private fun CurrentAffairShell() {
     val copyHistoryState by viewModel.copyHistoryState.collectAsStateWithLifecycle()
 
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        viewModel.checkForAppUpdates(manual = false)
         viewModel.runAutomaticScheduleSync()
     }
 
@@ -155,12 +157,15 @@ private fun CurrentAffairShell() {
                         pinnedItemsState = pinnedItemsState,
                         isSyncing = isSyncing,
                         syncProgressLabel = syncProgressLabel,
+                        isUpdateAvailable = isUpdateAvailable,
+                        availableUpdateVersion = availableUpdateConfig.latestVersion,
                         discoveredClass = discoveredClasses[selectedCategory],
                         directExtractState = directExtractState,
                         aiRevisionState = aiRevisionState,
                         onSelectCategory = viewModel::selectCategory,
                         onSyncCheck = { viewModel.runDailySyncCheck(manual = true) },
                         onCancelSync = { viewModel.cancelActiveSync(showFeedback = true) },
+                        onOpenUpdateModal = viewModel::openUpdateModal,
                         onOpenSettings = { viewModel.selectTab(BottomNavTab.SETTINGS) },
                         onOpenPasteModal = viewModel::openPasteModal,
                         onExtractYouTubeDirect = { url, dateOverride ->

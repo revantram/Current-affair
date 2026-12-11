@@ -28,6 +28,7 @@ import androidx.compose.material.icons.rounded.EventBusy
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Sync
+import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -70,12 +71,15 @@ fun HomeScreen(
     pinnedItemsState: DataUiState<List<PinnedItem>>,
     isSyncing: Boolean,
     syncProgressLabel: String?,
+    isUpdateAvailable: Boolean,
+    availableUpdateVersion: String,
     discoveredClass: DiscoveredClassInfo?,
     directExtractState: AiFormatState,
     aiRevisionState: AiRevisionState,
     onSelectCategory: (CurrentAffairCategory) -> Unit,
     onSyncCheck: () -> Unit,
     onCancelSync: () -> Unit,
+    onOpenUpdateModal: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenPasteModal: (String) -> Unit,
     onExtractYouTubeDirect: (String, String?) -> Unit,
@@ -163,6 +167,45 @@ fun HomeScreen(
                 }
             }
 
+            // 1.5 Automatic In-App Update Banner (visible whenever a newer release is detected)
+            if (isUpdateAvailable) {
+                item(key = "home_update_banner") {
+                    Surface(
+                        onClick = onOpenUpdateModal,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("home_update_banner"),
+                        shape = RoundedCornerShape(16.dp),
+                        color = palette.accentPrimary.copy(alpha = 0.18f),
+                        border = BorderStroke(1.dp, palette.accentPrimary.copy(alpha = 0.55f))
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.SystemUpdate,
+                                contentDescription = "नया अपडेट उपलब्ध है",
+                                tint = palette.accentPrimary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Text(
+                                text = "नया अपडेट v$availableUpdateVersion उपलब्ध है — टैप करके अपडेट करें",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = palette.textPrimary,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                }
+            }
+
             // 2. Top Category Switcher
             item(key = "category_switcher") {
                 CategorySwitcherBar(
@@ -233,7 +276,7 @@ fun HomeScreen(
                                 .fillMaxWidth()
                                 .padding(horizontal = 12.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             CircularProgressIndicator(
                                 modifier = Modifier.size(18.dp),
@@ -245,15 +288,38 @@ fun HomeScreen(
                                 style = MaterialTheme.typography.bodySmall,
                                 color = palette.textPrimary,
                                 fontWeight = FontWeight.SemiBold,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f)
                             )
-                            GlassChipButton(
-                                label = "रोकें",
-                                icon = Icons.Rounded.Close,
-                                highlighted = false,
-                                testTag = "cancel_sync_button",
-                                onClick = onCancelSync
-                            )
+                            Surface(
+                                onClick = onCancelSync,
+                                shape = RoundedCornerShape(999.dp),
+                                color = palette.surfaceElevated,
+                                border = BorderStroke(1.dp, palette.borderSubtle),
+                                modifier = Modifier.testTag("cancel_sync_button")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Close,
+                                        contentDescription = "रोकें",
+                                        tint = palette.textPrimary,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Text(
+                                        text = "रोकें",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = palette.textPrimary,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
+                            }
                         }
                     }
                 }

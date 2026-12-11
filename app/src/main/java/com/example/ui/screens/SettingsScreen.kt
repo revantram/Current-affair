@@ -479,13 +479,17 @@ fun SettingsScreen(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "वर्तमान वर्ज़न: v${versionConfig.currentVersion}",
+                                text = "वर्तमान वर्ज़न: v${versionConfig.currentVersion} (${versionConfig.releaseTag})",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = palette.textPrimary,
                                 fontWeight = FontWeight.SemiBold
                             )
                             Text(
-                                text = "नया अपडेट आते ही ऐप के अंदर अपने आप पॉपअप दिखेगा और डेटा सुरक्षित रखते हुए सीधे अपडेट होगा।",
+                                text = if (githubRepo.isNotBlank()) {
+                                    "जुड़ी रिपॉजिटरी: $githubRepo • नया अपडेट आते ही अपने आप पॉपअप दिखेगा।"
+                                } else {
+                                    "नया अपडेट अपने आप पाने के लिए नीचे GitHub रिपॉजिटरी (username/repo) सेव करें या GitHub Release APK इंस्टॉल करें।"
+                                },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = palette.textMuted
                             )

@@ -55,6 +55,14 @@ jobs:
         with:
           gradle-version: "9.3.1"
 
+      - name: Restore cached fallback debug keystore (if repo & secret lack one)
+        uses: actions/cache@v4
+        with:
+          path: debug.keystore
+          key: android-debug-keystore-persistent-v1
+          restore-keys: |
+            android-debug-keystore-persistent-
+
       - name: Prepare Firebase config & signing keystores
         id: signing
         env:
@@ -68,7 +76,7 @@ jobs:
               printf '%s\n' "$GOOGLE_SERVICES_JSON" > app/google-services.json
               echo "Loaded app/google-services.json from GOOGLE_SERVICES_JSON secret."
             elif [ -n "$GOOGLE_SERVICES_JSON_BASE64" ]; then
-              echo "$GOOGLE_SERVICES_JSON_BASE64" | base64 -d > app/google-services.json
+              printf '%s' "$GOOGLE_SERVICES_JSON_BASE64" | tr -d '\r\n ' | base64 -d > app/google-services.json
               echo "Loaded app/google-services.json from GOOGLE_SERVICES_JSON_BASE64 secret."
             fi
           fi
@@ -78,26 +86,31 @@ jobs:
             exit 1
           fi
 
+          KEYSTORE_SOURCE="unknown"
           if [ -n "$DEBUG_KEYSTORE_BASE64" ]; then
-            echo "$DEBUG_KEYSTORE_BASE64" | base64 -d > debug.keystore
-          elif [ ! -f debug.keystore ]; then
-            if [ -f debug.keystore.base64 ]; then
-              base64 -d debug.keystore.base64 > debug.keystore
-            else
-              keytool -genkeypair \
-                -keystore debug.keystore \
-                -storepass android \
-                -alias androiddebugkey \
-                -keypass android \
-                -keyalg RSA \
-                -keysize 2048 \
-                -validity 10000 \
-                -dname "CN=Android Debug,O=Android,C=US"
-            fi
+            printf '%s' "$DEBUG_KEYSTORE_BASE64" | tr -d '\r\n ' | base64 -d > debug.keystore
+            KEYSTORE_SOURCE="DEBUG_KEYSTORE_BASE64 secret"
+          elif [ -f debug.keystore.base64 ] && [ -s debug.keystore.base64 ]; then
+            tr -d '\r\n ' < debug.keystore.base64 | base64 -d > debug.keystore
+            KEYSTORE_SOURCE="repository debug.keystore.base64"
+          elif [ -f debug.keystore ] && [ -s debug.keystore ]; then
+            KEYSTORE_SOURCE="cached debug.keystore"
+          else
+            keytool -genkeypair \
+              -keystore debug.keystore \
+              -storepass android \
+              -alias androiddebugkey \
+              -keypass android \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+            KEYSTORE_SOURCE="freshly generated debug.keystore (will be cached)"
           fi
+          echo "Signing debug keystore source: ${KEYSTORE_SOURCE}"
 
           if [ -n "$KEYSTORE_BASE64" ]; then
-            echo "$KEYSTORE_BASE64" | base64 -d > my-upload-key.jks
+            printf '%s' "$KEYSTORE_BASE64" | tr -d '\r\n ' | base64 -d > my-upload-key.jks
           fi
 
           SHA1_FP=$(keytool -list -v -keystore debug.keystore -alias androiddebugkey -storepass android -keypass android | grep -m1 "SHA1:" | sed -E 's/.*SHA1:\s*//')
@@ -127,7 +140,7 @@ jobs:
           mkdir -p release-output
 
           APP_VERSION=$(grep -E 'versionName\s*=' app/build.gradle.kts | head -n 1 | sed -E 's/.*"([^"]+)".*/\1/')
-          APP_VERSION="${APP_VERSION:-1.2.0}"
+          APP_VERSION="${APP_VERSION:-1.7.0}"
           APP_VERSION_CODE=$((10 + GITHUB_RUN_NUM))
 
           if [[ "${{ github.ref }}" == refs/tags/* ]]; then
@@ -136,9 +149,18 @@ jobs:
             RELEASE_TAG="v${APP_VERSION}-build.${GITHUB_RUN_NUM}"
           fi
 
-          # Embed GitHub repository and exact release tag into bundled version.json for in-app auto-update checks
+          if [ -f my-upload-key.jks ] && [ -n "$STORE_PASSWORD" ] && [ -n "$KEY_PASSWORD" ]; then
+            BUILD_VARIANT="release"
+          else
+            BUILD_VARIANT="debug"
+          fi
+
+          APK_NAME="CurrentAffair-${RELEASE_TAG}-${BUILD_VARIANT}.apk"
+          DIRECT_APK_URL="https://github.com/${GITHUB_REPO_SLUG}/releases/download/${RELEASE_TAG}/${APK_NAME}"
+
+          # Embed GitHub repository, exact release tag, and direct APK URL into version.json for rate-limit-free in-app auto-updates
           if [ -f app/src/main/assets/version.json ]; then
-            python3 -c 'import json,sys; p="app/src/main/assets/version.json"; d=json.load(open(p,encoding="utf-8")); d.update({"currentVersion":sys.argv[1],"latestVersion":sys.argv[1],"releaseTag":sys.argv[2],"githubRepo":sys.argv[3]}); json.dump(d,open(p,"w",encoding="utf-8"),ensure_ascii=False,indent=2)' "$APP_VERSION" "$RELEASE_TAG" "$GITHUB_REPO_SLUG"
+            python3 -c 'import json,sys; p="app/src/main/assets/version.json"; d=json.load(open(p,encoding="utf-8")); d.update({"currentVersion":sys.argv[1],"latestVersion":sys.argv[1],"releaseTag":sys.argv[2],"githubRepo":sys.argv[3],"downloadUrl":sys.argv[4]}); json.dump(d,open(p,"w",encoding="utf-8"),ensure_ascii=False,indent=2)' "$APP_VERSION" "$RELEASE_TAG" "$GITHUB_REPO_SLUG" "$DIRECT_APK_URL"
           fi
 
           GRADLE_FLAGS=(
@@ -150,19 +172,16 @@ jobs:
             "-Dorg.gradle.workers.max=2"
           )
 
-          if [ -f my-upload-key.jks ] && [ -n "$STORE_PASSWORD" ] && [ -n "$KEY_PASSWORD" ]; then
+          if [ "$BUILD_VARIANT" = "release" ]; then
             echo "Building signed Release APK (versionCode=${APP_VERSION_CODE})..."
             $GRADLE_CMD :app:assembleRelease "${GRADLE_FLAGS[@]}"
             APK_SRC="app/build/outputs/apk/release/app-release.apk"
-            BUILD_VARIANT="release"
           else
             echo "Building installable Debug APK (versionCode=${APP_VERSION_CODE})..."
             $GRADLE_CMD :app:assembleDebug "${GRADLE_FLAGS[@]}"
             APK_SRC="app/build/outputs/apk/debug/app-debug.apk"
-            BUILD_VARIANT="debug"
           fi
 
-          APK_NAME="CurrentAffair-${RELEASE_TAG}-${BUILD_VARIANT}.apk"
           cp "$APK_SRC" "release-output/${APK_NAME}"
 
           if [ -f app/src/main/assets/version.json ]; then

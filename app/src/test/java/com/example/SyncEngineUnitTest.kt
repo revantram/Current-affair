@@ -113,5 +113,22 @@ class SyncEngineUnitTest {
         val cleanedItems = com.example.ai.CurrentAffairsAiService.filterOutPromoItems(mixedItems)
         assertEquals(1, cleanedItems.size)
         assertEquals("1. राष्ट्रीय मानवाधिकार दिवस 2026", cleanedItems.first().title)
+
+        // Compact numbered 4-line blocks without blank separator lines still parse into separate cards
+        val compactGrounded = """
+            ### 1. प्रवासी राजस्थानी दिवस 2026
+            प्रश्न: प्रवासी राजस्थानी दिवस 2026 का आयोजन किस शहर में किया गया?
+            उत्तर: जयपुर
+            विवरण: जयपुर में प्रवासी राजस्थानियों के लिए विशेष सम्मेलन आयोजित हुआ।
+            2. राष्ट्रीय मानवाधिकार दिवस 2026
+            प्रश्न: प्रतिवर्ष मानवाधिकार दिवस कब मनाया जाता है?
+            उत्तर: 10 दिसंबर
+            विवरण: 10 दिसंबर 1948 को संयुक्त राष्ट्र ने मानवाधिकार घोषणा अपनाई थी।
+        """.trimIndent()
+        val parsedCompact = SyncAndVersionEngine.parseFourLineBlocks(compactGrounded)
+        assertEquals(2, parsedCompact.size)
+        assertEquals("जयपुर", parsedCompact[0].answer)
+        assertEquals("10 दिसंबर", parsedCompact[1].answer)
+        assertTrue(SyncAndVersionEngine.isRemoteReleaseNewer("v1.7.0-build.14", "v1.6.0-build.13", "1.6.0"))
     }
 }

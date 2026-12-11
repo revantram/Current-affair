@@ -55,8 +55,6 @@ data class SyncCheckSummary(
 
 object SyncAndVersionEngine {
     private const val TAG = "SyncAndVersionEngine"
-    private const val NATIONAL_PLAYLIST_FEED =
-        "https://www.youtube.com/feeds/videos.xml?playlist_id=PLOXTRjfQ1uOk"
     private const val DESKTOP_USER_AGENT =
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36"
 
@@ -282,7 +280,13 @@ object SyncAndVersionEngine {
     }
 
     fun parseFourLineBlocks(rawText: String): List<QaItem> {
-        val blocks = rawText.trim().split(Regex("\\n\\s*\\n")).filter { it.isNotBlank() }
+        // Normalize markdown headings and ensure numbered items start a fresh block even if blank lines were omitted
+        val normalized = rawText
+            .replace("\r\n", "\n")
+            .replace(Regex("^#+\\s*", RegexOption.MULTILINE), "")
+            .replace(Regex("(?<=\\n)(?=\\d{1,2}[.)]\\s+[^\\n]+\\n\\s*प्रश्न\\s*[:：-])"), "\n")
+            .trim()
+        val blocks = normalized.split(Regex("\\n\\s*\\n")).filter { it.isNotBlank() }
         val now = System.currentTimeMillis()
         return blocks.mapIndexed { idx, blk ->
             val lines = blk.split("\n").map { it.trim() }.filter { it.isNotEmpty() }
@@ -767,21 +771,23 @@ object SyncAndVersionEngine {
     }
 
     /**
-     * Scans the channel's /streams and /videos tabs by splitting on `"videoRenderer":{`
-     * so large thumbnail JSON blocks never prevent discovering a completed daily live class.
+     * Scans the channel's /streams, /videos, and /search?query=Current+Affairs tabs by splitting on
+     * `"videoRenderer":{` so busy channels (like @utkarshclasses13 with 20+ daily streams) never hide
+     * the morning Current Affairs class behind other courses or upcoming live reminders.
      */
-    private fun fetchRecentStreamCandidates(channelHandle: String): List<Pair<String, String>> {
-        val found = mutableListOf<Pair<String, String>>()
+    private fun fetchRecentStreamCandidates(channelHandle: String): List<VideoFeedCandidate> {
+        val found = mutableListOf<VideoFeedCandidate>()
         val seenIds = mutableSetOf<String>()
         val urls = listOf(
-            "https://www.youtube.com/$channelHandle/streams",
-            "https://www.youtube.com/$channelHandle/videos"
+            "https://www.youtube.com/$channelHandle/streams" to 45,
+            "https://www.youtube.com/$channelHandle/search?query=Current+Affairs" to 25,
+            "https://www.youtube.com/$channelHandle/videos" to 30
         )
         val vidRegex = Regex("\"videoId\":\"([a-zA-Z0-9_-]{11})\"")
         val titleRunsRegex = Regex("\"title\":\\{\"runs\":\\[\\{\"text\":\"((?:\\\\.|[^\"\\\\])*)\"")
         val titleSimpleRegex = Regex("\"title\":\\{\"simpleText\":\"((?:\\\\.|[^\"\\\\])*)\"")
 
-        for (url in urls) {
+        for ((url, perTabLimit) in urls) {
             try {
                 val req = Request.Builder()
                     .url(url)
@@ -795,21 +801,39 @@ object SyncAndVersionEngine {
                 if (html.isBlank()) continue
 
                 val chunks = html.split("\"videoRenderer\":{")
+                var addedFromTab = 0
                 for (i in 1 until chunks.size) {
-                    val block = chunks[i].take(3500)
+                    val block = chunks[i].take(4000)
                     val vid = vidRegex.find(block)?.groupValues?.get(1).orEmpty()
                     if (vid.isBlank() || vid in seenIds) continue
                     val rawTitle = titleRunsRegex.find(block)?.groupValues?.get(1)
                         ?: titleSimpleRegex.find(block)?.groupValues?.get(1)
                         ?: ""
                     val title = unescapeJsonString(rawTitle).trim()
-                    if (title.isNotBlank()) {
-                        seenIds.add(vid)
-                        found.add(vid to title)
+                    if (title.isBlank()) continue
+
+                    val status = when {
+                        "\"upcomingEventData\"" in block ||
+                            "\"style\":\"UPCOMING\"" in block ||
+                            "BADGE_STYLE_TYPE_UPCOMING" in block -> "upcoming"
+                        "BADGE_STYLE_TYPE_LIVE_NOW" in block ||
+                            "\"style\":\"LIVE\"" in block -> "live"
+                        else -> "completed"
                     }
-                    if (found.size >= 30) break
+
+                    seenIds.add(vid)
+                    found.add(
+                        VideoFeedCandidate(
+                            videoId = vid,
+                            title = title,
+                            videoUrl = "https://www.youtube.com/watch?v=$vid",
+                            publishedDateIst = "",
+                            liveStatus = status
+                        )
+                    )
+                    addedFromTab++
+                    if (addedFromTab >= perTabLimit) break
                 }
-                if (found.size >= 15) break
             } catch (e: Exception) {
                 Log.w(TAG, "Channel tab scan skipped for $url: ${e.message}")
             }
@@ -836,46 +860,32 @@ object SyncAndVersionEngine {
     suspend fun discoverCompletedDailyClasses(
         category: CurrentAffairCategory,
         allowedDates: Set<String>? = null,
-        maxWatchChecks: Int = 8
+        maxWatchChecks: Int = 10
     ): Pair<List<VideoFeedCandidate>, Int> = withContext(Dispatchers.IO) {
         var skipped = 0
         val matched = mutableListOf<VideoFeedCandidate>()
         val seenVideoIds = mutableSetOf<String>()
         val rawPool = mutableListOf<VideoFeedCandidate>()
 
-        val feedUrls = buildList {
-            add("https://www.youtube.com/feeds/videos.xml?channel_id=${category.channelId}")
-            if (category == CurrentAffairCategory.NATIONAL_INTERNATIONAL) {
-                add(NATIONAL_PLAYLIST_FEED)
-            }
-        }
-
-        for (feedUrl in feedUrls) {
-            for (candidate in fetchRssFeedEntries(feedUrl)) {
-                if (candidate.videoId in seenVideoIds) continue
-                seenVideoIds.add(candidate.videoId)
-                if (!isEligibleDailyClass(candidate, category)) {
-                    skipped++
-                    continue
-                }
-                rawPool.add(candidate)
-            }
-        }
-
-        for ((vid, title) in fetchRecentStreamCandidates(category.channelHandle)) {
-            if (vid in seenVideoIds) continue
-            seenVideoIds.add(vid)
-            val preCheck = VideoFeedCandidate(
-                videoId = vid,
-                title = title,
-                videoUrl = "https://www.youtube.com/watch?v=$vid",
-                publishedDateIst = ""
-            )
-            if (!isEligibleDailyClass(preCheck, category)) {
+        val rssUrl = "https://www.youtube.com/feeds/videos.xml?channel_id=${category.channelId}"
+        for (candidate in fetchRssFeedEntries(rssUrl)) {
+            if (candidate.videoId in seenVideoIds) continue
+            seenVideoIds.add(candidate.videoId)
+            if (!isEligibleDailyClass(candidate, category)) {
                 skipped++
                 continue
             }
-            rawPool.add(preCheck)
+            rawPool.add(candidate)
+        }
+
+        for (candidate in fetchRecentStreamCandidates(category.channelHandle)) {
+            if (candidate.videoId in seenVideoIds) continue
+            seenVideoIds.add(candidate.videoId)
+            if (!isEligibleDailyClass(candidate, category)) {
+                skipped++
+                continue
+            }
+            rawPool.add(candidate)
         }
 
         val prioritized = if (!allowedDates.isNullOrEmpty()) {
@@ -1024,9 +1034,82 @@ object SyncAndVersionEngine {
         return false
     }
 
+    private fun parseGitHubReleaseJson(
+        json: JSONObject,
+        cleanRepo: String,
+        installedConfig: VersionConfig
+    ): VersionConfig? {
+        val tagName = json.optString("tag_name").trim()
+        if (tagName.isBlank()) return null
+        val isNewer = isRemoteReleaseNewer(
+            remoteTag = tagName,
+            installedTag = installedConfig.releaseTag,
+            installedVersion = installedConfig.currentVersion
+        )
+        if (!isNewer) return null
+
+        val releaseName = json.optString("name").trim().ifBlank { "नया अपडेट $tagName उपलब्ध है" }
+        val htmlUrl = json.optString("html_url").trim()
+        val rawNotes = json.optString("body").trim()
+
+        var apkUrl = ""
+        val assets = json.optJSONArray("assets")
+        if (assets != null) {
+            for (i in 0 until assets.length()) {
+                val asset = assets.getJSONObject(i)
+                val name = asset.optString("name").lowercase(Locale.ROOT)
+                val url = asset.optString("browser_download_url").trim()
+                if (name.endsWith(".apk") && url.isNotBlank()) {
+                    apkUrl = url
+                    break
+                }
+            }
+        }
+
+        val changelogLines = rawNotes
+            .lines()
+            .map { it.trim().removePrefix("-").removePrefix("*").removePrefix("•").trim() }
+            .filter { it.isNotBlank() && !it.startsWith("#") }
+            .take(4)
+            .ifEmpty {
+                listOf("नया सुधारित APK वर्ज़न ($tagName) अब सीधे डाउनलोड के लिए तैयार है।")
+            }
+
+        return VersionConfig(
+            currentVersion = installedConfig.currentVersion,
+            latestVersion = tagName.removePrefix("v"),
+            releaseTag = tagName,
+            githubRepo = cleanRepo,
+            releaseTitle = releaseName,
+            changelog = changelogLines,
+            downloadUrl = apkUrl.ifBlank { htmlUrl }
+        )
+    }
+
+    private fun resolveApkUrlFromExpandedAssets(cleanRepo: String, tagName: String): String {
+        return try {
+            val req = Request.Builder()
+                .url("https://github.com/$cleanRepo/releases/expanded_assets/$tagName")
+                .header("User-Agent", DESKTOP_USER_AGENT)
+                .header("Cache-Control", "no-cache")
+                .build()
+            httpClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return ""
+                val html = resp.body?.string().orEmpty()
+                val apkHref = Regex("href=\"(/[^\"]+\\.apk)\"")
+                    .find(html)?.groupValues?.get(1).orEmpty()
+                if (apkHref.isNotBlank()) "https://github.com$apkHref" else ""
+            }
+        } catch (_: Exception) {
+            ""
+        }
+    }
+
     /**
-     * Checks the official GitHub Releases API for the latest APK release so users automatically
-     * see new updates inside the app and download the matching signed APK in 1 tap.
+     * Checks GitHub Releases for a newer APK with zero-rate-limit priority:
+     * 1) Direct `releases/latest/download/version.json` (no API rate limit — works on 5G CGNAT)
+     * 2) Web redirect `github.com/<repo>/releases/latest` -> tag + expanded_assets `.apk` (no API rate limit)
+     * 3) GitHub REST API `/releases/latest` and `/releases?per_page=1`
      */
     suspend fun checkGitHubReleaseUpdate(
         githubRepo: String,
@@ -1038,66 +1121,118 @@ object SyncAndVersionEngine {
             .trim('/')
         if (cleanRepo.isBlank() || !cleanRepo.contains("/")) return@withContext null
 
+        // Layer 1: Direct release asset version.json (ZERO GitHub API rate limit!)
         try {
             val req = Request.Builder()
-                .url("https://api.github.com/repos/$cleanRepo/releases/latest")
-                .header("Accept", "application/vnd.github+json")
-                .header("User-Agent", "CurrentAffairAndroidApp")
+                .url("https://github.com/$cleanRepo/releases/latest/download/version.json")
+                .header("User-Agent", DESKTOP_USER_AGENT)
+                .header("Cache-Control", "no-cache")
                 .build()
             httpClient.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) return@withContext null
-                val body = resp.body?.string().orEmpty()
-                if (body.isBlank()) return@withContext null
-
-                val json = JSONObject(body)
-                val tagName = json.optString("tag_name").trim()
-                val releaseName = json.optString("name").trim().ifBlank { "नया अपडेट उपलब्ध है" }
-                val htmlUrl = json.optString("html_url").trim()
-                val rawNotes = json.optString("body").trim()
-
-                var apkUrl = ""
-                val assets = json.optJSONArray("assets")
-                if (assets != null) {
-                    for (i in 0 until assets.length()) {
-                        val asset = assets.getJSONObject(i)
-                        val name = asset.optString("name").lowercase(Locale.ROOT)
-                        val url = asset.optString("browser_download_url").trim()
-                        if (name.endsWith(".apk") && url.isNotBlank()) {
-                            apkUrl = url
-                            break
+                if (resp.isSuccessful) {
+                    val body = resp.body?.string().orEmpty()
+                    if (body.isNotBlank() && body.trimStart().startsWith("{")) {
+                        val remote = moshi.adapter(VersionConfig::class.java).fromJson(body)
+                        if (remote != null) {
+                            val tag = remote.releaseTag.ifBlank { "v${remote.latestVersion}" }
+                            val isNewer = isRemoteReleaseNewer(
+                                remoteTag = tag,
+                                installedTag = installedConfig.releaseTag,
+                                installedVersion = installedConfig.currentVersion
+                            )
+                            if (isNewer) {
+                                val resolvedApk = remote.downloadUrl.takeIf { it.endsWith(".apk") }
+                                    ?: resolveApkUrlFromExpandedAssets(cleanRepo, tag)
+                                    .ifBlank { "https://github.com/$cleanRepo/releases/tag/$tag" }
+                                return@withContext remote.copy(
+                                    currentVersion = installedConfig.currentVersion,
+                                    latestVersion = tag.removePrefix("v"),
+                                    releaseTag = tag,
+                                    githubRepo = cleanRepo,
+                                    downloadUrl = resolvedApk
+                                )
+                            } else {
+                                return@withContext null
+                            }
                         }
                     }
                 }
-
-                val isNewer = isRemoteReleaseNewer(
-                    remoteTag = tagName,
-                    installedTag = installedConfig.releaseTag,
-                    installedVersion = installedConfig.currentVersion
-                )
-                if (!isNewer) return@withContext null
-
-                val changelogLines = rawNotes
-                    .lines()
-                    .map { it.trim().removePrefix("-").removePrefix("*").removePrefix("•").trim() }
-                    .filter { it.isNotBlank() && !it.startsWith("#") }
-                    .take(4)
-                    .ifEmpty {
-                        listOf("नया सुधारित APK वर्ज़न ($tagName) अब सीधे डाउनलोड के लिए तैयार है।")
-                    }
-
-                VersionConfig(
-                    currentVersion = installedConfig.currentVersion,
-                    latestVersion = tagName.removePrefix("v"),
-                    releaseTag = tagName,
-                    githubRepo = cleanRepo,
-                    releaseTitle = releaseName,
-                    changelog = changelogLines,
-                    downloadUrl = apkUrl.ifBlank { htmlUrl }
-                )
             }
         } catch (e: Exception) {
-            Log.w(TAG, "GitHub release check skipped for $cleanRepo: ${e.message}")
-            null
+            Log.w(TAG, "Direct version.json check skipped for $cleanRepo: ${e.message}")
         }
+
+        // Layer 2: Web redirect github.com/<repo>/releases/latest (ZERO GitHub API rate limit!)
+        try {
+            val req = Request.Builder()
+                .url("https://github.com/$cleanRepo/releases/latest")
+                .header("User-Agent", DESKTOP_USER_AGENT)
+                .header("Cache-Control", "no-cache")
+                .build()
+            httpClient.newCall(req).execute().use { resp ->
+                val finalUrl = resp.request.url.toString()
+                if (resp.isSuccessful && "/releases/tag/" in finalUrl) {
+                    val tagName = finalUrl.substringAfter("/releases/tag/")
+                        .substringBefore("?")
+                        .substringBefore("#")
+                        .trim()
+                    if (tagName.isNotBlank()) {
+                        val isNewer = isRemoteReleaseNewer(
+                            remoteTag = tagName,
+                            installedTag = installedConfig.releaseTag,
+                            installedVersion = installedConfig.currentVersion
+                        )
+                        if (isNewer) {
+                            val apkUrl = resolveApkUrlFromExpandedAssets(cleanRepo, tagName)
+                                .ifBlank { finalUrl }
+                            return@withContext VersionConfig(
+                                currentVersion = installedConfig.currentVersion,
+                                latestVersion = tagName.removePrefix("v"),
+                                releaseTag = tagName,
+                                githubRepo = cleanRepo,
+                                releaseTitle = "नया अपडेट $tagName उपलब्ध है",
+                                changelog = listOf("नया सुधारित APK वर्ज़न ($tagName) अब सीधे डाउनलोड के लिए तैयार है।"),
+                                downloadUrl = apkUrl
+                            )
+                        } else {
+                            return@withContext null
+                        }
+                    }
+                }
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Web redirect release check skipped for $cleanRepo: ${e.message}")
+        }
+
+        // Layer 3: GitHub REST API (/releases/latest then /releases?per_page=1)
+        val apiUrls = listOf(
+            "https://api.github.com/repos/$cleanRepo/releases/latest",
+            "https://api.github.com/repos/$cleanRepo/releases?per_page=1"
+        )
+        for (apiUrl in apiUrls) {
+            try {
+                val req = Request.Builder()
+                    .url(apiUrl)
+                    .header("Accept", "application/vnd.github+json")
+                    .header("User-Agent", "CurrentAffairAndroidApp")
+                    .header("Cache-Control", "no-cache")
+                    .build()
+                httpClient.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) return@use
+                    val body = resp.body?.string().orEmpty().trim()
+                    if (body.isBlank()) return@use
+                    val releaseJson = if (body.startsWith("[")) {
+                        JSONArray(body).optJSONObject(0)
+                    } else {
+                        JSONObject(body)
+                    } ?: return@use
+                    val parsed = parseGitHubReleaseJson(releaseJson, cleanRepo, installedConfig)
+                    if (parsed != null) return@withContext parsed
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "GitHub API release check skipped for $apiUrl: ${e.message}")
+            }
+        }
+        null
     }
 }

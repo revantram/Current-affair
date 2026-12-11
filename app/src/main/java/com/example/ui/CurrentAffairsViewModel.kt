@@ -114,6 +114,11 @@ class CurrentAffairsViewModel(
     private val _availableUpdateConfig = MutableStateFlow(versionConfig)
     val availableUpdateConfig: StateFlow<VersionConfig> = _availableUpdateConfig.asStateFlow()
 
+    private val _isUpdateAvailable = MutableStateFlow(
+        versionConfig.latestVersion != versionConfig.currentVersion
+    )
+    val isUpdateAvailable: StateFlow<Boolean> = _isUpdateAvailable.asStateFlow()
+
     private val _isCheckingUpdate = MutableStateFlow(false)
     val isCheckingUpdate: StateFlow<Boolean> = _isCheckingUpdate.asStateFlow()
 
@@ -200,6 +205,7 @@ class CurrentAffairsViewModel(
     private val cleanedIds = mutableSetOf<String>()
     private val completedAutoSyncKeys = mutableSetOf<String>()
     private var activeSyncJob: Job? = null
+    private var lastAutoUpdateCheckMillis: Long = 0L
 
     init {
         viewModelScope.launch {
@@ -226,8 +232,9 @@ class CurrentAffairsViewModel(
             val savedRepo = localPrefs.githubRepo.first()
             if (savedRepo.isNotBlank()) _githubRepo.value = savedRepo
 
-            runAutomaticScheduleSync()
+            // Run update check and schedule sync in parallel on launch
             checkForAppUpdates(manual = false)
+            runAutomaticScheduleSync()
         }
     }
 
@@ -314,19 +321,31 @@ class CurrentAffairsViewModel(
         _showPasteModal.value = false
     }
 
+    fun openUpdateModal() {
+        _showUpdateModal.value = true
+    }
+
     fun checkForAppUpdates(manual: Boolean) {
+        val now = System.currentTimeMillis()
+        if (!manual && (now - lastAutoUpdateCheckMillis) < 120_000L) {
+            return
+        }
         viewModelScope.launch {
+            val savedRepo = localPrefs.githubRepo.first()
+            if (savedRepo.isNotBlank()) _githubRepo.value = savedRepo
             val repo = _githubRepo.value.ifBlank { versionConfig.githubRepo }
             if (repo.isBlank()) {
                 if (manual) {
                     if (_availableUpdateConfig.value.latestVersion != _availableUpdateConfig.value.currentVersion) {
+                        _isUpdateAvailable.value = true
                         _showUpdateModal.value = true
                     } else {
-                        showToast("आपका ऐप नवीनतम वर्ज़न (v${versionConfig.currentVersion}) पर है")
+                        showToast("ऑटो-अपडेट के लिए नीचे अपनी GitHub रिपॉजिटरी (username/repo) सेव करें")
                     }
                 }
                 return@launch
             }
+            lastAutoUpdateCheckMillis = now
             if (manual) _isCheckingUpdate.value = true
             try {
                 val remoteUpdate = SyncAndVersionEngine.checkGitHubReleaseUpdate(
@@ -334,10 +353,18 @@ class CurrentAffairsViewModel(
                     installedConfig = versionConfig
                 )
                 if (remoteUpdate != null) {
+                    val wasAlreadyDetected = _isUpdateAvailable.value &&
+                        _availableUpdateConfig.value.releaseTag == remoteUpdate.releaseTag
                     _availableUpdateConfig.value = remoteUpdate
-                    _showUpdateModal.value = true
-                } else if (manual) {
-                    showToast("आपका ऐप नवीनतम वर्ज़न (${versionConfig.releaseTag}) पर है")
+                    _isUpdateAvailable.value = true
+                    if (manual || !wasAlreadyDetected) {
+                        _showUpdateModal.value = true
+                    }
+                } else {
+                    _isUpdateAvailable.value = false
+                    if (manual) {
+                        showToast("आपका ऐप नवीनतम वर्ज़न (${versionConfig.releaseTag}) पर है")
+                    }
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -465,11 +492,11 @@ class CurrentAffairsViewModel(
                     _isSyncing.value = true
                     _syncProgressLabel.value = "${category.channelHandle} से नियमित क्लास खोजी जा रही है..."
 
-                    val discoveryResult = withTimeoutOrNull(18_000L) {
+                    val discoveryResult = withTimeoutOrNull(20_000L) {
                         SyncAndVersionEngine.discoverCompletedDailyClasses(
                             category = category,
                             allowedDates = allowedDates,
-                            maxWatchChecks = 5
+                            maxWatchChecks = 8
                         )
                     } ?: (emptyList<com.example.data.VideoFeedCandidate>() to 0)
                     val (discovered, skipped) = discoveryResult
@@ -548,11 +575,11 @@ class CurrentAffairsViewModel(
             try {
                 val recent5Days = SyncAndVersionEngine.recentDatesIst(days = 5)
                 val searchDates = (recent5Days + targetDate).toSet()
-                val discoveryResult = withTimeoutOrNull(18_000L) {
+                val discoveryResult = withTimeoutOrNull(20_000L) {
                     SyncAndVersionEngine.discoverCompletedDailyClasses(
                         category = targetCategory,
                         allowedDates = searchDates,
-                        maxWatchChecks = 6
+                        maxWatchChecks = 10
                     )
                 } ?: (emptyList<com.example.data.VideoFeedCandidate>() to 0)
                 val (discoveredAll, skipped) = discoveryResult
@@ -690,7 +717,10 @@ class CurrentAffairsViewModel(
                 videoContext = directContext,
                 date = date,
                 category = category,
-                optionalUserApiKey = _customGeminiApiKey.value
+                optionalUserApiKey = _customGeminiApiKey.value,
+                onProgress = { stepMsg ->
+                    _syncProgressLabel.value = "${category.labelHi} ($date): $stepMsg"
+                }
             )
             if (parsedItems.isEmpty()) {
                 val msg = "इस YouTube वीडियो से कोई प्रश्न प्राप्त नहीं हुआ।"

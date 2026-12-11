@@ -34,10 +34,9 @@ import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 
 private const val TAG = "CurrentAffairsAI"
-private const val PRIMARY_TIMEOUT_MS = 22_000L
-private const val FALLBACK_TIMEOUT_MS = 28_000L
-private const val DIRECT_VIDEO_FAST_TIMEOUT_MS = 18_000L
-private const val TOTAL_EXTRACTION_BUDGET_MS = 60_000L
+private const val PRIMARY_TIMEOUT_MS = 20_000L
+private const val FALLBACK_TIMEOUT_MS = 22_000L
+private const val TOTAL_EXTRACTION_BUDGET_MS = 70_000L
 
 private val TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:429|503|504)\\b")
 private val NON_TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:400|401|403)\\b")
@@ -181,23 +180,26 @@ class CurrentAffairsAiService {
         )
     }
 
-    private val fallbackGroundedModel by lazy {
+    // Primary search-only fallback in case urlContext stalls or rejects a YouTube watch page
+    private val searchOnlyPrimaryModel by lazy {
         Firebase.ai.generativeModel(
-            modelName = "gemini-3.5-flash-lite",
-            tools = listOf(Tool.googleSearch(), Tool.urlContext()),
-            generationConfig = groundedConfig(ThinkingLevel.MINIMAL),
+            modelName = "gemini-4-hydrogen",
+            tools = listOf(Tool.googleSearch()),
+            generationConfig = groundedConfig(ThinkingLevel.LOW),
             systemInstruction = content {
                 text(
                     "तुम एक विशेषज्ञ हिंदी प्रतियोगी परीक्षा करंट अफेयर्स संपादक हो। " +
-                        "केवल वास्तविक करंट अफेयर्स घटनाओं पर आधारित 8 से 10 प्रश्न सख्त 4-लाइन हिंदी प्रारूप में लिखो:\n" +
+                        "केवल वास्तविक समसामयिक (करंट अफेयर्स) घटनाओं पर आधारित 8 से 10 परीक्षा-उपयोगी प्रश्न " +
+                        "सख्त 4-लाइन हिंदी प्रारूप में लिखो। प्रत्येक प्रश्न के बीच एक खाली लाइन रखो:\n" +
                         "1. संक्षिप्त शीर्षक\nप्रश्न: ...\nउत्तर: ...\nविवरण: ...\n\n" +
-                        "कोचिंग बैच, ऐप, ई-बुक, चैनल या एपिसोड नंबर से कोई प्रश्न मत बनाओ। कोई टाइमस्टैम्प या मार्कडाउन मत लिखो।"
+                        "कोचिंग बैच, ऐप, ई-बुक, टेस्ट लिंक, चैनल का नाम, शिक्षक का नाम या एपिसोड नंबर से कोई प्रश्न बिल्कुल मत बनाओ। " +
+                        "किसी भी वीडियो टाइमस्टैम्प या मार्कडाउन (जैसे ** या ```) का उपयोग न करो।"
                 )
             }
         )
     }
 
-    // Search-only fallback in case urlContext tool is rejected on a specific model/region
+    // Ultra-fast search-only fallback on Flash-Lite
     private val searchOnlyGroundedModel by lazy {
         Firebase.ai.generativeModel(
             modelName = "gemini-3.5-flash-lite",
@@ -491,17 +493,19 @@ class CurrentAffairsAiService {
     private suspend fun streamGroundedFourLineNotes(
         promptText: String,
         date: String,
-        category: CurrentAffairCategory
+        category: CurrentAffairCategory,
+        onProgress: (String) -> Unit
     ): List<QaItem> {
         val groundedCandidates = listOf(
-            primaryGroundedModel to PRIMARY_TIMEOUT_MS,
-            fallbackGroundedModel to 20_000L,
-            searchOnlyGroundedModel to 20_000L
+            Triple(primaryGroundedModel, 18_000L, "Gemini लिंक से प्रश्न निकाल रहा है..."),
+            Triple(searchOnlyPrimaryModel, 18_000L, "Gemini Search से आज के प्रश्न खोजे जा रहे हैं..."),
+            Triple(searchOnlyGroundedModel, 18_000L, "तेज़ Gemini मॉडल से प्रश्न तैयार हो रहे हैं...")
         )
         var rawText = ""
         var lastError: Exception? = null
 
-        for ((model, timeoutMs) in groundedCandidates) {
+        for ((model, timeoutMs, stepLabel) in groundedCandidates) {
+            onProgress(stepLabel)
             try {
                 val out = collectTextStream(model, promptText, timeoutMs)
                 if (out.isNotBlank()) {
@@ -540,6 +544,7 @@ class CurrentAffairsAiService {
         }
 
         // Fast JSON formatting pass if grounded Gemini returned rich prose/bullets instead of strict 4-line labels
+        onProgress("प्रश्नों को 4-लाइन प्रारूप में सजाया जा रहा है...")
         return try {
             val formattedPrompt = buildString {
                 appendLine("तारीख: $date | श्रेणी: ${category.labelHi}")
@@ -547,7 +552,7 @@ class CurrentAffairsAiService {
                 appendLine()
                 appendLine(cleaned.take(8000))
             }
-            val jsonOut = withTimeout(15_000L) {
+            val jsonOut = withTimeout(12_000L) {
                 val buffer = StringBuilder()
                 fallbackStructuredModel.generateContentStream(content { text(formattedPrompt) }).collect { chunk ->
                     val delta = chunk.text
@@ -568,15 +573,15 @@ class CurrentAffairsAiService {
     /**
      * Sends the YouTube video link DIRECTLY to Google Gemini (no YouTube transcript scraping).
      * 1) If user saved a Gemini API Key, calls Gemini directly with `file_data` + `start_offset=1200s` (National) + `fps=0.2` + `MEDIA_RESOLUTION_LOW`.
-     * 2) On Firebase AI Logic (zero-key default), attempts direct YouTube `fileData` fast (18s), and if a long 1.5–2h class
-     *    hits video token/duration limits, automatically completes via Gemini `Tool.googleSearch()` + `Tool.urlContext()`
-     *    on that exact YouTube link & date — always filtering out promo/batch/episode-number items.
+     * 2) On Firebase AI Logic (zero-key default), immediately uses fast Grounded Gemini (`Tool.googleSearch()` + `Tool.urlContext()`
+     *    with instant `Tool.googleSearch()` fallback) so 45–120 minute YouTube live VODs never stall at 0 B/s waiting on video-frame limits.
      */
     suspend fun extractFourLineNotesFromYouTube(
         videoContext: YouTubeVideoContext,
         date: String,
         category: CurrentAffairCategory,
-        optionalUserApiKey: String = ""
+        optionalUserApiKey: String = "",
+        onProgress: (String) -> Unit = {}
     ): List<QaItem> = withTimeout(TOTAL_EXTRACTION_BUDGET_MS) {
         val isNational = category == CurrentAffairCategory.NATIONAL_INTERNATIONAL
         val startOffsetSeconds = if (isNational) 1200 else null // Skip first 20 min intro/promos for National/International
@@ -643,61 +648,38 @@ class CurrentAffairsAiService {
 
         // 1) If user explicitly configured their own Gemini API key in Settings, try direct YouTube URL with 20-min start_offset first.
         if (optionalUserApiKey.isNotBlank()) {
+            onProgress("आपके Gemini API Key से वीडियो विश्लेषण हो रहा है...")
             try {
-                val userKeyItems = filterOutPromoItems(
-                    callUserKeyGeminiStructured(
-                        apiKey = optionalUserApiKey,
-                        promptText = directPrompt,
-                        youtubeWatchUrl = videoContext.watchUrl,
-                        startOffsetSeconds = startOffsetSeconds
+                val userKeyItems = withTimeout(25_000L) {
+                    filterOutPromoItems(
+                        callUserKeyGeminiStructured(
+                            apiKey = optionalUserApiKey,
+                            promptText = directPrompt,
+                            youtubeWatchUrl = videoContext.watchUrl,
+                            startOffsetSeconds = startOffsetSeconds
+                        )
                     )
-                )
+                }
                 if (userKeyItems.size >= 3) {
                     return@withTimeout userKeyItems
                 }
+            } catch (e: TimeoutCancellationException) {
+                currentCoroutineContext().ensureActive()
+                Log.w(TAG, "User-key direct YouTube extraction timed out; switching to grounded Firebase AI Logic")
             } catch (e: CancellationException) {
                 throw e
             } catch (restErr: Exception) {
-                Log.w(TAG, "User-key direct YouTube extraction failed; trying Firebase AI Logic: ${restErr.message}")
+                Log.w(TAG, "User-key direct YouTube extraction failed; trying grounded Firebase AI Logic: ${restErr.message}")
             }
         }
 
-        // 2) Firebase AI Logic direct YouTube URL (`fileData`) fast attempt (works best for shorter classes)
-        val videoRequest = content {
-            fileData(uri = videoContext.watchUrl, mimeType = "video/mp4")
-            text(directPrompt)
-        }
-        try {
-            val directJson = withTimeout(DIRECT_VIDEO_FAST_TIMEOUT_MS) {
-                val buffer = StringBuilder()
-                fallbackStructuredModel.generateContentStream(videoRequest).collect { chunk ->
-                    val delta = chunk.text
-                    if (!delta.isNullOrEmpty()) buffer.append(delta)
-                }
-                buffer.toString()
-            }
-            val directItems = filterOutPromoItems(parseStructuredQaJson(directJson))
-            if (directItems.size >= 3) {
-                return@withTimeout directItems
-            }
-            Log.w(TAG, "Direct fileData returned ${directItems.size} clean items; switching to grounded Gemini URL+Search")
-        } catch (e: TimeoutCancellationException) {
-            currentCoroutineContext().ensureActive()
-            Log.w(TAG, "Direct YouTube fileData exceeded ${DIRECT_VIDEO_FAST_TIMEOUT_MS}ms; switching to grounded Gemini URL+Search")
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            if (isAppCheckFailure(e)) {
-                throw e
-            }
-            Log.w(TAG, "Direct YouTube fileData failed (${e.message}); switching to grounded Gemini URL+Search")
-        }
-
-        // 3) Grounded Gemini (`Tool.googleSearch()` + `Tool.urlContext()`, with search-only fallback) — handles 1.5–2 hour classes in ~8–15s!
+        // 2) Fast Grounded Gemini (`Tool.googleSearch()` + `Tool.urlContext()`, with instant Search-only fallback)
+        // Completes reliably in ~8–18s without stalling at 0 B/s on long 1–2 hour YouTube live streams.
         val groundedItems = streamGroundedFourLineNotes(
             promptText = groundedPrompt,
             date = date,
-            category = category
+            category = category,
+            onProgress = onProgress
         )
         if (groundedItems.isNotEmpty()) {
             return@withTimeout groundedItems
