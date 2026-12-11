@@ -489,12 +489,13 @@ class CurrentAffairsViewModel(
                         .maxByOrNull { it.publishedDateIst }
 
                     if (latestUnsaved != null) {
-                        _syncProgressLabel.value = "${category.labelHi} (${latestUnsaved.publishedDateIst}): ट्रांसक्रिप्ट व Gemini नोट्स तैयार हो रहे हैं..."
+                        _syncProgressLabel.value = "${category.labelHi} (${latestUnsaved.publishedDateIst}): YouTube लिंक सीधे Gemini में भेजा जा रहा है..."
                         val resultError = extractAndSaveInternal(
                             videoUrl = latestUnsaved.videoUrl,
                             date = latestUnsaved.publishedDateIst,
                             category = category,
-                            showErrorToast = false
+                            showErrorToast = false,
+                            videoTitleHint = latestUnsaved.title
                         )
                         if (resultError == null) {
                             _discoveredClasses.value = _discoveredClasses.value - category
@@ -579,12 +580,13 @@ class CurrentAffairsViewModel(
                         .toSet()
 
                     if (exactMatch != null && targetDate !in savedDates) {
-                        _syncProgressLabel.value = "क्लास मिली — Gemini 4-लाइन नोट्स बना रहा है..."
+                        _syncProgressLabel.value = "क्लास मिली — YouTube लिंक सीधे Gemini में भेजा जा रहा है..."
                         val err = extractAndSaveInternal(
                             videoUrl = exactMatch.videoUrl,
                             date = targetDate,
                             category = targetCategory,
-                            showErrorToast = true
+                            showErrorToast = true,
+                            videoTitleHint = exactMatch.title
                         )
                         if (err == null) {
                             _discoveredClasses.value = _discoveredClasses.value - targetCategory
@@ -608,12 +610,13 @@ class CurrentAffairsViewModel(
                             .filter { it.publishedDateIst !in savedDates }
                             .maxByOrNull { it.publishedDateIst }
                         if (latestRecent != null) {
-                            _syncProgressLabel.value = "${latestRecent.publishedDateIst} की नियमित क्लास सिंक हो रही है..."
+                            _syncProgressLabel.value = "${latestRecent.publishedDateIst} की क्लास सीधे Gemini में भेजी जा रही है..."
                             val err = extractAndSaveInternal(
                                 videoUrl = latestRecent.videoUrl,
                                 date = latestRecent.publishedDateIst,
                                 category = targetCategory,
-                                showErrorToast = false
+                                showErrorToast = false,
+                                videoTitleHint = latestRecent.title
                             )
                             if (err == null) {
                                 _discoveredClasses.value = _discoveredClasses.value - targetCategory
@@ -655,26 +658,28 @@ class CurrentAffairsViewModel(
     }
 
     /**
+     * Passes the normalized YouTube link DIRECTLY to Google Gemini (no YouTube transcript fetching)
+     * and saves the generated 4-line Hindi Q&As straight into the app.
      * Returns null on success, or a user-facing Hindi error message on failure.
      */
     private suspend fun extractAndSaveInternal(
         videoUrl: String,
         date: String,
         category: CurrentAffairCategory,
-        showErrorToast: Boolean
+        showErrorToast: Boolean,
+        videoTitleHint: String = ""
     ): String? {
         return try {
             val videoId = SyncAndVersionEngine.extractYouTubeVideoId(videoUrl)
             val watchUrl = SyncAndVersionEngine.normalizeYouTubeWatchUrl(videoUrl)
-            val videoContext = withTimeoutOrNull(14_000L) {
-                SyncAndVersionEngine.fetchYouTubeVideoContext(videoUrl, includeTranscript = true)
-            } ?: YouTubeVideoContext(
+            val directContext = YouTubeVideoContext(
                 videoId = videoId.ifBlank { videoUrl.take(64) },
                 watchUrl = watchUrl,
-                originalUrl = videoUrl
+                originalUrl = videoUrl,
+                title = videoTitleHint
             )
             val parsedItems = aiService.extractFourLineNotesFromYouTube(
-                videoContext = videoContext,
+                videoContext = directContext,
                 date = date,
                 category = category,
                 optionalUserApiKey = _customGeminiApiKey.value
@@ -689,8 +694,8 @@ class CurrentAffairsViewModel(
             val saveRes = repository.saveDailyRecord(
                 date = date,
                 category = category,
-                videoId = videoContext.videoId,
-                videoUrl = videoUrl,
+                videoId = directContext.videoId,
+                videoUrl = watchUrl,
                 items = parsedItems
             )
             if (saveRes.isSuccess) {
@@ -850,9 +855,15 @@ class CurrentAffairsViewModel(
         viewModelScope.launch {
             _aiFormatState.value = AiFormatState.Loading
             try {
-                val videoContext = SyncAndVersionEngine.fetchYouTubeVideoContext(trimmedUrl)
+                val videoId = SyncAndVersionEngine.extractYouTubeVideoId(trimmedUrl)
+                val watchUrl = SyncAndVersionEngine.normalizeYouTubeWatchUrl(trimmedUrl)
+                val directContext = YouTubeVideoContext(
+                    videoId = videoId.ifBlank { trimmedUrl.take(64) },
+                    watchUrl = watchUrl,
+                    originalUrl = trimmedUrl
+                )
                 val parsedItems = aiService.extractFourLineNotesFromYouTube(
-                    videoContext = videoContext,
+                    videoContext = directContext,
                     date = date,
                     category = category,
                     optionalUserApiKey = _customGeminiApiKey.value
@@ -863,9 +874,26 @@ class CurrentAffairsViewModel(
                     )
                 } else {
                     val formatted = SyncAndVersionEngine.formatPatternText(parsedItems)
-                    _aiFormatState.value = AiFormatState.Success(formatted, parsedItems.size)
+                    // Paste directly into the app record so user gets immediate access too
+                    val saveRes = repository.saveDailyRecord(
+                        date = date,
+                        category = category,
+                        videoId = directContext.videoId,
+                        videoUrl = watchUrl,
+                        items = parsedItems
+                    )
+                    if (saveRes.isSuccess) {
+                        val exportText = SyncAndVersionEngine.formatFullExport(date, watchUrl, parsedItems)
+                        repository.addCopyHistory(date = date, category = category, fullText = exportText)
+                        _showPasteModal.value = false
+                        _aiFormatState.value = AiFormatState.Idle
+                        showToast("Gemini ने ${parsedItems.size} प्रश्न निकालकर सीधे ऐप में सेव कर दिए")
+                    } else {
+                        _aiFormatState.value = AiFormatState.Success(formatted, parsedItems.size)
+                    }
                 }
             } catch (e: TimeoutCancellationException) {
+                currentCoroutineContext().ensureActive()
                 Log.e(TAG, "YouTube Gemini extraction timed out", e)
                 _aiFormatState.value = AiFormatState.Error("वीडियो विश्लेषण का समय समाप्त हो गया। पुनः प्रयास करें।")
             } catch (e: CancellationException) {
@@ -888,13 +916,15 @@ class CurrentAffairsViewModel(
         cancelActiveSync(showFeedback = false)
         val date = targetDateOverride?.takeIf { it.isNotBlank() } ?: _selectedDate.value
         val category = _selectedCategory.value
+        val titleHint = _discoveredClasses.value[category]?.title.orEmpty()
         viewModelScope.launch {
             _directExtractState.value = AiFormatState.Loading
             val err = extractAndSaveInternal(
                 videoUrl = trimmedUrl,
                 date = date,
                 category = category,
-                showErrorToast = true
+                showErrorToast = true,
+                videoTitleHint = titleHint
             )
             if (err == null) {
                 _discoveredClasses.value = _discoveredClasses.value - category

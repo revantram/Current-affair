@@ -32,10 +32,9 @@ import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 
 private const val TAG = "CurrentAffairsAI"
-private const val PRIMARY_TIMEOUT_MS = 20_000L
-private const val FALLBACK_TIMEOUT_MS = 22_000L
-private const val VIDEO_SINGLE_ATTEMPT_TIMEOUT_MS = 22_000L
-private const val TOTAL_EXTRACTION_BUDGET_MS = 45_000L
+private const val PRIMARY_TIMEOUT_MS = 25_000L
+private const val FALLBACK_TIMEOUT_MS = 35_000L
+private const val TOTAL_EXTRACTION_BUDGET_MS = 60_000L
 
 private val TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:429|503|504)\\b")
 private val NON_TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:400|401|403)\\b")
@@ -55,10 +54,10 @@ class CurrentAffairsAiService {
 
     private val restClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
-            .connectTimeout(10, TimeUnit.SECONDS)
-            .readTimeout(25, TimeUnit.SECONDS)
-            .writeTimeout(10, TimeUnit.SECONDS)
-            .callTimeout(28, TimeUnit.SECONDS)
+            .connectTimeout(12, TimeUnit.SECONDS)
+            .readTimeout(55, TimeUnit.SECONDS)
+            .writeTimeout(15, TimeUnit.SECONDS)
+            .callTimeout(58, TimeUnit.SECONDS)
             .build()
     }
 
@@ -101,8 +100,9 @@ class CurrentAffairsAiService {
             systemInstruction = content {
                 text(
                     "तुम एक विशेषज्ञ हिंदी प्रतियोगी परीक्षा करंट अफेयर्स संपादक हो। " +
-                        "दिए गए वीडियो, ट्रांसक्रिप्ट या कच्चे नोट्स से सख्त 4-लाइन हिंदी प्रारूप " +
-                        "(संक्षिप्त क्रमांकित शीर्षक, प्रश्न, उत्तर, विस्तृत विवरण) में परीक्षा-उपयोगी प्रश्न तैयार करो। " +
+                        "दिए गए YouTube वीडियो लिंक या कच्चे नोट्स से केवल वास्तविक समसामयिक (करंट अफेयर्स) घटनाओं पर आधारित " +
+                        "परीक्षा-उपयोगी प्रश्न सख्त 4-लाइन हिंदी प्रारूप (संक्षिप्त क्रमांकित शीर्षक, प्रश्न, उत्तर, विस्तृत विवरण) में तैयार करो। " +
+                        "कोचिंग बैच, ऐप, ई-बुक, टेस्ट लिंक, चैनल प्रचार या एपिसोड नंबर से कोई प्रश्न बिल्कुल न बनाओ। " +
                         "किसी भी वीडियो टाइमस्टैम्प (जैसे 05:20) का उपयोग बिल्कुल न करो।"
                 )
             }
@@ -116,8 +116,9 @@ class CurrentAffairsAiService {
             systemInstruction = content {
                 text(
                     "तुम एक विशेषज्ञ हिंदी प्रतियोगी परीक्षा करंट अफेयर्स संपादक हो। " +
-                        "दिए गए वीडियो, ट्रांसक्रिप्ट या कच्चे नोट्स से सख्त 4-लाइन हिंदी प्रारूप " +
-                        "(संक्षिप्त क्रमांकित शीर्षक, प्रश्न, उत्तर, विस्तृत विवरण) में परीक्षा-उपयोगी प्रश्न तैयार करो। " +
+                        "दिए गए YouTube वीडियो लिंक या कच्चे नोट्स से केवल वास्तविक समसामयिक (करंट अफेयर्स) घटनाओं पर आधारित " +
+                        "परीक्षा-उपयोगी प्रश्न सख्त 4-लाइन हिंदी प्रारूप (संक्षिप्त क्रमांकित शीर्षक, प्रश्न, उत्तर, विस्तृत विवरण) में तैयार करो। " +
+                        "कोचिंग बैच, ऐप, ई-बुक, टेस्ट लिंक, चैनल प्रचार या एपिसोड नंबर से कोई प्रश्न न बनाओ। " +
                         "किसी भी वीडियो टाइमस्टैम्प का उपयोग न करो।"
                 )
             }
@@ -251,110 +252,133 @@ class CurrentAffairsAiService {
     }
 
     /**
-     * Optional end-user Gemini API key fallback (only used when user explicitly enters their own key
-     * in Settings). Supports direct YouTube URL analysis (`file_data.file_uri`) + structured JSON output.
+     * Optional end-user Gemini API key path (when user explicitly enters their own key in Settings).
+     * Sends the YouTube URL directly (`file_data.file_uri`) with low-res / 0.2 FPS video sampling
+     * so long 1.5–2 hour classes fit inside the context window and complete quickly.
      */
     private suspend fun callUserKeyGeminiStructured(
         apiKey: String,
         promptText: String,
-        youtubeWatchUrl: String? = null
+        youtubeWatchUrl: String? = null,
+        startOffsetSeconds: Int? = null
     ): List<QaItem> = withContext(Dispatchers.IO) {
-        val models = listOf("gemini-3.5-flash-lite", "gemini-4-hydrogen")
+        val models = listOf("gemini-3.5-flash-lite", "gemini-4-hydrogen", "gemini-3.8-flash")
         var lastError: Exception? = null
 
-        for (model in models) {
-            try {
-                val parts = JSONArray()
-                if (!youtubeWatchUrl.isNullOrBlank()) {
-                    parts.put(
-                        JSONObject().put(
-                            "file_data",
-                            JSONObject().put("file_uri", youtubeWatchUrl)
-                        )
-                    )
-                }
-                parts.put(JSONObject().put("text", promptText))
-
-                val schemaObj = JSONObject()
-                    .put("type", "OBJECT")
-                    .put(
-                        "properties",
-                        JSONObject().put(
+        val schemaObj = JSONObject()
+            .put("type", "OBJECT")
+            .put(
+                "properties",
+                JSONObject().put(
+                    "items",
+                    JSONObject()
+                        .put("type", "ARRAY")
+                        .put(
                             "items",
                             JSONObject()
-                                .put("type", "ARRAY")
+                                .put("type", "OBJECT")
                                 .put(
-                                    "items",
+                                    "properties",
                                     JSONObject()
-                                        .put("type", "OBJECT")
-                                        .put(
-                                            "properties",
-                                            JSONObject()
-                                                .put("title", JSONObject().put("type", "STRING"))
-                                                .put("question", JSONObject().put("type", "STRING"))
-                                                .put("answer", JSONObject().put("type", "STRING"))
-                                                .put("detail", JSONObject().put("type", "STRING"))
-                                        )
-                                        .put("required", JSONArray(listOf("title", "question", "answer", "detail")))
+                                        .put("title", JSONObject().put("type", "STRING"))
+                                        .put("question", JSONObject().put("type", "STRING"))
+                                        .put("answer", JSONObject().put("type", "STRING"))
+                                        .put("detail", JSONObject().put("type", "STRING"))
                                 )
+                                .put("required", JSONArray(listOf("title", "question", "answer", "detail")))
                         )
-                    )
-                    .put("required", JSONArray(listOf("items")))
+                )
+            )
+            .put("required", JSONArray(listOf("items")))
 
-                val payload = JSONObject()
-                    .put(
-                        "system_instruction",
-                        JSONObject().put(
-                            "parts",
-                            JSONArray().put(
-                                JSONObject().put(
-                                    "text",
-                                    "तुम एक विशेषज्ञ हिंदी प्रतियोगी परीक्षा करंट अफेयर्स संपादक हो। " +
-                                        "सख्त 4-लाइन हिंदी प्रारूप (संक्षिप्त क्रमांकित शीर्षक, प्रश्न, उत्तर, विस्तृत विवरण) में " +
-                                        "बिना किसी टाइमस्टैम्प के परीक्षा-उपयोगी प्रश्न तैयार करो।"
-                                )
+        fun buildPayload(useLowResVideoOptimization: Boolean): JSONObject {
+            val parts = JSONArray()
+            if (!youtubeWatchUrl.isNullOrBlank()) {
+                val videoPart = JSONObject().put(
+                    "file_data",
+                    JSONObject().put("file_uri", youtubeWatchUrl)
+                )
+                if (useLowResVideoOptimization) {
+                    val videoMeta = JSONObject().put("fps", 0.2)
+                    if (startOffsetSeconds != null && startOffsetSeconds > 0) {
+                        videoMeta.put("start_offset", "${startOffsetSeconds}s")
+                    }
+                    videoPart.put("video_metadata", videoMeta)
+                }
+                parts.put(videoPart)
+            }
+            parts.put(JSONObject().put("text", promptText))
+
+            val genConfig = JSONObject()
+                .put("responseMimeType", "application/json")
+                .put("responseSchema", schemaObj)
+                .put("maxOutputTokens", 8192)
+            if (useLowResVideoOptimization && !youtubeWatchUrl.isNullOrBlank()) {
+                genConfig.put("mediaResolution", "MEDIA_RESOLUTION_LOW")
+            }
+
+            return JSONObject()
+                .put(
+                    "system_instruction",
+                    JSONObject().put(
+                        "parts",
+                        JSONArray().put(
+                            JSONObject().put(
+                                "text",
+                                "तुम एक विशेषज्ञ हिंदी प्रतियोगी परीक्षा करंट अफेयर्स संपादक हो। " +
+                                    "दिए गए YouTube वीडियो लिंक से केवल वास्तविक करंट अफेयर्स घटनाओं के प्रश्न सख्त 4-लाइन हिंदी प्रारूप " +
+                                    "(संक्षिप्त क्रमांकित शीर्षक, प्रश्न, उत्तर, विस्तृत विवरण) में तैयार करो। " +
+                                    "कोचिंग बैच, ऐप, ई-बुक, टेस्ट लिंक, चैनल प्रचार या एपिसोड नंबर से कोई प्रश्न न बनाओ। " +
+                                    "किसी भी वीडियो टाइमस्टैम्प का उपयोग बिल्कुल न करो।"
                             )
                         )
                     )
-                    .put(
-                        "contents",
-                        JSONArray().put(JSONObject().put("role", "user").put("parts", parts))
-                    )
-                    .put(
-                        "generationConfig",
-                        JSONObject()
-                            .put("responseMimeType", "application/json")
-                            .put("responseSchema", schemaObj)
-                            .put("maxOutputTokens", 8192)
-                    )
+                )
+                .put(
+                    "contents",
+                    JSONArray().put(JSONObject().put("role", "user").put("parts", parts))
+                )
+                .put("generationConfig", genConfig)
+        }
 
-                val req = Request.Builder()
-                    .url("https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent")
-                    .header("x-goog-api-key", apiKey.trim())
-                    .post(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
-                    .build()
+        for (model in models) {
+            val optimizationAttempts = if (!youtubeWatchUrl.isNullOrBlank()) listOf(true, false) else listOf(false)
+            for (useOptimization in optimizationAttempts) {
+                try {
+                    val payload = buildPayload(useOptimization)
+                    val req = Request.Builder()
+                        .url("https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent")
+                        .header("x-goog-api-key", apiKey.trim())
+                        .post(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
+                        .build()
 
-                restClient.newCall(req).execute().use { resp ->
-                    val bodyStr = resp.body?.string().orEmpty()
-                    if (!resp.isSuccessful) {
-                        throw IllegalStateException("Gemini API HTTP ${resp.code}: ${bodyStr.take(240)}")
+                    restClient.newCall(req).execute().use { resp ->
+                        val bodyStr = resp.body?.string().orEmpty()
+                        if (!resp.isSuccessful) {
+                            throw IllegalStateException("Gemini API HTTP ${resp.code}: ${bodyStr.take(240)}")
+                        }
+                        val root = JSONObject(bodyStr)
+                        val textOut = root.optJSONArray("candidates")
+                            ?.optJSONObject(0)
+                            ?.optJSONObject("content")
+                            ?.optJSONArray("parts")
+                            ?.optJSONObject(0)
+                            ?.optString("text")
+                            .orEmpty()
+                        val parsed = parseStructuredQaJson(textOut)
+                        if (parsed.isNotEmpty()) return@withContext parsed
                     }
-                    val root = JSONObject(bodyStr)
-                    val textOut = root.optJSONArray("candidates")
-                        ?.optJSONObject(0)
-                        ?.optJSONObject("content")
-                        ?.optJSONArray("parts")
-                        ?.optJSONObject(0)
-                        ?.optString("text")
-                        .orEmpty()
-                    val parsed = parseStructuredQaJson(textOut)
-                    if (parsed.isNotEmpty()) return@withContext parsed
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    lastError = e
+                    Log.w(TAG, "User-key Gemini REST call failed on $model (opt=$useOptimization): ${e.message}")
+                    val msg = e.message.orEmpty()
+                    // Only retry without video_metadata/mediaResolution on HTTP 400
+                    if (!(useOptimization && "HTTP 400" in msg)) {
+                        break
+                    }
                 }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                lastError = e
-                Log.w(TAG, "User-key Gemini REST call failed on $model: ${e.message}")
             }
         }
         throw (lastError ?: IllegalStateException("Gemini API से कोई प्रश्न नहीं मिला।"))
@@ -388,133 +412,73 @@ class CurrentAffairsAiService {
         return streamStructuredContent(content { text(promptText) })
     }
 
-    private suspend fun streamSingleModelStructured(
-        model: GenerativeModel,
-        requestContent: Content,
-        timeoutMs: Long
-    ): List<QaItem> {
-        val jsonString = withTimeout(timeoutMs) {
-            val buffer = StringBuilder()
-            model.generateContentStream(requestContent).collect { chunk ->
-                val delta = chunk.text
-                if (!delta.isNullOrEmpty()) {
-                    buffer.append(delta)
-                }
-            }
-            buffer.toString()
-        }
-        return parseStructuredQaJson(jsonString)
-    }
-
+    /**
+     * Sends the YouTube video link DIRECTLY to Google Gemini (without fetching YouTube transcripts)
+     * and returns structured 4-line Hindi Q&A items ready to be pasted straight into the app.
+     */
     suspend fun extractFourLineNotesFromYouTube(
         videoContext: YouTubeVideoContext,
         date: String,
         category: CurrentAffairCategory,
         optionalUserApiKey: String = ""
     ): List<QaItem> = withTimeout(TOTAL_EXTRACTION_BUDGET_MS) {
-        val hasTranscript = videoContext.transcriptText.length >= 120
-        val contextMetaBlock = buildString {
+        val isNational = category == CurrentAffairCategory.NATIONAL_INTERNATIONAL
+        val startOffsetSeconds = if (isNational) 1200 else null // Skip first 20 min intro/promos for National/International
+
+        val directPrompt = buildString {
             appendLine("तारीख: $date")
             appendLine("श्रेणी: ${category.labelHi}")
             appendLine("YouTube लिंक: ${videoContext.watchUrl}")
-            if (videoContext.title.isNotBlank()) {
-                appendLine("वीडियो शीर्षक: ${videoContext.title}")
-            }
-            if (videoContext.authorName.isNotBlank()) {
-                appendLine("चैनल: ${videoContext.authorName}")
-            }
-            if (videoContext.description.isNotBlank()) {
-                appendLine("विवरण:")
-                appendLine(videoContext.description.take(3000))
-            }
-            if (videoContext.transcriptText.isNotBlank()) {
-                appendLine("कैप्शन/ट्रांसक्रिप्ट:")
-                appendLine(videoContext.transcriptText.take(14000))
-            }
             appendLine()
-            appendLine(
-                "इस दैनिक करंट अफेयर्स क्लास से मुख्य परीक्षा-उपयोगी प्रश्नों (लगभग 6 से 10 प्रश्न) को " +
-                    "सख्त 4-लाइन हिंदी प्रारूप (1. संक्षिप्त शीर्षक, प्रश्न, उत्तर, विस्तृत विवरण) में निकालो। " +
-                    "वीडियो के किसी भी टाइमस्टैम्प (जैसे 12:30) का उपयोग बिल्कुल न करो।"
-            )
+            if (isNational) {
+                appendLine(
+                    "इस वीडियो में 20 मिनट के बाद चर्चा किए गए प्रमुख राष्ट्रीय एवं अंतर्राष्ट्रीय करंट अफेयर्स प्रश्नों " +
+                        "को पूरी डिटेल के साथ बना कर दो।"
+                )
+                appendLine(
+                    "नियम: शुरुआती 20 मिनट का परिचय, पिछला रिविजन, बैच प्रचार, ऐप, ई-बुक, टेस्ट लिंक, चैनल का नाम या एपिसोड नंबर " +
+                        "बिल्कुल शामिल न करो। केवल 20 मिनट के बाद पढ़ाए गए वास्तविक करंट अफेयर्स के 8 से 10 प्रमुख प्रश्न " +
+                        "सख्त 4-लाइन हिंदी प्रारूप (1. संक्षिप्त शीर्षक, प्रश्न, उत्तर, विस्तृत विवरण) में बिना किसी वीडियो टाइमस्टैम्प के दो।"
+                )
+            } else {
+                appendLine(
+                    "इस राजस्थान करंट अफेयर्स क्लास वीडियो में पढ़ाए गए सभी प्रमुख राजस्थान करंट अफेयर्स प्रश्नों " +
+                        "को पूरी डिटेल के साथ बना कर दो।"
+                )
+                appendLine(
+                    "नियम: किसी भी कोचिंग बैच, ऐप, ई-बुक, चैनल प्रचार या एपिसोड नंबर से प्रश्न न बनाओ। " +
+                        "केवल क्लास में पढ़ाए गए वास्तविक राजस्थान करंट अफेयर्स के प्रमुख प्रश्न (लगभग 6 से 10 प्रश्न) " +
+                        "सख्त 4-लाइन हिंदी प्रारूप (1. संक्षिप्त शीर्षक, प्रश्न, उत्तर, विस्तृत विवरण) में बिना किसी वीडियो टाइमस्टैम्प के दो।"
+                )
+            }
         }
 
-        // If user explicitly configured their own Gemini API key in Settings, run it FIRST
-        // for fast direct extraction (~5-15s) instead of waiting on App Check first.
+        // If user explicitly configured their own Gemini API key in Settings, send the YouTube URL directly via it first.
         if (optionalUserApiKey.isNotBlank()) {
-            val userKeyErr: Exception? = try {
+            try {
                 return@withTimeout callUserKeyGeminiStructured(
                     apiKey = optionalUserApiKey,
-                    promptText = contextMetaBlock,
-                    youtubeWatchUrl = if (hasTranscript) null else videoContext.watchUrl
+                    promptText = directPrompt,
+                    youtubeWatchUrl = videoContext.watchUrl,
+                    startOffsetSeconds = startOffsetSeconds
                 )
             } catch (e: CancellationException) {
                 throw e
             } catch (restErr: Exception) {
-                if (!hasTranscript && (videoContext.description.length >= 60 || videoContext.title.isNotBlank())) {
-                    try {
-                        return@withTimeout callUserKeyGeminiStructured(
-                            apiKey = optionalUserApiKey,
-                            promptText = contextMetaBlock,
-                            youtubeWatchUrl = null
-                        )
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (fallbackErr: Exception) {
-                        fallbackErr
-                    }
-                } else {
-                    restErr
-                }
+                Log.w(TAG, "User-key direct YouTube extraction failed; trying Firebase AI Logic: ${restErr.message}")
             }
-            Log.w(TAG, "User-key extraction failed; trying Firebase AI Logic: ${userKeyErr?.message}")
         }
 
-        // Primary Keyless Engine: Firebase AI Logic (`Firebase.ai`)
-        // Fast Path (~5-12s): When real YouTube captions/transcript were fetched, send text directly
-        if (hasTranscript) {
-            return@withTimeout streamStructuredContent(
-                requestContent = content { text(contextMetaBlock) },
-                primaryTimeoutMs = PRIMARY_TIMEOUT_MS,
-                fallbackTimeoutMs = FALLBACK_TIMEOUT_MS
-            )
-        }
-
-        // No-Caption Path: Single fast attempt via gemini-3.5-flash-lite with strict 22s cap
+        // Primary Keyless Engine: Firebase AI Logic (`Firebase.ai`) with direct YouTube URL (`fileData`)
         val videoRequest = content {
             fileData(uri = videoContext.watchUrl, mimeType = "video/mp4")
-            text(contextMetaBlock)
+            text(directPrompt)
         }
-        try {
-            return@withTimeout streamSingleModelStructured(
-                model = fallbackStructuredModel,
-                requestContent = videoRequest,
-                timeoutMs = VIDEO_SINGLE_ATTEMPT_TIMEOUT_MS
-            )
-        } catch (e: TimeoutCancellationException) {
-            currentCoroutineContext().ensureActive()
-            if (videoContext.description.length >= 60) {
-                Log.w(TAG, "Direct YouTube video analysis timed out; extracting from video description")
-                return@withTimeout streamSingleModelStructured(
-                    model = fallbackStructuredModel,
-                    requestContent = content { text(contextMetaBlock) },
-                    timeoutMs = 15_000L
-                )
-            }
-            throw e
-        } catch (e: CancellationException) {
-            throw e
-        } catch (videoErr: Exception) {
-            if (videoContext.description.length >= 60 && !isAppCheckFailure(videoErr)) {
-                Log.w(TAG, "Direct YouTube video analysis failed; extracting from video description", videoErr)
-                return@withTimeout streamSingleModelStructured(
-                    model = fallbackStructuredModel,
-                    requestContent = content { text(contextMetaBlock) },
-                    timeoutMs = 15_000L
-                )
-            }
-            throw videoErr
-        }
+        streamStructuredContent(
+            requestContent = videoRequest,
+            primaryTimeoutMs = PRIMARY_TIMEOUT_MS,
+            fallbackTimeoutMs = FALLBACK_TIMEOUT_MS
+        )
     }
 
     suspend fun streamQuickRevision(
@@ -591,7 +555,7 @@ class CurrentAffairsAiService {
                     "timeout" in fullLower ||
                     "timed out" in fullLower ||
                     "deadline" in fullLower ->
-                    "YouTube वीडियो विश्लेषण में समय समाप्त हो गया (45 सेकंड)। कृपया पुनः प्रयास करें।"
+                    "YouTube वीडियो विश्लेषण में समय समाप्त हो गया (60 सेकंड)। कृपया पुनः प्रयास करें।"
                 isAppCheckFailure(error) ->
                     "Firebase App Check अस्वीकृत हुआ। सेटिंग्स में अपना फ्री Gemini API Key डालकर 15 सेकंड में सीधे नोट्स निकालें।"
                 "401" in fullLower || "api key not valid" in fullLower || "api_key_invalid" in fullLower ->
