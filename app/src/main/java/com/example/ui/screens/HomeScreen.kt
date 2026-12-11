@@ -22,9 +22,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CalendarMonth
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.EventBusy
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -73,6 +75,8 @@ fun HomeScreen(
     aiRevisionState: AiRevisionState,
     onSelectCategory: (CurrentAffairCategory) -> Unit,
     onSyncCheck: () -> Unit,
+    onCancelSync: () -> Unit,
+    onOpenSettings: () -> Unit,
     onOpenPasteModal: (String) -> Unit,
     onExtractYouTubeDirect: (String, String?) -> Unit,
     onPrevMonth: () -> Unit,
@@ -226,7 +230,7 @@ fun HomeScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
@@ -239,7 +243,15 @@ fun HomeScreen(
                                 text = syncProgressLabel,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = palette.textPrimary,
-                                fontWeight = FontWeight.SemiBold
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.weight(1f)
+                            )
+                            GlassChipButton(
+                                label = "रोकें",
+                                icon = Icons.Rounded.Close,
+                                highlighted = false,
+                                testTag = "cancel_sync_button",
+                                onClick = onCancelSync
                             )
                         }
                     }
@@ -321,7 +333,7 @@ fun HomeScreen(
                                                     discoveredClass.date
                                                 )
                                             },
-                                            enabled = !isExtracting && !isSyncing,
+                                            enabled = !isExtracting,
                                             shape = RoundedCornerShape(14.dp),
                                             colors = ButtonDefaults.buttonColors(
                                                 containerColor = palette.accentNational,
@@ -358,6 +370,8 @@ fun HomeScreen(
                                                 )
                                             }
                                         }
+                                        val showSettingsShortcut = discoveredClass.errorMessage
+                                            ?.let { "API Key" in it || "App Check" in it || "सेटिंग्स" in it } == true
                                         Row(
                                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                                             verticalAlignment = Alignment.CenterVertically
@@ -379,6 +393,15 @@ fun HomeScreen(
                                                 icon = Icons.Rounded.PlayArrow,
                                                 highlighted = false,
                                                 onClick = { onOpenVideoUrl(discoveredClass.videoUrl) }
+                                            )
+                                        }
+                                        if (showSettingsShortcut) {
+                                            GlassChipButton(
+                                                label = "सेटिंग्स में Gemini Key जोड़ें",
+                                                icon = Icons.Rounded.Settings,
+                                                highlighted = true,
+                                                testTag = "open_settings_for_api_key_button",
+                                                onClick = onOpenSettings
                                             )
                                         }
                                     }
@@ -462,7 +485,7 @@ fun HomeScreen(
                                                     selectedDate
                                                 )
                                             },
-                                            enabled = !isExtracting && !isSyncing,
+                                            enabled = !isExtracting,
                                             shape = RoundedCornerShape(14.dp),
                                             colors = ButtonDefaults.buttonColors(
                                                 containerColor = palette.accentNational,

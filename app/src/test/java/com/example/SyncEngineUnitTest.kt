@@ -80,5 +80,27 @@ class SyncEngineUnitTest {
         """.trimIndent()
         val player = SyncAndVersionEngine.extractPlayerResponseJson(sampleHtml)
         assertNotNull(player)
+
+        // JSON3 caption parser extracts clean Hindi transcript text
+        val sampleJson3 = """
+            {"events":[{"segs":[{"utf8":"नमस्कार"},{"utf8":" साथियों"}]},{"segs":[{"utf8":"[संगीत]"}]},{"segs":[{"utf8":"आज का पहला प्रश्न"}]}]}
+        """.trimIndent()
+        val parsedCaption = SyncAndVersionEngine.parseJson3Captions(sampleJson3)
+        assertEquals("नमस्कार साथियों आज का पहला प्रश्न", parsedCaption)
+
+        // Nested cause chain inside "Something unexpected happened." maps to clear Hindi guidance
+        val wrappedAppCheck = RuntimeException(
+            "Something unexpected happened.",
+            IllegalStateException("HTTP 403 Firebase App Check token rejected")
+        )
+        val hindiAppCheckMsg = com.example.ai.CurrentAffairsAiService.toFriendlyHindiError(wrappedAppCheck)
+        assertTrue("Expected App Check Hindi guidance but got: $hindiAppCheckMsg", "API Key" in hindiAppCheckMsg)
+
+        val wrappedOther = RuntimeException(
+            "Something unexpected happened.",
+            IllegalStateException("Unsupported YouTube URI for model")
+        )
+        val hindiOtherMsg = com.example.ai.CurrentAffairsAiService.toFriendlyHindiError(wrappedOther)
+        assertTrue("Expected inner cause in Hindi error but got: $hindiOtherMsg", "Unsupported YouTube URI" in hindiOtherMsg)
     }
 }

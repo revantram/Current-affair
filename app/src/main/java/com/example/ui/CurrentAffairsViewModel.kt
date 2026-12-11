@@ -18,8 +18,12 @@ import com.example.data.SeedData
 import com.example.data.SyncAndVersionEngine
 import com.example.data.SyncCheckSummary
 import com.example.data.VersionConfig
+import com.example.data.YouTubeVideoContext
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -29,6 +33,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 private const val TAG = "CurrentAffairsVM"
 
@@ -194,7 +199,7 @@ class CurrentAffairsViewModel(
 
     private val cleanedIds = mutableSetOf<String>()
     private val completedAutoSyncKeys = mutableSetOf<String>()
-    private var autoSyncRunning = false
+    private var activeSyncJob: Job? = null
 
     init {
         viewModelScope.launch {
@@ -405,29 +410,38 @@ class CurrentAffairsViewModel(
         }
     }
 
+    fun cancelActiveSync(showFeedback: Boolean = true) {
+        val hadActive = activeSyncJob?.isActive == true
+        activeSyncJob?.cancel()
+        activeSyncJob = null
+        _isSyncing.value = false
+        _syncProgressLabel.value = null
+        if (hadActive && showFeedback) {
+            showToast("सिंक रोका गया")
+        }
+    }
+
     /**
      * Automatically checks both daily schedules when the app opens or resumes:
      * - National & International (@utkarshclasses13): 8:00 AM IST (after 6:30 AM morning class)
      * - Rajasthan (@utkarshrajasthanexams): 7:00 PM IST (after evening class)
-     * Also backfills any missing completed regular daily classes from the last 5 days onto their
-     * exact IST broadcast dates. Strictly skips live/upcoming/marathon/Sunday classes and leaves
-     * holiday dates empty.
+     * Strictly skips live/upcoming/marathon/Sunday classes, leaves holiday dates empty,
+     * and processes at most 1 latest unsaved class per category with bounded timeouts so it
+     * completes fast (~15-35s) instead of hanging.
      */
     fun runAutomaticScheduleSync() {
-        if (autoSyncRunning) return
-        viewModelScope.launch {
-            autoSyncRunning = true
+        if (activeSyncJob?.isActive == true) return
+        activeSyncJob = viewModelScope.launch {
             try {
                 val today = SyncAndVersionEngine.todayDateIst()
                 val recent5Days = SyncAndVersionEngine.recentDatesIst(days = 5)
                 val existingRecords = repository.observeDailyRecords().first()
 
-                val categoriesToCheck = listOf(
-                    CurrentAffairCategory.NATIONAL_INTERNATIONAL,
-                    CurrentAffairCategory.RAJASTHAN
-                )
+                val currentCat = _selectedCategory.value
+                val categoriesToCheck = listOf(currentCat) + CurrentAffairCategory.entries.filter { it != currentCat }
 
                 for (category in categoriesToCheck) {
+                    currentCoroutineContext().ensureActive()
                     val savedDatesForCategory = existingRecords
                         .filter { it.categoryEnum() == category && it.items.isNotEmpty() }
                         .map { it.date }
@@ -445,13 +459,16 @@ class CurrentAffairsViewModel(
                     if (syncKey in completedAutoSyncKeys && savedDatesForCategory.isNotEmpty()) continue
 
                     _isSyncing.value = true
-                    _syncProgressLabel.value = "${category.channelHandle} से नियमित दैनिक क्लासेस जांची जा रही हैं..."
+                    _syncProgressLabel.value = "${category.channelHandle} से नियमित क्लास खोजी जा रही है..."
 
-                    val (discovered, skipped) = SyncAndVersionEngine.discoverCompletedDailyClasses(
-                        category = category,
-                        allowedDates = allowedDates,
-                        maxWatchChecks = 8
-                    )
+                    val discoveryResult = withTimeoutOrNull(18_000L) {
+                        SyncAndVersionEngine.discoverCompletedDailyClasses(
+                            category = category,
+                            allowedDates = allowedDates,
+                            maxWatchChecks = 5
+                        )
+                    } ?: (emptyList<com.example.data.VideoFeedCandidate>() to 0)
+                    val (discovered, skipped) = discoveryResult
 
                     _lastSyncSummary.value = SyncCheckSummary(
                         category = category,
@@ -467,47 +484,44 @@ class CurrentAffairsViewModel(
                         }
                     )
 
-                    val unsavedCandidates = discovered
+                    val latestUnsaved = discovered
                         .filter { it.publishedDateIst !in savedDatesForCategory }
-                        .sortedByDescending { it.publishedDateIst }
-                        .take(2)
+                        .maxByOrNull { it.publishedDateIst }
 
-                    var anySaved = false
-                    for (candidate in unsavedCandidates) {
-                        _syncProgressLabel.value = "${category.labelHi} (${candidate.publishedDateIst}): Gemini नोट्स तैयार कर रहा है..."
+                    if (latestUnsaved != null) {
+                        _syncProgressLabel.value = "${category.labelHi} (${latestUnsaved.publishedDateIst}): ट्रांसक्रिप्ट व Gemini नोट्स तैयार हो रहे हैं..."
                         val resultError = extractAndSaveInternal(
-                            videoUrl = candidate.videoUrl,
-                            date = candidate.publishedDateIst,
+                            videoUrl = latestUnsaved.videoUrl,
+                            date = latestUnsaved.publishedDateIst,
                             category = category,
                             showErrorToast = false
                         )
                         if (resultError == null) {
-                            anySaved = true
                             _discoveredClasses.value = _discoveredClasses.value - category
+                            completedAutoSyncKeys.add(syncKey)
                         } else {
-                            // Never fail silently: keep the discovered class link + friendly error visible
                             _discoveredClasses.value = _discoveredClasses.value + (
                                 category to DiscoveredClassInfo(
-                                    date = candidate.publishedDateIst,
+                                    date = latestUnsaved.publishedDateIst,
                                     category = category,
-                                    title = candidate.title,
-                                    videoUrl = candidate.videoUrl,
+                                    title = latestUnsaved.title,
+                                    videoUrl = latestUnsaved.videoUrl,
                                     errorMessage = resultError
                                 )
                             )
                         }
-                    }
-
-                    if (anySaved || unsavedCandidates.isEmpty()) {
+                    } else {
                         completedAutoSyncKeys.add(syncKey)
                     }
                 }
+            } catch (e: TimeoutCancellationException) {
+                currentCoroutineContext().ensureActive()
+                Log.w(TAG, "Scheduled auto-sync timed out cleanly", e)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 Log.w(TAG, "Scheduled auto-sync encountered an error", e)
             } finally {
-                autoSyncRunning = false
                 _isSyncing.value = false
                 _syncProgressLabel.value = null
             }
@@ -515,9 +529,12 @@ class CurrentAffairsViewModel(
     }
 
     fun runDailySyncCheck(manual: Boolean) {
-        viewModelScope.launch {
-            val targetDate = _selectedDate.value
-            val targetCategory = _selectedCategory.value
+        if (manual) {
+            cancelActiveSync(showFeedback = false)
+        }
+        val targetDate = _selectedDate.value
+        val targetCategory = _selectedCategory.value
+        activeSyncJob = viewModelScope.launch {
             if (manual) {
                 _isSyncing.value = true
                 _directExtractState.value = AiFormatState.Idle
@@ -526,11 +543,14 @@ class CurrentAffairsViewModel(
             try {
                 val recent5Days = SyncAndVersionEngine.recentDatesIst(days = 5)
                 val searchDates = (recent5Days + targetDate).toSet()
-                val (discoveredAll, skipped) = SyncAndVersionEngine.discoverCompletedDailyClasses(
-                    category = targetCategory,
-                    allowedDates = searchDates,
-                    maxWatchChecks = 8
-                )
+                val discoveryResult = withTimeoutOrNull(18_000L) {
+                    SyncAndVersionEngine.discoverCompletedDailyClasses(
+                        category = targetCategory,
+                        allowedDates = searchDates,
+                        maxWatchChecks = 6
+                    )
+                } ?: (emptyList<com.example.data.VideoFeedCandidate>() to 0)
+                val (discoveredAll, skipped) = discoveryResult
 
                 val exactMatch = discoveredAll.firstOrNull { it.publishedDateIst == targetDate }
                 val summary = SyncCheckSummary(
@@ -584,8 +604,6 @@ class CurrentAffairsViewModel(
                     } else if (targetDate in savedDates) {
                         showToast("$targetDate का डेटा पहले से उपलब्ध है")
                     } else {
-                        // Strict Same-Date Rule: Never copy another day's class onto targetDate.
-                        // Instead, save any unsaved recent completed class strictly onto ITS OWN date.
                         val latestRecent = discoveredAll
                             .filter { it.publishedDateIst !in savedDates }
                             .maxByOrNull { it.publishedDateIst }
@@ -610,12 +628,17 @@ class CurrentAffairsViewModel(
                                         errorMessage = err
                                     )
                                 )
-                                showToast(summary.statusMessageHi)
+                                showToast(err)
                             }
                         } else {
                             showToast(summary.statusMessageHi)
                         }
                     }
+                }
+            } catch (e: TimeoutCancellationException) {
+                currentCoroutineContext().ensureActive()
+                if (manual) {
+                    showToast("सिंक जांच में समय समाप्त हो गया। कृपया पुनः प्रयास करें।")
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -641,7 +664,15 @@ class CurrentAffairsViewModel(
         showErrorToast: Boolean
     ): String? {
         return try {
-            val videoContext = SyncAndVersionEngine.fetchYouTubeVideoContext(videoUrl)
+            val videoId = SyncAndVersionEngine.extractYouTubeVideoId(videoUrl)
+            val watchUrl = SyncAndVersionEngine.normalizeYouTubeWatchUrl(videoUrl)
+            val videoContext = withTimeoutOrNull(14_000L) {
+                SyncAndVersionEngine.fetchYouTubeVideoContext(videoUrl, includeTranscript = true)
+            } ?: YouTubeVideoContext(
+                videoId = videoId.ifBlank { videoUrl.take(64) },
+                watchUrl = watchUrl,
+                originalUrl = videoUrl
+            )
             val parsedItems = aiService.extractFourLineNotesFromYouTube(
                 videoContext = videoContext,
                 date = date,
@@ -678,6 +709,14 @@ class CurrentAffairsViewModel(
                 }
                 msg
             }
+        } catch (e: TimeoutCancellationException) {
+            currentCoroutineContext().ensureActive()
+            Log.e(TAG, "Auto extraction timed out for $videoUrl", e)
+            val friendly = CurrentAffairsAiService.toFriendlyHindiError(e)
+            if (showErrorToast) {
+                _directExtractState.value = AiFormatState.Error(friendly)
+            }
+            friendly
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -846,6 +885,7 @@ class CurrentAffairsViewModel(
             showToast("कृपया सही YouTube लिंक दर्ज करें")
             return
         }
+        cancelActiveSync(showFeedback = false)
         val date = targetDateOverride?.takeIf { it.isNotBlank() } ?: _selectedDate.value
         val category = _selectedCategory.value
         viewModelScope.launch {
@@ -860,6 +900,14 @@ class CurrentAffairsViewModel(
                 _discoveredClasses.value = _discoveredClasses.value - category
                 selectDateAndFocusMonth(date)
                 showToast("YouTube क्लास के प्रश्न और लिंक ($date) सेव हो गए")
+            } else {
+                val prev = _discoveredClasses.value[category]
+                if (prev != null) {
+                    _discoveredClasses.value = _discoveredClasses.value + (
+                        category to prev.copy(errorMessage = err)
+                    )
+                }
+                showToast(err)
             }
         }
     }

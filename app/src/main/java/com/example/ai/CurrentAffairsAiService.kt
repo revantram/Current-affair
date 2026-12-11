@@ -32,10 +32,10 @@ import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 
 private const val TAG = "CurrentAffairsAI"
-private const val PRIMARY_TIMEOUT_MS = 25_000L
-private const val FALLBACK_TIMEOUT_MS = 35_000L
-private const val VIDEO_PRIMARY_TIMEOUT_MS = 45_000L
-private const val VIDEO_FALLBACK_TIMEOUT_MS = 50_000L
+private const val PRIMARY_TIMEOUT_MS = 20_000L
+private const val FALLBACK_TIMEOUT_MS = 22_000L
+private const val VIDEO_SINGLE_ATTEMPT_TIMEOUT_MS = 22_000L
+private const val TOTAL_EXTRACTION_BUDGET_MS = 45_000L
 
 private val TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:429|503|504)\\b")
 private val NON_TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:400|401|403)\\b")
@@ -55,9 +55,10 @@ class CurrentAffairsAiService {
 
     private val restClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
-            .connectTimeout(15, TimeUnit.SECONDS)
-            .readTimeout(55, TimeUnit.SECONDS)
-            .writeTimeout(20, TimeUnit.SECONDS)
+            .connectTimeout(10, TimeUnit.SECONDS)
+            .readTimeout(25, TimeUnit.SECONDS)
+            .writeTimeout(10, TimeUnit.SECONDS)
+            .callTimeout(28, TimeUnit.SECONDS)
             .build()
     }
 
@@ -258,7 +259,7 @@ class CurrentAffairsAiService {
         promptText: String,
         youtubeWatchUrl: String? = null
     ): List<QaItem> = withContext(Dispatchers.IO) {
-        val models = listOf("gemini-2.5-flash", "gemini-2.0-flash")
+        val models = listOf("gemini-3.5-flash-lite", "gemini-4-hydrogen")
         var lastError: Exception? = null
 
         for (model in models) {
@@ -372,17 +373,37 @@ class CurrentAffairsAiService {
             appendLine()
             appendLine(rawInput.trim())
         }
-        return try {
-            streamStructuredContent(content { text(promptText) })
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            if (optionalUserApiKey.isNotBlank()) {
-                callUserKeyGeminiStructured(optionalUserApiKey, promptText)
-            } else {
+        if (optionalUserApiKey.isNotBlank()) {
+            return try {
+                withTimeout(TOTAL_EXTRACTION_BUDGET_MS) {
+                    callUserKeyGeminiStructured(optionalUserApiKey, promptText)
+                }
+            } catch (e: CancellationException) {
                 throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "User-key formatting failed; falling back to Firebase AI Logic", e)
+                streamStructuredContent(content { text(promptText) })
             }
         }
+        return streamStructuredContent(content { text(promptText) })
+    }
+
+    private suspend fun streamSingleModelStructured(
+        model: GenerativeModel,
+        requestContent: Content,
+        timeoutMs: Long
+    ): List<QaItem> {
+        val jsonString = withTimeout(timeoutMs) {
+            val buffer = StringBuilder()
+            model.generateContentStream(requestContent).collect { chunk ->
+                val delta = chunk.text
+                if (!delta.isNullOrEmpty()) {
+                    buffer.append(delta)
+                }
+            }
+            buffer.toString()
+        }
+        return parseStructuredQaJson(jsonString)
     }
 
     suspend fun extractFourLineNotesFromYouTube(
@@ -390,7 +411,8 @@ class CurrentAffairsAiService {
         date: String,
         category: CurrentAffairCategory,
         optionalUserApiKey: String = ""
-    ): List<QaItem> {
+    ): List<QaItem> = withTimeout(TOTAL_EXTRACTION_BUDGET_MS) {
+        val hasTranscript = videoContext.transcriptText.length >= 120
         val contextMetaBlock = buildString {
             appendLine("तारीख: $date")
             appendLine("श्रेणी: ${category.labelHi}")
@@ -417,65 +439,82 @@ class CurrentAffairsAiService {
             )
         }
 
-        // Primary Engine: Firebase AI Logic (zero API key required)
-        val firebaseError: Exception? = try {
-            // Fast Path: When real YouTube captions/transcript were fetched, analyze text directly (~3-6s)
-            if (videoContext.transcriptText.length >= 150) {
-                return streamStructuredContent(content { text(contextMetaBlock) })
-            }
-
-            // Multimodal Video Path: Send YouTube video URL directly via fileData
-            val videoRequest = content {
-                fileData(uri = videoContext.watchUrl, mimeType = "video/mp4")
-                text(contextMetaBlock)
-            }
-            try {
-                return streamStructuredContent(
-                    requestContent = videoRequest,
-                    primaryTimeoutMs = VIDEO_PRIMARY_TIMEOUT_MS,
-                    fallbackTimeoutMs = VIDEO_FALLBACK_TIMEOUT_MS
-                )
-            } catch (e: CancellationException) {
-                throw e
-            } catch (videoErr: Exception) {
-                if (videoContext.description.length > 80) {
-                    Log.w(TAG, "Direct YouTube video analysis failed; falling back to fetched video description", videoErr)
-                    return streamStructuredContent(content { text(contextMetaBlock) })
-                }
-                throw videoErr
-            }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Log.w(TAG, "Firebase AI Logic YouTube extraction failed: ${e.message}", e)
-            e
-        }
-
-        // Optional Fallback: User-provided Gemini API key saved in Settings
+        // If user explicitly configured their own Gemini API key in Settings, run it FIRST
+        // for fast direct extraction (~5-15s) instead of waiting on App Check first.
         if (optionalUserApiKey.isNotBlank()) {
-            val useVideoUri = videoContext.transcriptText.length < 150
-            return try {
-                callUserKeyGeminiStructured(
+            val userKeyErr: Exception? = try {
+                return@withTimeout callUserKeyGeminiStructured(
                     apiKey = optionalUserApiKey,
                     promptText = contextMetaBlock,
-                    youtubeWatchUrl = if (useVideoUri) videoContext.watchUrl else null
+                    youtubeWatchUrl = if (hasTranscript) null else videoContext.watchUrl
                 )
             } catch (e: CancellationException) {
                 throw e
             } catch (restErr: Exception) {
-                if (useVideoUri && (videoContext.description.length > 80 || videoContext.title.isNotBlank())) {
-                    callUserKeyGeminiStructured(
-                        apiKey = optionalUserApiKey,
-                        promptText = contextMetaBlock,
-                        youtubeWatchUrl = null
-                    )
+                if (!hasTranscript && (videoContext.description.length >= 60 || videoContext.title.isNotBlank())) {
+                    try {
+                        return@withTimeout callUserKeyGeminiStructured(
+                            apiKey = optionalUserApiKey,
+                            promptText = contextMetaBlock,
+                            youtubeWatchUrl = null
+                        )
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (fallbackErr: Exception) {
+                        fallbackErr
+                    }
                 } else {
-                    throw restErr
+                    restErr
                 }
             }
+            Log.w(TAG, "User-key extraction failed; trying Firebase AI Logic: ${userKeyErr?.message}")
         }
 
-        throw (firebaseError ?: IllegalStateException("YouTube वीडियो से प्रश्न नहीं निकाले जा सके।"))
+        // Primary Keyless Engine: Firebase AI Logic (`Firebase.ai`)
+        // Fast Path (~5-12s): When real YouTube captions/transcript were fetched, send text directly
+        if (hasTranscript) {
+            return@withTimeout streamStructuredContent(
+                requestContent = content { text(contextMetaBlock) },
+                primaryTimeoutMs = PRIMARY_TIMEOUT_MS,
+                fallbackTimeoutMs = FALLBACK_TIMEOUT_MS
+            )
+        }
+
+        // No-Caption Path: Single fast attempt via gemini-3.5-flash-lite with strict 22s cap
+        val videoRequest = content {
+            fileData(uri = videoContext.watchUrl, mimeType = "video/mp4")
+            text(contextMetaBlock)
+        }
+        try {
+            return@withTimeout streamSingleModelStructured(
+                model = fallbackStructuredModel,
+                requestContent = videoRequest,
+                timeoutMs = VIDEO_SINGLE_ATTEMPT_TIMEOUT_MS
+            )
+        } catch (e: TimeoutCancellationException) {
+            currentCoroutineContext().ensureActive()
+            if (videoContext.description.length >= 60) {
+                Log.w(TAG, "Direct YouTube video analysis timed out; extracting from video description")
+                return@withTimeout streamSingleModelStructured(
+                    model = fallbackStructuredModel,
+                    requestContent = content { text(contextMetaBlock) },
+                    timeoutMs = 15_000L
+                )
+            }
+            throw e
+        } catch (e: CancellationException) {
+            throw e
+        } catch (videoErr: Exception) {
+            if (videoContext.description.length >= 60 && !isAppCheckFailure(videoErr)) {
+                Log.w(TAG, "Direct YouTube video analysis failed; extracting from video description", videoErr)
+                return@withTimeout streamSingleModelStructured(
+                    model = fallbackStructuredModel,
+                    requestContent = content { text(contextMetaBlock) },
+                    timeoutMs = 15_000L
+                )
+            }
+            throw videoErr
+        }
     }
 
     suspend fun streamQuickRevision(
@@ -514,17 +553,61 @@ class CurrentAffairsAiService {
     }
 
     companion object {
-        fun toFriendlyHindiError(error: Exception): String {
-            val raw = error.message.orEmpty().lowercase()
+        private fun collectErrorChain(error: Throwable): List<Throwable> {
+            val list = mutableListOf<Throwable>()
+            var cur: Throwable? = error
+            var guard = 0
+            while (cur != null && guard < 8) {
+                list.add(cur)
+                cur = cur.cause
+                guard++
+            }
+            return list
+        }
+
+        fun isAppCheckFailure(error: Throwable): Boolean {
+            val chainText = collectErrorChain(error).joinToString(" | ") { t ->
+                "${t::class.simpleName.orEmpty()} ${t.message.orEmpty()}"
+            }.lowercase()
+            return "app check" in chainText ||
+                "appcheck" in chainText ||
+                "recaptcha" in chainText ||
+                "attestation" in chainText ||
+                "403" in chainText ||
+                "permission_denied" in chainText
+        }
+
+        fun toFriendlyHindiError(error: Throwable): String {
+            val chain = collectErrorChain(error)
+            val fullLower = chain.joinToString(" | ") { t ->
+                "${t::class.simpleName.orEmpty()}: ${t.message.orEmpty()}"
+            }.lowercase()
+            val innerDetail = chain.drop(1)
+                .mapNotNull { it.message?.trim()?.takeIf(String::isNotBlank) }
+                .firstOrNull { !it.equals("Something unexpected happened.", ignoreCase = true) }
+
             return when {
-                error is TimeoutCancellationException || "timeout" in raw || "deadline" in raw ->
-                    "वीडियो विश्लेषण में समय समाप्त हो गया। कृपया पुनः प्रयास करें।"
-                "app check" in raw || "403" in raw ->
-                    "Firebase App Check अस्वीकृत हुआ। आप सेटिंग्स में अपना वैकल्पिक Gemini API Key डालकर तुरंत प्रश्न निकाल सकते हैं।"
-                "401" in raw || "api key not valid" in raw ->
+                error is TimeoutCancellationException ||
+                    "timeout" in fullLower ||
+                    "timed out" in fullLower ||
+                    "deadline" in fullLower ->
+                    "YouTube वीडियो विश्लेषण में समय समाप्त हो गया (45 सेकंड)। कृपया पुनः प्रयास करें।"
+                isAppCheckFailure(error) ->
+                    "Firebase App Check अस्वीकृत हुआ। सेटिंग्स में अपना फ्री Gemini API Key डालकर 15 सेकंड में सीधे नोट्स निकालें।"
+                "401" in fullLower || "api key not valid" in fullLower || "api_key_invalid" in fullLower ->
                     "आपका Gemini API Key अमान्य है। कृपया सेटिंग्स में सही Key जांचें।"
-                "unable to resolve host" in raw || "network" in raw || "connect" in raw ->
+                "429" in fullLower || "quota" in fullLower || "resource_exhausted" in fullLower ->
+                    "Gemini कोटा अभी व्यस्त है। कुछ सेकंड बाद पुनः प्रयास करें।"
+                "unable to resolve host" in fullLower ||
+                    "unknownhost" in fullLower ||
+                    "connectexception" in fullLower ||
+                    "failed to connect" in fullLower ||
+                    "network" in fullLower ->
                     "इंटरनेट कनेक्शन उपलब्ध नहीं है। नेटवर्क जांच कर पुनः प्रयास करें।"
+                error.message.equals("Something unexpected happened.", ignoreCase = true) && !innerDetail.isNullOrBlank() ->
+                    "YouTube से नोट्स निकालने में समस्या आई (${innerDetail.take(110)})। सेटिंग्स में Gemini API Key डालकर भी तुरंत निकाल सकते हैं।"
+                error.message.equals("Something unexpected happened.", ignoreCase = true) ->
+                    "YouTube वीडियो सीधा प्रोसेस नहीं हो सका। सेटिंग्स में अपना फ्री Gemini API Key डालकर पुनः प्रयास करें।"
                 else ->
                     error.localizedMessage ?: "YouTube वीडियो से प्रश्न निकालने में त्रुटि आई।"
             }

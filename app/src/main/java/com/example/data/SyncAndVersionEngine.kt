@@ -5,9 +5,13 @@ import android.util.Log
 import com.squareup.moshi.Moshi
 import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URLEncoder
@@ -96,10 +100,15 @@ object SyncAndVersionEngine {
         "dec" to 12, "december" to 12, "दिसंबर" to 12, "दिसम्बर" to 12
     )
 
+    private const val INNERTUBE_ANDROID_UA =
+        "com.google.android.youtube/19.44.38 (Linux; U; Android 14; hi_IN) gzip"
+
     private val httpClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
-            .connectTimeout(12, TimeUnit.SECONDS)
-            .readTimeout(15, TimeUnit.SECONDS)
+            .connectTimeout(8, TimeUnit.SECONDS)
+            .readTimeout(10, TimeUnit.SECONDS)
+            .writeTimeout(10, TimeUnit.SECONDS)
+            .callTimeout(12, TimeUnit.SECONDS)
             .followRedirects(true)
             .build()
     }
@@ -385,7 +394,47 @@ object SyncAndVersionEngine {
         return null
     }
 
-    suspend fun fetchYouTubeVideoContext(videoUrl: String): YouTubeVideoContext =
+    /**
+     * Fetches YouTube's lightweight Innertube Android player JSON (~15 KB, < 1s).
+     * Reliably returns `captionTracks`, `videoDetails`, and `liveBroadcastDetails`
+     * even when desktop watch page HTML omits captions for unauthenticated clients.
+     */
+    private fun fetchInnertubePlayerJson(videoId: String): JSONObject? {
+        return try {
+            val clientObj = JSONObject()
+                .put("clientName", "ANDROID")
+                .put("clientVersion", "19.44.38")
+                .put("androidSdkVersion", 34)
+                .put("hl", "hi")
+                .put("gl", "IN")
+            val bodyJson = JSONObject()
+                .put("videoId", videoId)
+                .put("context", JSONObject().put("client", clientObj))
+                .put("contentCheckOk", true)
+                .put("racyCheckOk", true)
+
+            val req = Request.Builder()
+                .url("https://www.youtube.com/youtubei/v1/player?prettyPrint=false")
+                .header("User-Agent", INNERTUBE_ANDROID_UA)
+                .header("Accept-Language", "hi-IN,hi;q=0.9,en;q=0.8")
+                .post(bodyJson.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
+                .build()
+
+            httpClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return null
+                val raw = resp.body?.string().orEmpty()
+                if (raw.isBlank()) null else JSONObject(raw)
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Innertube player fetch skipped for $videoId: ${e.message}")
+            null
+        }
+    }
+
+    suspend fun fetchYouTubeVideoContext(
+        videoUrl: String,
+        includeTranscript: Boolean = true
+    ): YouTubeVideoContext =
         withContext(Dispatchers.IO) {
             val trimmed = videoUrl.trim()
             val videoId = extractYouTubeVideoId(trimmed)
@@ -405,86 +454,114 @@ object SyncAndVersionEngine {
             var isLiveNow = false
             var isUpcoming = false
             var broadcastDateIst = ""
+            var captionUrl = ""
 
-            // 1. Fetch oEmbed for reliable title + channel name
-            try {
-                val encoded = URLEncoder.encode(watchUrl, "UTF-8")
-                val oembedReq = Request.Builder()
-                    .url("https://www.youtube.com/oembed?url=$encoded&format=json")
-                    .header("User-Agent", DESKTOP_USER_AGENT)
-                    .build()
-                httpClient.newCall(oembedReq).execute().use { resp ->
-                    if (resp.isSuccessful) {
-                        val body = resp.body?.string().orEmpty()
-                        if (body.isNotBlank()) {
-                            val obj = JSONObject(body)
-                            title = obj.optString("title").trim()
-                            author = obj.optString("author_name").trim()
-                        }
+            fun extractFromPlayerJson(playerJson: JSONObject) {
+                val playabilityStatus = playerJson.optJSONObject("playabilityStatus")
+                val statusStr = playabilityStatus?.optString("status").orEmpty()
+                val videoDetails = playerJson.optJSONObject("videoDetails")
+                val microformat = playerJson.optJSONObject("microformat")
+                    ?.optJSONObject("playerMicroformatRenderer")
+                val liveDetails = microformat?.optJSONObject("liveBroadcastDetails")
+
+                if (liveDetails?.optBoolean("isLiveNow", false) == true ||
+                    videoDetails?.optBoolean("isLive", false) == true
+                ) {
+                    isLiveNow = true
+                }
+                if (videoDetails?.optBoolean("isUpcoming", false) == true ||
+                    statusStr == "LIVE_STREAM_OFFLINE"
+                ) {
+                    isUpcoming = true
+                }
+
+                if (title.isBlank()) {
+                    title = videoDetails?.optString("title").orEmpty().trim().take(300)
+                }
+                if (author.isBlank()) {
+                    author = videoDetails?.optString("author").orEmpty().trim()
+                }
+                if (description.isBlank()) {
+                    description = videoDetails?.optString("shortDescription").orEmpty().take(4500)
+                }
+
+                if (broadcastDateIst.isBlank()) {
+                    val startTs = liveDetails?.optString("startTimestamp").orEmpty()
+                    val endTs = liveDetails?.optString("endTimestamp").orEmpty()
+                    val pubDateRaw = microformat?.optString("publishDate").orEmpty()
+                    val uploadDateRaw = microformat?.optString("uploadDate").orEmpty()
+                    val bestDateRaw = listOf(startTs, endTs, pubDateRaw, uploadDateRaw)
+                        .firstOrNull { it.isNotBlank() }
+                    if (!bestDateRaw.isNullOrBlank()) {
+                        broadcastDateIst = parseIsoTimestampToIstDate(bestDateRaw)
                     }
                 }
-            } catch (e: Exception) {
-                Log.w(TAG, "oEmbed lookup failed for $videoId: ${e.message}")
+
+                if (includeTranscript && captionUrl.isBlank()) {
+                    val captionTracks = playerJson.optJSONObject("captions")
+                        ?.optJSONObject("playerCaptionsTracklistRenderer")
+                        ?.optJSONArray("captionTracks")
+                    if (captionTracks != null && captionTracks.length() > 0) {
+                        captionUrl = pickBestCaptionTrackUrl(captionTracks)
+                    }
+                }
             }
 
-            // 2. Fetch Desktop watch page & inspect ONLY ytInitialPlayerResponse for THIS video
-            try {
-                val pageReq = Request.Builder()
-                    .url(watchUrl)
-                    .header("User-Agent", DESKTOP_USER_AGENT)
-                    .header("Accept-Language", "hi-IN,hi;q=0.9,en-US;q=0.8,en;q=0.7")
-                    .header("Cookie", "CONSENT=YES+cb")
-                    .build()
-                val html = httpClient.newCall(pageReq).execute().use { resp ->
-                    if (resp.isSuccessful) resp.body?.string().orEmpty() else ""
+            // 1. Fast Path: Innertube Android player JSON (~15 KB, < 1s)
+            val innertubeJson = fetchInnertubePlayerJson(videoId)
+            if (innertubeJson != null) {
+                extractFromPlayerJson(innertubeJson)
+            }
+
+            // 2. Fallback to Desktop watch page ONLY if metadata or requested captions were missing
+            val needWatchFallback = title.isBlank() ||
+                broadcastDateIst.isBlank() ||
+                (includeTranscript && captionUrl.isBlank())
+            if (needWatchFallback) {
+                try {
+                    val pageReq = Request.Builder()
+                        .url(watchUrl)
+                        .header("User-Agent", DESKTOP_USER_AGENT)
+                        .header("Accept-Language", "hi-IN,hi;q=0.9,en-US;q=0.8,en;q=0.7")
+                        .header("Cookie", "CONSENT=YES+cb")
+                        .build()
+                    val html = httpClient.newCall(pageReq).execute().use { resp ->
+                        if (resp.isSuccessful) resp.body?.string().orEmpty() else ""
+                    }
+                    if (html.isNotBlank()) {
+                        extractPlayerResponseJson(html)?.let { extractFromPlayerJson(it) }
+                    }
+                } catch (e: Exception) {
+                    Log.w(TAG, "Watch page fallback failed for $videoId: ${e.message}")
                 }
+            }
 
-                if (html.isNotBlank()) {
-                    val playerJson = extractPlayerResponseJson(html)
-                    if (playerJson != null) {
-                        val playabilityStatus = playerJson.optJSONObject("playabilityStatus")
-                        val statusStr = playabilityStatus?.optString("status").orEmpty()
-                        val videoDetails = playerJson.optJSONObject("videoDetails")
-                        val microformat = playerJson.optJSONObject("microformat")
-                            ?.optJSONObject("playerMicroformatRenderer")
-                        val liveDetails = microformat?.optJSONObject("liveBroadcastDetails")
+            // 3. Download & clean transcript only when requested
+            if (includeTranscript && captionUrl.isNotBlank()) {
+                transcript = fetchAndCleanCaptionText(captionUrl).take(15000)
+            }
 
-                        isLiveNow = liveDetails?.optBoolean("isLiveNow", false) == true ||
-                            videoDetails?.optBoolean("isLive", false) == true
-                        isUpcoming = videoDetails?.optBoolean("isUpcoming", false) == true ||
-                            statusStr == "LIVE_STREAM_OFFLINE"
-
-                        if (title.isBlank()) {
-                            title = videoDetails?.optString("title").orEmpty().trim().take(300)
-                        }
-                        if (author.isBlank()) {
-                            author = videoDetails?.optString("author").orEmpty().trim()
-                        }
-                        description = videoDetails?.optString("shortDescription").orEmpty().take(4500)
-
-                        val startTs = liveDetails?.optString("startTimestamp").orEmpty()
-                        val endTs = liveDetails?.optString("endTimestamp").orEmpty()
-                        val pubDateRaw = microformat?.optString("publishDate").orEmpty()
-                        val uploadDateRaw = microformat?.optString("uploadDate").orEmpty()
-                        val bestDateRaw = listOf(startTs, endTs, pubDateRaw, uploadDateRaw)
-                            .firstOrNull { it.isNotBlank() }
-                        if (!bestDateRaw.isNullOrBlank()) {
-                            broadcastDateIst = parseIsoTimestampToIstDate(bestDateRaw)
-                        }
-
-                        val captionTracks = playerJson.optJSONObject("captions")
-                            ?.optJSONObject("playerCaptionsTracklistRenderer")
-                            ?.optJSONArray("captionTracks")
-                        if (captionTracks != null && captionTracks.length() > 0) {
-                            val captionUrl = pickBestCaptionTrackUrl(captionTracks)
-                            if (captionUrl.isNotBlank()) {
-                                transcript = fetchAndCleanCaptionText(captionUrl).take(15000)
+            // 4. Lightweight oEmbed fallback only if title is still blank
+            if (title.isBlank()) {
+                try {
+                    val encoded = URLEncoder.encode(watchUrl, "UTF-8")
+                    val oembedReq = Request.Builder()
+                        .url("https://www.youtube.com/oembed?url=$encoded&format=json")
+                        .header("User-Agent", DESKTOP_USER_AGENT)
+                        .build()
+                    httpClient.newCall(oembedReq).execute().use { resp ->
+                        if (resp.isSuccessful) {
+                            val body = resp.body?.string().orEmpty()
+                            if (body.isNotBlank()) {
+                                val obj = JSONObject(body)
+                                title = obj.optString("title").trim()
+                                if (author.isBlank()) author = obj.optString("author_name").trim()
                             }
                         }
                     }
+                } catch (e: Exception) {
+                    Log.w(TAG, "oEmbed lookup failed for $videoId: ${e.message}")
                 }
-            } catch (e: Exception) {
-                Log.w(TAG, "Watch page / caption fetch failed for $videoId: ${e.message}")
             }
 
             if (broadcastDateIst.isBlank() && title.isNotBlank()) {
@@ -528,7 +605,70 @@ object SyncAndVersionEngine {
         }
     }
 
+    internal fun parseJson3Captions(jsonStr: String): String {
+        if (jsonStr.isBlank()) return ""
+        try {
+            val root = JSONObject(jsonStr)
+            val events = root.optJSONArray("events")
+            if (events != null && events.length() > 0) {
+                val sb = StringBuilder()
+                for (i in 0 until events.length()) {
+                    val ev = events.optJSONObject(i) ?: continue
+                    val segs = ev.optJSONArray("segs") ?: continue
+                    for (j in 0 until segs.length()) {
+                        val seg = segs.optJSONObject(j) ?: continue
+                        val utf8 = seg.optString("utf8").replace("\n", " ").trim()
+                        if (utf8.isNotEmpty() && utf8 != "[संगीत]" && utf8 != "[Music]") {
+                            if (sb.isNotEmpty()) sb.append(' ')
+                            sb.append(utf8)
+                        }
+                    }
+                }
+                val parsed = sb.toString().replace(Regex("\\s+"), " ").trim()
+                if (parsed.isNotEmpty()) return parsed
+            }
+        } catch (_: Exception) {
+            // Fall through to resilient utf8 segment scan
+        }
+
+        val segRegex = Regex("\"utf8\"\\s*:\\s*\"((?:\\\\.|[^\"\\\\])*)\"")
+        val parts = segRegex.findAll(jsonStr).mapNotNull { m ->
+            val raw = m.groupValues[1]
+                .replace("\\n", " ")
+                .replace("\\\"", "\"")
+                .replace("\\\\", "\\")
+                .trim()
+            if (raw.isEmpty() || raw == "[संगीत]" || raw == "[Music]") null else raw
+        }.toList()
+        return parts.joinToString(" ").replace(Regex("\\s+"), " ").trim()
+    }
+
     private fun fetchAndCleanCaptionText(captionUrl: String): String {
+        // 1. Try JSON3 format first (most reliable for Hindi auto-captions from Innertube)
+        try {
+            val json3Url = if ("fmt=" in captionUrl) {
+                captionUrl.replace(Regex("fmt=[^&]+"), "fmt=json3")
+            } else {
+                val sep = if ('?' in captionUrl) "&" else "?"
+                "${captionUrl}${sep}fmt=json3"
+            }
+            val req = Request.Builder()
+                .url(json3Url)
+                .header("User-Agent", INNERTUBE_ANDROID_UA)
+                .header("Cookie", "CONSENT=YES+cb")
+                .build()
+            val body = httpClient.newCall(req).execute().use { resp ->
+                if (resp.isSuccessful) resp.body?.string().orEmpty() else ""
+            }
+            val parsedJson3 = parseJson3Captions(body)
+            if (parsedJson3.length >= 80) {
+                return parsedJson3
+            }
+        } catch (_: Exception) {
+            // Fall through to XML captions
+        }
+
+        // 2. Fallback to standard XML timedtext (<text> / <p> / <s>)
         return try {
             val req = Request.Builder()
                 .url(captionUrl)
@@ -754,6 +894,7 @@ object SyncAndVersionEngine {
         var checked = 0
         val matchedDates = mutableSetOf<String>()
         for (candidate in prioritized) {
+            currentCoroutineContext().ensureActive()
             if (checked >= maxWatchChecks) break
 
             val titleDateHint = extractDateFromTitle(candidate.title)
@@ -762,7 +903,7 @@ object SyncAndVersionEngine {
             }
 
             checked++
-            val ctx = fetchYouTubeVideoContext(candidate.videoUrl)
+            val ctx = fetchYouTubeVideoContext(candidate.videoUrl, includeTranscript = false)
             if (ctx.isLiveNow || ctx.isUpcoming) {
                 skipped++
                 continue

@@ -160,6 +160,8 @@ private fun CurrentAffairShell() {
                         aiRevisionState = aiRevisionState,
                         onSelectCategory = viewModel::selectCategory,
                         onSyncCheck = { viewModel.runDailySyncCheck(manual = true) },
+                        onCancelSync = { viewModel.cancelActiveSync(showFeedback = true) },
+                        onOpenSettings = { viewModel.selectTab(BottomNavTab.SETTINGS) },
                         onOpenPasteModal = viewModel::openPasteModal,
                         onExtractYouTubeDirect = { url, dateOverride ->
                             viewModel.extractAndSaveFromYouTubeUrl(url, dateOverride)
