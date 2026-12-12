@@ -37,8 +37,13 @@ class LocalPreferencesStore(private val context: Context) {
     }
 
     val geminiShareUrl: Flow<String> = context.appSettingsDataStore.data.map { prefs ->
-        prefs[keyGeminiShareUrl]?.takeIf { it.isNotBlank() }
-            ?: GeminiShareSyncEngine.DEFAULT_GEMINI_SHARE_URL
+        val saved = prefs[keyGeminiShareUrl]?.trim().orEmpty()
+        when {
+            saved.isBlank() -> GeminiShareSyncEngine.DEFAULT_GEMINI_SHARE_URL
+            saved.equals(GeminiShareSyncEngine.LEGACY_GEMINI_SHARE_URL, ignoreCase = true) ->
+                GeminiShareSyncEngine.DEFAULT_GEMINI_SHARE_URL
+            else -> saved
+        }
     }
 
     suspend fun saveBackgroundTheme(theme: AppBackgroundTheme) {
@@ -47,10 +52,6 @@ class LocalPreferencesStore(private val context: Context) {
 
     suspend fun saveFontSize(fontSize: AppFontSize) {
         context.appSettingsDataStore.edit { it[keyFont] = fontSize.wireValue }
-    }
-
-    suspend fun saveCustomGeminiApiKey(apiKey: String) {
-        context.appSettingsDataStore.edit { it[keyCustomGeminiApiKey] = apiKey.trim() }
     }
 
     suspend fun saveGithubRepo(repo: String) {

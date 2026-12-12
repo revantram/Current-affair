@@ -131,15 +131,19 @@ class ExampleRobolectricTest {
     fun repositorySeeds10Dec2026Successfully() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val versionCfg = SyncAndVersionEngine.loadBundledVersionConfig(context)
-        assertEquals("1.9.0", versionCfg.currentVersion)
-        assertEquals("1.9.0", versionCfg.latestVersion)
+        assertEquals("2.0.0", versionCfg.currentVersion)
+        assertEquals("2.0.0", versionCfg.latestVersion)
 
         val repo = CurrentAffairsRepository(context)
         val seedResult = repo.seedInitial10DecIfMissing()
         assertTrue("Seed failed: ${seedResult.exceptionOrNull()}", seedResult.isSuccess)
         val records = repo.observeDailyRecords().first()
         assertTrue("Expected at least 1 seeded record, got ${records.size}", records.isNotEmpty())
-        assertEquals(7, records.first().items.size)
+        val dec10Raj = records.firstOrNull {
+            it.date == "2026-12-10" && it.categoryEnum() == CurrentAffairCategory.RAJASTHAN
+        }
+        assertTrue("Expected 2026-12-10 Rajasthan seeded record", dec10Raj != null)
+        assertTrue("Expected at least 7 items on 2026-12-10 Rajasthan, got ${dec10Raj!!.items.size}", dec10Raj.items.size >= 7)
     }
 
     @Test

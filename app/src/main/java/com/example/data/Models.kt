@@ -15,22 +15,22 @@ enum class CurrentAffairCategory(
     RAJASTHAN(
         wireValue = "rajasthan",
         labelHi = "राजस्थान करंट अफेयर",
-        sourceHintHi = "स्रोत: @utkarshrajasthanexams (शाम • 7:00 PM सिंक)",
-        sourceUrl = "https://youtube.com/@utkarshrajasthanexams",
-        channelId = "UCxqCowPF4OO0AN17m12Nr0g",
-        channelHandle = "@utkarshrajasthanexams",
+        sourceHintHi = "स्रोत: Google Gemini शेयर चैट (रोज़ शाम 7:00 PM ऑटो-सिंक)",
+        sourceUrl = GeminiShareSyncEngine.DEFAULT_GEMINI_SHARE_URL,
+        channelId = "gemini_share_rajasthan",
+        channelHandle = "Google Gemini चैट",
         syncHourIst = 19,
         syncTimeLabelHi = "शाम 7:00 PM IST"
     ),
     NATIONAL_INTERNATIONAL(
         wireValue = "national_international",
         labelHi = "राष्ट्रीय एवं अंतर्राष्ट्रीय",
-        sourceHintHi = "स्रोत: @utkarshclasses13 (सुबह 6:30 • 8:00 AM सिंक)",
-        sourceUrl = "https://youtube.com/@utkarshclasses13",
-        channelId = "UCLuBF4Xr1-BIpcpFFm7zp7w",
-        channelHandle = "@utkarshclasses13",
-        syncHourIst = 8,
-        syncTimeLabelHi = "सुबह 8:00 AM IST"
+        sourceHintHi = "स्रोत: Google Gemini शेयर चैट (रोज़ शाम 7:00 PM ऑटो-सिंक)",
+        sourceUrl = GeminiShareSyncEngine.DEFAULT_GEMINI_SHARE_URL,
+        channelId = "gemini_share_national",
+        channelHandle = "Google Gemini चैट",
+        syncHourIst = 19,
+        syncTimeLabelHi = "शाम 7:00 PM IST"
     );
 
     companion object {

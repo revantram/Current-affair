@@ -7,6 +7,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -42,7 +44,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.AppBackgroundTheme
@@ -61,6 +62,7 @@ import com.example.ui.theme.OceanTop
 import com.example.ui.theme.OledBlack
 import com.example.ui.theme.SlateBgTop
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(
     backgroundTheme: AppBackgroundTheme,
@@ -70,7 +72,6 @@ fun SettingsScreen(
     lastSyncSummary: SyncCheckSummary?,
     versionConfig: VersionConfig,
     isCheckingUpdate: Boolean,
-    customGeminiApiKey: String,
     githubRepo: String,
     geminiShareUrl: String,
     onSelectBackground: (AppBackgroundTheme) -> Unit,
@@ -78,11 +79,10 @@ fun SettingsScreen(
     onCopyPinnedItem: (PinnedItem) -> Unit,
     onUnpinItem: (String) -> Unit,
     onRecopyHistory: (CopyHistoryEntry) -> Unit,
-    onSyncCheck: () -> Unit,
     onSyncGeminiChat: () -> Unit,
+    onOpenLiveGeminiBrowser: () -> Unit,
     onSaveGeminiShareUrl: (String) -> Unit,
     onOpenGeminiShareUrl: (String) -> Unit,
-    onSaveCustomGeminiApiKey: (String) -> Unit,
     onSaveGithubRepo: (String) -> Unit,
     onCheckUpdate: () -> Unit
 ) {
@@ -90,7 +90,6 @@ fun SettingsScreen(
     val pinnedItems = (pinnedItemsState as? DataUiState.Success)?.data.orEmpty()
     val copyHistory = (copyHistoryState as? DataUiState.Success)?.data.orEmpty()
 
-    var geminiKeyDraft by rememberSaveable(customGeminiApiKey) { mutableStateOf(customGeminiApiKey) }
     var githubRepoDraft by rememberSaveable(githubRepo) { mutableStateOf(githubRepo) }
     var geminiShareUrlDraft by rememberSaveable(geminiShareUrl) { mutableStateOf(geminiShareUrl) }
 
@@ -116,7 +115,86 @@ fun SettingsScreen(
                 )
             }
 
-            // 1. 4 Background Themes
+            // 1. Primary & Only Data Source: Connected Google Gemini Share Chat (7:00 PM IST)
+            item(key = "gemini_share_chat_source") {
+                val shareFieldColors = OutlinedTextFieldDefaults.colors(
+                    focusedTextColor = palette.textPrimary,
+                    unfocusedTextColor = palette.textPrimary,
+                    focusedContainerColor = palette.surfaceElevated,
+                    unfocusedContainerColor = palette.surfaceElevated,
+                    focusedBorderColor = palette.accentNational,
+                    unfocusedBorderColor = palette.borderSubtle,
+                    focusedPlaceholderColor = palette.textMuted,
+                    unfocusedPlaceholderColor = palette.textMuted
+                )
+                SettingsSectionCard(
+                    title = "Google Gemini शेयर चैट (रोज़ शाम 7:00 PM ऑटो-सिंक)",
+                    icon = AppIcons.Link,
+                    iconTint = palette.accentNational
+                ) {
+                    Text(
+                        text = "• यह ऐप केवल आपके जुड़े हुए Google Gemini शेयर चैट लिंक से डेटा लेता है।\n• रोज़ शाम 7:00 बजे राजस्थान और राष्ट्रीय/अंतर्राष्ट्रीय करंट अफेयर के प्रश्न-उत्तर अपने आप अलग-अलग श्रेणियों में कॉपी-तैयार सेव हो जाते हैं।\n• आप Gemini ऐप से सीधे Share → करंट अफेयर करके भी तुरंत इम्पोर्ट कर सकते हैं।",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = palette.textSecondary
+                    )
+                    if (lastSyncSummary != null) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            text = "अंतिम सिंक (${lastSyncSummary.checkedAtIstLabel}): ${lastSyncSummary.statusMessageHi}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = palette.accentPrimary
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(10.dp))
+                    OutlinedTextField(
+                        value = geminiShareUrlDraft,
+                        onValueChange = { geminiShareUrlDraft = it },
+                        placeholder = { Text("https://share.gemini.google/...") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
+                        colors = shareFieldColors,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("settings_gemini_share_url_input")
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        GlassChipButton(
+                            label = "सेव व सिंक करें",
+                            icon = AppIcons.Sync,
+                            highlighted = true,
+                            accentOverride = palette.accentNational,
+                            testTag = "settings_save_gemini_share_button",
+                            onClick = { onSaveGeminiShareUrl(geminiShareUrlDraft) }
+                        )
+                        GlassChipButton(
+                            label = "लाइव इम्पोर्ट",
+                            icon = AppIcons.AutoAwesome,
+                            highlighted = false,
+                            testTag = "settings_live_gemini_import_button",
+                            onClick = onOpenLiveGeminiBrowser
+                        )
+                        GlassChipButton(
+                            label = "अभी सिंक",
+                            highlighted = false,
+                            testTag = "settings_sync_gemini_share_button",
+                            onClick = onSyncGeminiChat
+                        )
+                        if (geminiShareUrl.isNotBlank()) {
+                            GlassChipButton(
+                                label = "चैट खोलें",
+                                highlighted = false,
+                                onClick = { onOpenGeminiShareUrl(geminiShareUrl) }
+                            )
+                        }
+                    }
+                }
+            }
+
+            // 2. 4 Background Themes
             item(key = "background_theme") {
                 SettingsSectionCard(
                     title = "बैकग्राउंड और ग्लास थीम",
@@ -167,7 +245,7 @@ fun SettingsScreen(
                 }
             }
 
-            // 2. 3 Font Sizes
+            // 3. 3 Font Sizes
             item(key = "font_size") {
                 SettingsSectionCard(
                     title = "फ़ॉन्ट साइज़ (पढ़ने के लिए)",
@@ -210,7 +288,7 @@ fun SettingsScreen(
                 }
             }
 
-            // 3. Pinned Collection (महत्वपूर्ण संग्रह — exempt from 5-day auto-delete)
+            // 4. Pinned Collection (महत्वपूर्ण संग्रह — exempt from 5-day auto-delete)
             item(key = "pinned_collection") {
                 SettingsSectionCard(
                     title = "महत्वपूर्ण संग्रह (Pinned — 5-दिन डिलीट से सुरक्षित)",
@@ -219,7 +297,7 @@ fun SettingsScreen(
                 ) {
                     if (pinnedItems.isEmpty()) {
                         Text(
-                            text = "कोई पिन किया हुआ प्रश्न नहीं है। मुख्य मेनू में किसी भी प्रश्न पर '☆ पिन करें' दबाएं।",
+                            text = "कोई पिन किया हुआ प्रश्न नहीं है। मुख्य मेनू में किसी भी प्रश्न पर 'पिन' दबाएं।",
                             style = MaterialTheme.typography.bodySmall,
                             color = palette.textMuted
                         )
@@ -298,7 +376,7 @@ fun SettingsScreen(
                 }
             }
 
-            // 4. 5-Day Copy-Paste History
+            // 5. 5-Day Copy-Paste History
             item(key = "copy_history") {
                 SettingsSectionCard(
                     title = "कॉपी-पेस्ट हिस्ट्री (केवल 5 दिन सुरक्षित)",
@@ -362,163 +440,7 @@ fun SettingsScreen(
                 }
             }
 
-            // 5. Dual-Schedule Auto-Sync Filter Status (8:00 AM + 7:00 PM IST)
-            item(key = "sync_rules") {
-                SettingsSectionCard(
-                    title = "ऑटो-सिंक समय व फ़िल्टर नियम",
-                    icon = AppIcons.Sync,
-                    iconTint = palette.accentPrimary
-                ) {
-                    Text(
-                        text = "• राष्ट्रीय/अंतर्राष्ट्रीय (@utkarshclasses13): सुबह 6:30 AM क्लास → सुबह 8:00 AM IST ऑटो-सिंक\n• राजस्थान (@utkarshrajasthanexams): शाम क्लास → शाम 7:00 PM IST ऑटो-सिंक\n• लाइव स्ट्रीम, अपकमिंग, रविवार व मैराथन क्लास हमेशा स्किप होंगी\n• सख्त तारीख नियम: जिस दिन नियमित क्लास न हो, वह तारीख खाली रहेगी",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = palette.textSecondary
-                    )
-                    if (lastSyncSummary != null) {
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Text(
-                            text = "अंतिम जांच (${lastSyncSummary.checkedAtIstLabel}): ${lastSyncSummary.statusMessageHi}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = palette.accentPrimary
-                        )
-                    }
-                    Spacer(modifier = Modifier.height(10.dp))
-                    GlassChipButton(
-                        label = "अभी सिंक चेक करें",
-                        icon = AppIcons.Sync,
-                        highlighted = false,
-                        testTag = "settings_sync_now_button",
-                        onClick = onSyncCheck
-                    )
-                }
-            }
-
-            // 5.5 Connected Gemini Share Chat Source (7:00 PM Daily Rajasthan + National Sync)
-            item(key = "gemini_share_chat_source") {
-                val shareFieldColors = OutlinedTextFieldDefaults.colors(
-                    focusedTextColor = palette.textPrimary,
-                    unfocusedTextColor = palette.textPrimary,
-                    focusedContainerColor = palette.surfaceElevated,
-                    unfocusedContainerColor = palette.surfaceElevated,
-                    focusedBorderColor = palette.accentNational,
-                    unfocusedBorderColor = palette.borderSubtle,
-                    focusedPlaceholderColor = palette.textMuted,
-                    unfocusedPlaceholderColor = palette.textMuted
-                )
-                SettingsSectionCard(
-                    title = "जुड़ा हुआ Gemini शेयर चैट (शाम 7:00 बजे सिंक)",
-                    icon = AppIcons.Link,
-                    iconTint = palette.accentNational
-                ) {
-                    Text(
-                        text = "यह ऐप सीधे आपके Gemini शेयर चैट लिंक से राजस्थान और राष्ट्रीय करंट अफेयर्स के प्रश्न-उत्तर निकालकर सही तारीख़ व श्रेणी में सेव करता है। आप Gemini ऐप से सीधे Share → करंट अफेयर करके भी आज के उत्तर तुरंत इम्पोर्ट कर सकते हैं।",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = palette.textSecondary
-                    )
-                    Spacer(modifier = Modifier.height(10.dp))
-                    OutlinedTextField(
-                        value = geminiShareUrlDraft,
-                        onValueChange = { geminiShareUrlDraft = it },
-                        placeholder = { Text("https://share.gemini.google/...") },
-                        singleLine = true,
-                        shape = RoundedCornerShape(12.dp),
-                        colors = shareFieldColors,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("settings_gemini_share_url_input")
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        GlassChipButton(
-                            label = "सेव व सिंक करें",
-                            icon = AppIcons.AutoAwesome,
-                            highlighted = true,
-                            accentOverride = palette.accentNational,
-                            testTag = "settings_save_gemini_share_button",
-                            onClick = { onSaveGeminiShareUrl(geminiShareUrlDraft) }
-                        )
-                        GlassChipButton(
-                            label = "अभी लाएं",
-                            icon = AppIcons.Sync,
-                            highlighted = false,
-                            testTag = "settings_sync_gemini_share_button",
-                            onClick = onSyncGeminiChat
-                        )
-                        if (geminiShareUrl.isNotBlank()) {
-                            GlassChipButton(
-                                label = "चैट खोलें",
-                                highlighted = false,
-                                onClick = { onOpenGeminiShareUrl(geminiShareUrl) }
-                            )
-                        }
-                    }
-                }
-            }
-
-            // 6. Optional Gemini API Key Fallback (User-Requested Backup for Direct YouTube Extraction)
-            item(key = "gemini_api_settings") {
-                val fieldColors = OutlinedTextFieldDefaults.colors(
-                    focusedTextColor = palette.textPrimary,
-                    unfocusedTextColor = palette.textPrimary,
-                    focusedContainerColor = palette.surfaceElevated,
-                    unfocusedContainerColor = palette.surfaceElevated,
-                    focusedBorderColor = palette.accentNational,
-                    unfocusedBorderColor = palette.borderSubtle,
-                    focusedPlaceholderColor = palette.textMuted,
-                    unfocusedPlaceholderColor = palette.textMuted
-                )
-                SettingsSectionCard(
-                    title = "Google Gemini इंजन (YouTube → प्रश्न)",
-                    icon = AppIcons.AutoAwesome,
-                    iconTint = palette.accentNational
-                ) {
-                    Text(
-                        text = "डिफ़ॉल्ट रूप से ऐप बिना Key के Firebase AI Logic से चलता है। यदि आप अपना Google AI Studio Gemini API Key जोड़ना चाहें (वैकल्पिक बैकअप), तो नीचे पेस्ट करके सेव करें:",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = palette.textSecondary
-                    )
-                    Spacer(modifier = Modifier.height(10.dp))
-                    OutlinedTextField(
-                        value = geminiKeyDraft,
-                        onValueChange = { geminiKeyDraft = it },
-                        placeholder = { Text("वैकल्पिक Gemini API Key पेस्ट करें...") },
-                        singleLine = true,
-                        visualTransformation = PasswordVisualTransformation(),
-                        shape = RoundedCornerShape(12.dp),
-                        colors = fieldColors,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("settings_gemini_key_input")
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        GlassChipButton(
-                            label = "Key सेव करें",
-                            highlighted = true,
-                            testTag = "settings_save_gemini_key_button",
-                            onClick = { onSaveCustomGeminiApiKey(geminiKeyDraft) }
-                        )
-                        if (customGeminiApiKey.isNotBlank()) {
-                            GlassChipButton(
-                                label = "Key हटाएं",
-                                highlighted = false,
-                                onClick = {
-                                    geminiKeyDraft = ""
-                                    onSaveCustomGeminiApiKey("")
-                                }
-                            )
-                        }
-                    }
-                }
-            }
-
-            // 7. Automatic In-App GitHub Release Update Checker
+            // 6. Automatic In-App GitHub Release Update Checker
             item(key = "app_update") {
                 val fieldColors = OutlinedTextFieldDefaults.colors(
                     focusedTextColor = palette.textPrimary,

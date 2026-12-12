@@ -1,10 +1,21 @@
 package com.example.ui.components
 
+import android.annotation.SuppressLint
+import android.view.View
+import android.view.ViewGroup
+import android.webkit.CookieManager
+import android.webkit.RenderProcessGoneDetail
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -15,6 +26,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -27,50 +39,42 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.data.CurrentAffairCategory
+import com.example.data.GeminiShareSyncEngine
 import com.example.data.VersionConfig
-import com.example.ui.AiFormatState
-import com.example.ui.AiRevisionState
 import com.example.ui.theme.AppIcons
 import com.example.ui.theme.LocalAppPalette
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 @Composable
 fun ManualPasteDialog(
     selectedDate: String,
     selectedCategory: CurrentAffairCategory,
-    initialVideoUrl: String = "",
-    aiFormatState: AiFormatState,
-    onFormatWithGemini: (String) -> Unit,
-    onExtractFromYouTube: (String) -> Unit,
-    onConsumeAiFormatted: () -> Unit,
+    defaultGeminiShareUrl: String,
     onDismiss: () -> Unit,
-    onSave: (videoUrl: String, notesText: String) -> Unit
+    onSave: (sourceUrl: String, notesText: String) -> Unit
 ) {
     val palette = LocalAppPalette.current
-    var videoUrl by rememberSaveable(initialVideoUrl) { mutableStateOf(initialVideoUrl) }
+    var sourceUrl by rememberSaveable(defaultGeminiShareUrl) { mutableStateOf(defaultGeminiShareUrl) }
     var notesText by rememberSaveable { mutableStateOf("") }
-
-    val hasValidYouTubeUrl = com.example.data.SyncAndVersionEngine.isYouTubeUrl(videoUrl)
-    val shouldExtractFromVideo = notesText.isBlank() && hasValidYouTubeUrl
-
-    LaunchedEffect(aiFormatState) {
-        if (aiFormatState is AiFormatState.Success) {
-            notesText = aiFormatState.formattedText
-            onConsumeAiFormatted()
-        }
-    }
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -97,13 +101,13 @@ fun ManualPasteDialog(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "तारीख $selectedDate में क्लास जोड़ें",
+                            text = "Gemini प्रश्न-उत्तर पेस्ट करें ($selectedDate)",
                             style = MaterialTheme.typography.titleMedium,
                             color = palette.textPrimary,
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = selectedCategory.labelHi,
+                            text = "राजस्थान व राष्ट्रीय प्रश्न अपने आप अलग-अलग श्रेणियों में सेव हो जाएंगे",
                             style = MaterialTheme.typography.labelSmall,
                             color = if (selectedCategory == CurrentAffairCategory.RAJASTHAN) {
                                 palette.accentRajasthan
@@ -133,9 +137,9 @@ fun ManualPasteDialog(
                 )
 
                 OutlinedTextField(
-                    value = videoUrl,
-                    onValueChange = { videoUrl = it },
-                    placeholder = { Text("YouTube क्लास लिंक पेस्ट करें...") },
+                    value = sourceUrl,
+                    onValueChange = { sourceUrl = it },
+                    placeholder = { Text("https://share.gemini.google/...") },
                     singleLine = true,
                     shape = RoundedCornerShape(14.dp),
                     colors = fieldColors,
@@ -148,89 +152,16 @@ fun ManualPasteDialog(
                     value = notesText,
                     onValueChange = { notesText = it },
                     placeholder = {
-                        Text("1. संक्षिप्त शीर्षक\nप्रश्न: ...\nउत्तर: ...\nविवरण: ...\n\n(या केवल ऊपर YouTube लिंक पेस्ट करके नीचे Gemini बटन दबाएं)")
+                        Text("Google Gemini से कॉपी किए गए राजस्थान और राष्ट्रीय करंट अफेयर के प्रश्न-उत्तर यहाँ पेस्ट करें...")
                     },
-                    minLines = 6,
-                    maxLines = 10,
+                    minLines = 7,
+                    maxLines = 12,
                     shape = RoundedCornerShape(14.dp),
                     colors = fieldColors,
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("paste_notes_input")
                 )
-
-                // Gemini 4-Line Smart Formatter & YouTube Video Extractor
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = palette.accentNational.copy(alpha = 0.12f),
-                    border = BorderStroke(1.dp, palette.accentNational.copy(alpha = 0.35f)),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text(
-                            text = if (shouldExtractFromVideo) {
-                                "YouTube वीडियो से सीधे 4-लाइन प्रश्न निकालें"
-                            } else {
-                                "कच्चे नोट्स को 4-लाइन में बदलें"
-                            },
-                            style = MaterialTheme.typography.labelMedium,
-                            color = palette.textSecondary,
-                            modifier = Modifier.weight(1f)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Button(
-                            onClick = {
-                                if (shouldExtractFromVideo) {
-                                    onExtractFromYouTube(videoUrl)
-                                } else {
-                                    onFormatWithGemini(notesText)
-                                }
-                            },
-                            enabled = aiFormatState !is AiFormatState.Loading &&
-                                (notesText.isNotBlank() || hasValidYouTubeUrl),
-                            shape = RoundedCornerShape(12.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = palette.accentNational,
-                                contentColor = MaterialTheme.colorScheme.onTertiary
-                            ),
-                            modifier = Modifier.testTag("gemini_format_notes_button")
-                        ) {
-                            if (aiFormatState is AiFormatState.Loading) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(16.dp),
-                                    strokeWidth = 2.dp,
-                                    color = MaterialTheme.colorScheme.onTertiary
-                                )
-                            } else {
-                                Icon(
-                                    imageVector = AppIcons.AutoAwesome,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    text = if (shouldExtractFromVideo) "लिंक से निकालें" else "Gemini 4-लाइन",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
-                        }
-                    }
-                }
-
-                if (aiFormatState is AiFormatState.Error) {
-                    Text(
-                        text = aiFormatState.message,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error
-                    )
-                }
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -245,7 +176,7 @@ fun ManualPasteDialog(
                     }
                     Spacer(modifier = Modifier.width(8.dp))
                     Button(
-                        onClick = { onSave(videoUrl, notesText) },
+                        onClick = { onSave(sourceUrl, notesText) },
                         shape = RoundedCornerShape(14.dp),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = palette.accentPrimary,
@@ -254,9 +185,239 @@ fun ManualPasteDialog(
                         modifier = Modifier.testTag("paste_save_button")
                     ) {
                         Text(
-                            text = "कॉपी और सेव करें",
+                            text = "सेव व कॉपी-तैयार बनाएं",
                             fontWeight = FontWeight.Bold
                         )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * In-app interactive Google Gemini Share Chat importer.
+ * Loads the connected Gemini share link directly with persistent cookies and lets the user
+ * extract all Rajasthan & National Current Affairs Q&As into copyable cards in 1 tap.
+ */
+@SuppressLint("SetJavaScriptEnabled")
+@Composable
+fun GeminiLiveImportDialog(
+    shareUrl: String,
+    onImportExtractedText: (rawText: String, sourceUrl: String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val palette = LocalAppPalette.current
+    val scope = rememberCoroutineScope()
+    var webViewRef by remember { mutableStateOf<WebView?>(null) }
+    var isLoadingPage by remember { mutableStateOf(true) }
+    var detectedQaReady by remember { mutableStateOf(false) }
+    var detectedCharCount by remember { mutableStateOf(0) }
+    var isImporting by remember { mutableStateOf(false) }
+
+    // Poll rendered DOM text every 1.8s so the user sees instantly when Q&As are ready
+    LaunchedEffect(webViewRef) {
+        while (true) {
+            delay(1800L)
+            val wv = webViewRef ?: continue
+            val raw = GeminiShareSyncEngine.evalGeminiDomText(wv)
+            val cleaned = GeminiShareSyncEngine.stripGeminiChromeLines(raw)
+            detectedCharCount = cleaned.length
+            detectedQaReady = GeminiShareSyncEngine.hasMeaningfulCurrentAffairsText(cleaned)
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            runCatching {
+                webViewRef?.stopLoading()
+                webViewRef?.destroy()
+                webViewRef = null
+            }
+        }
+    }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .fillMaxHeight(0.92f)
+                .padding(horizontal = 10.dp, vertical = 14.dp),
+            shape = RoundedCornerShape(24.dp),
+            color = palette.surfaceCard.copy(alpha = 1f),
+            border = BorderStroke(1.dp, palette.borderSubtle)
+        ) {
+            Column(modifier = Modifier.fillMaxSize()) {
+                // Header
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Google Gemini चैट लाइव इम्पोर्ट",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = palette.textPrimary,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = when {
+                                detectedQaReady -> "प्रश्न-उत्तर मिल गए — नीचे इम्पोर्ट बटन दबाएं"
+                                isLoadingPage -> "Gemini चैट लोड हो रहा है..."
+                                else -> "यदि लॉगिन/अनुमति दिखे तो पूरी करें, फिर इम्पोर्ट दबाएं"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (detectedQaReady) palette.answerGreen else palette.textSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    IconButton(
+                        onClick = {
+                            isLoadingPage = true
+                            webViewRef?.reload()
+                        }
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Refresh,
+                            contentDescription = "रीलोड करें",
+                            tint = palette.textPrimary
+                        )
+                    }
+                    IconButton(onClick = onDismiss) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "बंद करें",
+                            tint = palette.textMuted
+                        )
+                    }
+                }
+
+                // Live WebView rendering the connected Gemini Share chat
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                ) {
+                    AndroidView(
+                        modifier = Modifier.fillMaxSize(),
+                        factory = { ctx ->
+                            WebView(ctx).apply {
+                                layoutParams = ViewGroup.LayoutParams(
+                                    ViewGroup.LayoutParams.MATCH_PARENT,
+                                    ViewGroup.LayoutParams.MATCH_PARENT
+                                )
+                                setLayerType(View.LAYER_TYPE_SOFTWARE, null)
+                                runCatching {
+                                    CookieManager.getInstance().setAcceptCookie(true)
+                                    CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+                                }
+                                settings.apply {
+                                    javaScriptEnabled = true
+                                    domStorageEnabled = true
+                                    cacheMode = WebSettings.LOAD_DEFAULT
+                                    userAgentString =
+                                        "Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+                                }
+                                webViewClient = object : WebViewClient() {
+                                    override fun onPageFinished(view: WebView?, url: String?) {
+                                        isLoadingPage = false
+                                    }
+
+                                    override fun onRenderProcessGone(
+                                        view: WebView?,
+                                        detail: RenderProcessGoneDetail?
+                                    ): Boolean {
+                                        runCatching { view?.destroy() }
+                                        webViewRef = null
+                                        return true
+                                    }
+                                }
+                                webViewRef = this
+                                loadUrl(shareUrl)
+                            }
+                        }
+                    )
+
+                    if (isLoadingPage) {
+                        CircularProgressIndicator(
+                            color = palette.accentPrimary,
+                            modifier = Modifier.align(Alignment.Center)
+                        )
+                    }
+                }
+
+                // Bottom 1-tap Import CTA
+                Surface(
+                    color = palette.surfaceElevated,
+                    border = BorderStroke(1.dp, palette.borderSubtle),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Button(
+                            onClick = {
+                                val wv = webViewRef ?: return@Button
+                                isImporting = true
+                                scope.launch {
+                                    val raw = GeminiShareSyncEngine.evalGeminiDomText(wv)
+                                    isImporting = false
+                                    onImportExtractedText(raw, shareUrl)
+                                }
+                            },
+                            enabled = !isImporting,
+                            shape = RoundedCornerShape(14.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (detectedQaReady) palette.answerGreen else palette.accentPrimary,
+                                contentColor = MaterialTheme.colorScheme.onPrimary
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("live_gemini_import_button")
+                        ) {
+                            if (isImporting) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(18.dp),
+                                    strokeWidth = 2.dp,
+                                    color = MaterialTheme.colorScheme.onPrimary
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = "प्रश्न निकाले जा रहे हैं...",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = AppIcons.AutoAwesome,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = if (detectedQaReady) {
+                                        "इस चैट से सभी प्रश्न इम्पोर्ट करें ✓"
+                                    } else {
+                                        "इस पेज से प्रश्न इम्पोर्ट करें (${detectedCharCount} अक्षर)"
+                                    },
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -366,116 +527,6 @@ fun CleanUpdateDialog(
                         color = palette.textMuted
                     )
                 }
-            }
-        }
-    }
-}
-
-@Composable
-fun AiRevisionCard(
-    state: AiRevisionState,
-    onCopySummary: (String) -> Unit,
-    onDismiss: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    if (state is AiRevisionState.Idle) return
-    val palette = LocalAppPalette.current
-
-    Surface(
-        modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(20.dp),
-        color = palette.surfaceCard,
-        border = BorderStroke(1.dp, palette.accentNational.copy(alpha = 0.45f))
-    ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Icon(
-                        imageVector = AppIcons.AutoAwesome,
-                        contentDescription = null,
-                        tint = palette.accentNational,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Text(
-                        text = "Gemini त्वरित रिविजन कैप्सूल",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = palette.accentNational,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (state is AiRevisionState.Success) {
-                        IconButton(onClick = { onCopySummary(state.text) }) {
-                            Icon(
-                                imageVector = AppIcons.ContentCopy,
-                                contentDescription = "रिविजन कॉपी करें",
-                                tint = palette.textSecondary,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                    }
-                    IconButton(onClick = onDismiss) {
-                        Icon(
-                            imageVector = Icons.Rounded.Close,
-                            contentDescription = "बंद करें",
-                            tint = palette.textMuted,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                }
-            }
-
-            when (state) {
-                is AiRevisionState.Loading -> {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        modifier = Modifier.padding(vertical = 8.dp)
-                    ) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(18.dp),
-                            strokeWidth = 2.dp,
-                            color = palette.accentNational
-                        )
-                        Text(
-                            text = "Gemini आपके नोट्स का त्वरित रिविजन तैयार कर रहा है...",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = palette.textSecondary
-                        )
-                    }
-                }
-                is AiRevisionState.Streaming -> {
-                    Text(
-                        text = state.text,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = palette.textPrimary
-                    )
-                }
-                is AiRevisionState.Success -> {
-                    Text(
-                        text = state.text,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = palette.textPrimary
-                    )
-                }
-                is AiRevisionState.Error -> {
-                    Text(
-                        text = state.message,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error
-                    )
-                }
-                is AiRevisionState.Idle -> Unit
             }
         }
     }

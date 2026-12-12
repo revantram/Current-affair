@@ -5,6 +5,7 @@ import android.content.Context
 import android.os.Build
 import android.util.Log
 import android.view.View
+import android.webkit.CookieManager
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
@@ -18,9 +19,12 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import okhttp3.FormBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
+import org.json.JSONObject
+import java.net.URLEncoder
 import java.util.Calendar
 import java.util.TimeZone
 import java.util.concurrent.TimeUnit
@@ -34,27 +38,45 @@ data class ParsedGeminiBatch(
     val items: List<QaItem>
 )
 
+sealed interface GeminiFetchResult {
+    data class Success(val rawText: String, val resolvedUrl: String) : GeminiFetchResult
+    data class NeedsInteractiveBrowser(val url: String, val reasonHi: String) : GeminiFetchResult
+    data class Failure(val reasonHi: String) : GeminiFetchResult
+}
+
 /**
- * Loads a public Google Gemini Share conversation link (`https://share.gemini.google/...` or
- * `https://gemini.google.com/share/...`) using Android's built-in WebView so the SPA renders
- * completely, then extracts and splits Rajasthan & National/International Hindi Q&As into
- * clean 4-line records ready for 1-tap copy inside the app.
+ * Single-source Google Gemini Share Chat sync engine (`https://share.gemini.google/mQgNBiz3fsjG`).
+ *
+ * Extraction layers:
+ * 1) Fast OkHttp fetch that decodes Google's `AF_initDataCallback` / WIZ embedded JSON strings
+ *    and SSR HTML text directly (zero WebView overhead).
+ * 2) Properly sized (`1080x2400`) software-rendered WebView with persistent cookies and
+ *    `onRenderProcessGone` crash protection so Angular/WIZ SPA conversation nodes hydrate reliably.
+ * 3) Shared DOM extraction script also reused by the in-app interactive Gemini Chat import sheet.
  */
 object GeminiShareSyncEngine {
 
-    const val DEFAULT_GEMINI_SHARE_URL = "https://share.gemini.google/ssF5SxSPJXSj"
+    const val DEFAULT_GEMINI_SHARE_URL = "https://share.gemini.google/mQgNBiz3fsjG"
+    const val LEGACY_GEMINI_SHARE_URL = "https://share.gemini.google/ssF5SxSPJXSj"
+
+    private const val MOBILE_CHROME_UA =
+        "Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
 
     private val GEMINI_SHARE_URL_REGEX = Regex(
-        pattern = "https?://(?:share\\.gemini\\.google/[A-Za-z0-9_\\-]+|gemini\\.google\\.com/share/[A-Za-z0-9_\\-]+)",
+        pattern = "https?://(?:share\\.gemini\\.google/[A-Za-z0-9_\\-]+|gemini\\.google\\.com/share/[A-Za-z0-9_\\-]+|g\\.co/gemini/share/[A-Za-z0-9_\\-]+)",
         option = RegexOption.IGNORE_CASE
     )
 
     private val GEMINI_CHROME_LINES = setOf(
         "gemini",
+        "google gemini",
         "sign in",
         "साइन इन करें",
+        "साइन इन",
         "try gemini",
         "ask gemini",
+        "open in gemini",
+        "gemini में खोलें",
         "published using google gemini",
         "created with gemini",
         "opens in a new window",
@@ -62,10 +84,14 @@ object GeminiShareSyncEngine {
         "hide thinking",
         "about gemini",
         "privacy",
+        "गोपनीयता",
         "terms",
+        "नियम",
         "google terms",
         "copy",
+        "कॉपी करें",
         "share",
+        "शेयर करें",
         "more",
         "export to docs",
         "draft in gmail",
@@ -74,16 +100,32 @@ object GeminiShareSyncEngine {
         "good response",
         "bad response",
         "skip to main content",
-        "something went wrong"
+        "something went wrong",
+        "menu",
+        "new chat",
+        "chat with gemini"
+    )
+
+    private val GEMINI_LANDING_NOISE_MARKERS = listOf(
+        "gstatic.com/lamda/images/landing",
+        "∞",
+        "∰",
+        "माफ़ी के लिए मैसेज",
+        "हिप-हॉप संगीत",
+        "उत्तर भारत घूमने",
+        "हर साल 20 किताबें",
+        "यह जगह इंडिया गेट",
+        "नौकरी के लिए आवेदन",
+        "फूलों की सजावट"
     )
 
     private val RAJASTHAN_SECTION_REGEX = Regex(
-        pattern = "(?:राजस्थान\\s*(?:करंट|समसामयिक|विशेष|समाचार|के\\s*प्रमुख)|rajasthan\\s*(?:current|special|news))",
+        pattern = "(?:राजस्थान\\s*(?:करंट|करेंट|समसामयिक|विशेष|समाचार|के\\s*प्रमुख|जीके|सामान्य\\s*ज्ञान)|rajasthan\\s*(?:current|special|news|gk))",
         option = RegexOption.IGNORE_CASE
     )
 
     private val NATIONAL_SECTION_REGEX = Regex(
-        pattern = "(?:राष्ट्रीय\\s*(?:एवं|और|व|/|-)\\s*(?:अंतर्राष्ट्रीय|अन्तर्राष्ट्रीय)|राष्ट्रीय\\s*(?:करंट|समसामयिक)|अंतर्राष्ट्रीय\\s*(?:करंट|समसामयिक)|भारत\\s*(?:एवं|और)\\s*विश्व|national\\s*(?:&|and|/)\\s*international|national\\s*current)",
+        pattern = "(?:राष्ट्रीय\\s*(?:एवं|और|व|/|-)\\s*(?:अंतर्राष्ट्रीय|अन्तर्राष्ट्रीय|अंतरराष्ट्रीय)|राष्ट्रीय\\s*(?:करंट|करेंट|समसामयिक|समाचार)|(?:अंतर्राष्ट्रीय|अन्तर्राष्ट्रीय|अंतरराष्ट्रीय)\\s*(?:करंट|करेंट|समसामयिक)|भारत\\s*(?:एवं|और)\\s*विश्व|देश\\s*(?:एवं|और)\\s*दुनिया|national\\s*(?:&|and|/)\\s*international|national\\s*current|international\\s*current)",
         option = RegexOption.IGNORE_CASE
     )
 
@@ -91,11 +133,59 @@ object GeminiShareSyncEngine {
         "राजस्थान", "जयपुर", "जोधपुर", "उदयपुर", "बीकानेर", "कोटा", "अजमेर", "भरतपुर",
         "अलवर", "सीकर", "झुंझुनूं", "बाड़मेर", "जैसलमेर", "पाली", "नागौर", "भीलवाड़ा",
         "चित्तौड़गढ़", "बांसवाड़ा", "डूंगरपुर", "श्रीगंगानगर", "हनुमानगढ़", "चूरू", "दौसा",
-        "भजनलाल", "rpsc", "ras", "मेवाड़", "मारवाड़", "हाड़ौती", "शेखावाटी", "थार",
-        "राजस्थानी", "प्रवासी राजस्थानी", "rajasthan", "jaipur", "jodhpur", "udaipur"
+        "टोंक", "बूंदी", "झालावाड़", "बारां", "सिरोही", "जालोर", "प्रतापगढ़", "राजसमंद",
+        "सवाई माधोपुर", "करौली", "धौलपुर", "भजनलाल", "हरिभाऊ बागड़े", "rpsc", "ras",
+        "मेवाड़", "मारवाड़", "हाड़ौती", "शेखावाटी", "थार", "राजस्थानी", "प्रवासी राजस्थानी",
+        "राजस्थान सरकार", "rajasthan", "jaipur", "jodhpur", "udaipur", "bikaner", "kota"
     )
 
     private val DEVANAGARI_REGEX = Regex("[\\u0900-\\u097F]")
+
+    /**
+     * JS snippet evaluated both in the offscreen WebView and the interactive in-app WebView dialog
+     * to read rendered Gemini response containers cleanly (and auto-expand collapsed sections).
+     */
+    val GEMINI_DOM_EXTRACTION_JS: String = """
+        (function() {
+          try {
+            var expandBtns = document.querySelectorAll('button');
+            for (var i = 0; i < expandBtns.length; i++) {
+              var lbl = (expandBtns[i].innerText || expandBtns[i].getAttribute('aria-label') || '').toLowerCase();
+              if (lbl.indexOf('accept all') !== -1 || lbl.indexOf('i agree') !== -1 || lbl === 'show more' || lbl === 'और दिखाएं') {
+                try { expandBtns[i].click(); } catch (e) {}
+              }
+            }
+            var selectors = [
+              'message-content',
+              '.model-response-text',
+              '.markdown',
+              'model-response',
+              '[data-message-author-role="model"]',
+              'share-viewer',
+              'main',
+              'article'
+            ];
+            var collected = [];
+            var seen = {};
+            for (var s = 0; s < selectors.length; s++) {
+              var nodes = document.querySelectorAll(selectors[s]);
+              for (var n = 0; n < nodes.length; n++) {
+                var txt = (nodes[n].innerText || '').trim();
+                if (txt.length >= 60 && !seen[txt]) {
+                  seen[txt] = true;
+                  collected.push(txt);
+                }
+              }
+              if (collected.length > 0 && collected.join('\n\n').length >= 250) {
+                return collected.join('\n\n');
+              }
+            }
+            return (document.body && document.body.innerText) ? document.body.innerText : '';
+          } catch (e) {
+            return (document.body && document.body.innerText) ? document.body.innerText : '';
+          }
+        })();
+    """.trimIndent()
 
     fun extractGeminiShareUrl(text: String): String? {
         return GEMINI_SHARE_URL_REGEX.find(text.trim())?.value
@@ -105,191 +195,567 @@ object GeminiShareSyncEngine {
         return extractGeminiShareUrl(url) != null
     }
 
+    fun isRunningOnEmulator(): Boolean {
+        val fp = Build.FINGERPRINT.lowercase()
+        val model = Build.MODEL.lowercase()
+        val hardware = Build.HARDWARE.lowercase()
+        val product = Build.PRODUCT.lowercase()
+        return fp.contains("generic") ||
+            fp.contains("emulator") ||
+            fp.contains("robolectric") ||
+            model.contains("emulator") ||
+            model.contains("android sdk built for") ||
+            hardware.contains("ranchu") ||
+            hardware.contains("goldfish") ||
+            product.contains("sdk_gphone") ||
+            product.contains("emulator")
+    }
+
     private val shareHttpClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
             .followRedirects(true)
             .followSslRedirects(true)
-            .connectTimeout(8, TimeUnit.SECONDS)
-            .readTimeout(10, TimeUnit.SECONDS)
-            .callTimeout(12, TimeUnit.SECONDS)
+            .connectTimeout(10, TimeUnit.SECONDS)
+            .readTimeout(14, TimeUnit.SECONDS)
+            .callTimeout(18, TimeUnit.SECONDS)
             .build()
     }
 
-    private suspend fun fetchShareTextViaOkHttp(cleanUrl: String): String = withContext(Dispatchers.IO) {
-        try {
-            val req = Request.Builder()
-                .url(cleanUrl)
-                .header(
-                    "User-Agent",
-                    "Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
-                )
-                .header("Accept-Language", "hi-IN,hi;q=0.9,en;q=0.8")
-                .build()
-            shareHttpClient.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) return@withContext ""
-                val html = resp.body?.string().orEmpty()
-                if (html.isBlank()) return@withContext ""
-                // Extract any Devanagari / Q&A blocks embedded in SSR HTML or AF_initDataCallback strings
-                val unescaped = html
-                    .replace("\\n", "\n")
-                    .replace("\\u003c", "<")
-                    .replace("\\u003e", ">")
-                    .replace("\\\"", "\"")
-                val strippedTags = unescaped
-                    .replace(Regex("<script[^>]*>.*?</script>", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE)), "\n")
-                    .replace(Regex("<style[^>]*>.*?</style>", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE)), "\n")
-                    .replace(Regex("<[^>]+>"), "\n")
-                val cleaned = stripGeminiChromeLines(strippedTags)
-                if (hasMeaningfulCurrentAffairsText(cleaned)) cleaned else ""
+    /**
+     * Extracts Devanagari Current Affairs text embedded inside Google WIZ / `AF_initDataCallback`
+     * `<script>` blocks as well as rendered HTML body text using a linear O(N) scanner
+     * (zero regex backtracking / zero StackOverflowError even on multi-megabyte HTML).
+     */
+    internal fun extractTextFromGeminiHtml(html: String): String {
+        if (html.isBlank()) return ""
+
+        val scriptFragments = mutableListOf<String>()
+        val seen = mutableSetOf<String>()
+        val lowerHtml = html.lowercase()
+
+        // 1. Linear scan through all <script>...</script> blocks for JSON string literals
+        var searchPos = 0
+        while (searchPos < html.length) {
+            val scriptOpen = lowerHtml.indexOf("<script", searchPos)
+            if (scriptOpen < 0) break
+            val contentStart = html.indexOf('>', scriptOpen)
+            if (contentStart < 0) break
+            val scriptClose = lowerHtml.indexOf("</script>", contentStart + 1)
+            if (scriptClose < 0) break
+            searchPos = scriptClose + 9
+
+            val scriptBody = html.substring(contentStart + 1, scriptClose)
+            if (!containsDevanagariOrUnicodeEscape(scriptBody) &&
+                !scriptBody.contains("AF_initDataCallback")
+            ) {
+                continue
             }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Log.w(TAG, "OkHttp pre-fetch for Gemini Share URL failed: ${e.message}")
-            ""
+
+            scanJsonStringLiterals(scriptBody) { rawLit ->
+                if (rawLit.length < 35) return@scanJsonStringLiterals
+                if (!containsDevanagariOrUnicodeEscape(rawLit)) return@scanJsonStringLiterals
+
+                val decoded = unescapeJsonLiteral(rawLit)
+                if (decoded.length < 35) return@scanJsonStringLiterals
+                if (!DEVANAGARI_REGEX.containsMatchIn(decoded)) return@scanJsonStringLiterals
+                if (decoded.startsWith("http://") || decoded.startsWith("https://") || decoded.startsWith("function(")) {
+                    return@scanJsonStringLiterals
+                }
+                if (isGeminiLandingBoilerplate(decoded)) {
+                    return@scanJsonStringLiterals
+                }
+
+                val cleaned = stripGeminiChromeLines(stripHtmlTagsLinear(decoded))
+                if (cleaned.length >= 35 && cleaned !in seen) {
+                    val lower = cleaned.lowercase()
+                    if ("कुकीज़" in lower && "गोपनीयता" in lower && cleaned.length < 400) {
+                        return@scanJsonStringLiterals
+                    }
+                    seen.add(cleaned)
+                    scriptFragments.add(cleaned)
+                }
+            }
+        }
+
+        if (scriptFragments.isNotEmpty()) {
+            val merged = scriptFragments.joinToString("\n\n")
+            if (hasMeaningfulCurrentAffairsText(merged)) {
+                return merged
+            }
+        }
+
+        // 2. Fallback: extract non-script visible HTML text without recursive regexes
+        val withoutScripts = removeBlocksLinear(html, "<script", "</script>")
+        val withoutStyles = removeBlocksLinear(withoutScripts, "<style", "</style>")
+        val bodyText = stripHtmlTagsLinear(withoutStyles)
+            .replace("&nbsp;", " ")
+            .replace("&amp;", "&")
+            .replace("&quot;", "\"")
+            .replace("&#39;", "'")
+            .replace("&lt;", "<")
+            .replace("&gt;", ">")
+        val cleanedBody = stripGeminiChromeLines(bodyText)
+        if (hasMeaningfulCurrentAffairsText(cleanedBody)) {
+            return cleanedBody
+        }
+
+        return ""
+    }
+
+    private fun containsDevanagariOrUnicodeEscape(text: String): Boolean {
+        for (i in text.indices) {
+            val ch = text[i]
+            if (ch in '\u0900'..'\u097F') return true
+            if (ch == '\\' && i + 4 < text.length &&
+                (text[i + 1] == 'u' || text[i + 1] == 'U') &&
+                text[i + 2] == '0' &&
+                text[i + 3] == '9'
+            ) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private inline fun scanJsonStringLiterals(text: String, onLiteral: (String) -> Unit) {
+        var i = 0
+        val len = text.length
+        while (i < len) {
+            if (text[i] == '"') {
+                val start = i + 1
+                var j = start
+                var escaped = false
+                while (j < len) {
+                    val c = text[j]
+                    if (escaped) {
+                        escaped = false
+                    } else if (c == '\\') {
+                        escaped = true
+                    } else if (c == '"') {
+                        break
+                    }
+                    j++
+                }
+                if (j < len && j - start >= 35) {
+                    onLiteral(text.substring(start, j))
+                }
+                i = j + 1
+            } else {
+                i++
+            }
         }
     }
 
+    private fun removeBlocksLinear(html: String, openTag: String, closeTag: String): String {
+        val lower = html.lowercase()
+        val sb = StringBuilder(html.length)
+        var pos = 0
+        while (pos < html.length) {
+            val openIdx = lower.indexOf(openTag, pos)
+            if (openIdx < 0) {
+                sb.append(html, pos, html.length)
+                break
+            }
+            sb.append(html, pos, openIdx)
+            val closeIdx = lower.indexOf(closeTag, openIdx + openTag.length)
+            if (closeIdx < 0) break
+            sb.append('\n')
+            pos = closeIdx + closeTag.length
+        }
+        return sb.toString()
+    }
+
+    private fun stripHtmlTagsLinear(input: String): String {
+        val sb = StringBuilder(input.length)
+        var inTag = false
+        var i = 0
+        while (i < input.length) {
+            val c = input[i]
+            if (c == '<') {
+                inTag = true
+                // Preserve line breaks for block-closing tags or <br>
+                val look = input.substring(i, (i + 6).coerceAtMost(input.length)).lowercase()
+                if (look.startsWith("<br") || look.startsWith("</p") || look.startsWith("</div") ||
+                    look.startsWith("</li") || look.startsWith("</h") || look.startsWith("</tr")
+                ) {
+                    sb.append('\n')
+                }
+            } else if (c == '>') {
+                inTag = false
+            } else if (!inTag) {
+                sb.append(c)
+            }
+            i++
+        }
+        return sb.toString()
+    }
+
+    internal fun unescapeJsonLiteral(raw: String): String {
+        return try {
+            JSONObject("{\"s\":\"$raw\"}").getString("s")
+        } catch (_: Exception) {
+            val sb = StringBuilder(raw.length)
+            var i = 0
+            while (i < raw.length) {
+                val c = raw[i]
+                if (c == '\\' && i + 1 < raw.length) {
+                    when (val next = raw[i + 1]) {
+                        'n' -> { sb.append('\n'); i += 2 }
+                        'r' -> { sb.append('\n'); i += 2 }
+                        't' -> { sb.append(' '); i += 2 }
+                        '"' -> { sb.append('"'); i += 2 }
+                        '\\' -> { sb.append('\\'); i += 2 }
+                        '/' -> { sb.append('/'); i += 2 }
+                        'u' -> {
+                            if (i + 5 < raw.length) {
+                                val hex = raw.substring(i + 2, i + 6)
+                                val code = hex.toIntOrNull(16)
+                                if (code != null) {
+                                    sb.append(code.toChar())
+                                    i += 6
+                                } else {
+                                    sb.append(c)
+                                    i++
+                                }
+                            } else {
+                                sb.append(c)
+                                i++
+                            }
+                        }
+                        else -> { sb.append(next); i += 2 }
+                    }
+                } else {
+                    sb.append(c)
+                    i++
+                }
+            }
+            sb.toString()
+        }
+    }
+
+    private fun isGeminiLandingBoilerplate(text: String): Boolean {
+        return GEMINI_LANDING_NOISE_MARKERS.any { text.contains(it, ignoreCase = true) }
+    }
+
     /**
-     * Loads a public Gemini Share URL:
-     * 1) First tries lightweight OkHttp (zero Chromium renderer overhead / crash risk).
-     * 2) On explicit user tap (`allowWebViewFallback = true`), renders in an offscreen software-layer
-     *    WebView with `onRenderProcessGone` crash protection so SPA content hydrates safely.
+     * Parses the public Gemini Share `batchexecute` (`ujx1Bf`) RPC response linearly
+     * (zero recursive regexes, safe on 3+ MB responses) and returns all assistant response turns
+     * in chronological order (oldest -> newest).
      */
-    @SuppressLint("SetJavaScriptEnabled")
-    suspend fun extractTextFromGeminiShareUrl(
-        context: Context,
-        shareUrl: String,
-        timeoutMs: Long = 16_000L,
-        allowWebViewFallback: Boolean = true
+    internal fun extractAssistantTurnsFromBatchExecute(rpcBody: String): List<String> {
+        if (rpcBody.isBlank()) return emptyList()
+        val marker = "\"ujx1Bf\",\""
+        val markerIdx = rpcBody.indexOf(marker)
+        if (markerIdx < 0) return emptyList()
+
+        val start = markerIdx + marker.length
+        var i = start
+        var escaped = false
+        while (i < rpcBody.length) {
+            val c = rpcBody[i]
+            if (escaped) {
+                escaped = false
+            } else if (c == '\\') {
+                escaped = true
+            } else if (c == '"') {
+                break
+            }
+            i++
+        }
+        if (i <= start || i >= rpcBody.length) return emptyList()
+
+        val innerJson = unescapeJsonLiteral(rpcBody.substring(start, i))
+        if (innerJson.isBlank()) return emptyList()
+
+        val turns = mutableListOf<String>()
+        var pos = 0
+        while (pos < innerJson.length) {
+            val rcIdx = innerJson.indexOf("[\"rc_", pos)
+            if (rcIdx < 0) break
+            val arrStart = innerJson.indexOf(",[\"", rcIdx)
+            if (arrStart < 0 || arrStart - rcIdx > 80) {
+                pos = rcIdx + 6
+                continue
+            }
+            val strStart = arrStart + 3
+            var j = strStart
+            var esc = false
+            while (j < innerJson.length) {
+                val c = innerJson[j]
+                if (esc) {
+                    esc = false
+                } else if (c == '\\') {
+                    esc = true
+                } else if (c == '"') {
+                    break
+                }
+                j++
+            }
+            if (j < innerJson.length && j > strStart) {
+                val decoded = unescapeJsonLiteral(innerJson.substring(strStart, j))
+                if (decoded.length >= 90 && !isGeminiLandingBoilerplate(decoded)) {
+                    turns.add(decoded)
+                }
+            }
+            pos = j + 1
+        }
+        return turns
+    }
+
+    private fun fetchShareTurnsViaBatchExecute(
+        resolvedUrl: String,
+        html: String
     ): String {
-        val cleanUrl = extractGeminiShareUrl(shareUrl)
-            ?: throw IllegalArgumentException("कृपया मान्य Gemini शेयर लिंक डालें (https://share.gemini.google/...)।")
+        val shareId = Regex("/share/([A-Za-z0-9_\\-]+)").find(resolvedUrl)?.groupValues?.get(1)
+            ?.takeIf { it.isNotBlank() } ?: return ""
+        val bl = Regex("\"cfb2h\":\"([^\"]+)\"").find(html)?.groupValues?.get(1).orEmpty()
+        val fsid = Regex("\"FdrFJe\":\"([^\"]+)\"").find(html)?.groupValues?.get(1).orEmpty()
 
-        val httpText = fetchShareTextViaOkHttp(cleanUrl)
-        if (httpText.isNotBlank()) {
-            return httpText
+        val rpcUrlBuilder = StringBuilder("https://gemini.google.com/_/BardChatUi/data/batchexecute?rpcids=ujx1Bf")
+        rpcUrlBuilder.append("&source-path=%2Fshare%2F").append(URLEncoder.encode(shareId, "UTF-8"))
+        if (bl.isNotBlank()) rpcUrlBuilder.append("&bl=").append(URLEncoder.encode(bl, "UTF-8"))
+        if (fsid.isNotBlank()) rpcUrlBuilder.append("&f.sid=").append(URLEncoder.encode(fsid, "UTF-8"))
+        rpcUrlBuilder.append("&hl=hi&rt=c")
+
+        val fReq = "[[[\"ujx1Bf\",\"[null,\\\"$shareId\\\"]\",null,\"generic\"]]]"
+        val rpcReq = Request.Builder()
+            .url(rpcUrlBuilder.toString())
+            .header("User-Agent", MOBILE_CHROME_UA)
+            .header("Accept-Language", "hi-IN,hi;q=0.9,en-US;q=0.8,en;q=0.7")
+            .header("Origin", "https://gemini.google.com")
+            .header("Referer", resolvedUrl)
+            .header("Cookie", "CONSENT=YES+cb; SOCS=CAESEwgDEgk0ODE3Nzk3MjQaAmhpIAEaBgiA_LyaBg")
+            .post(FormBody.Builder().add("f.req", fReq).build())
+            .build()
+
+        return shareHttpClient.newCall(rpcReq).execute().use { resp ->
+            if (!resp.isSuccessful) {
+                Log.w(TAG, "Gemini ujx1Bf RPC HTTP ${resp.code}")
+                return@use ""
+            }
+            val rpcBody = resp.body?.string().orEmpty()
+            val allTurns = extractAssistantTurnsFromBatchExecute(rpcBody)
+            if (allTurns.isEmpty()) return@use ""
+
+            // Conversation turns are chronological (oldest -> newest); take the latest 20 turns
+            // which comfortably cover the last 5-10 days of daily 7:00 PM IST Current Affairs.
+            val recentQaTurns = allTurns
+                .takeLast(20)
+                .filter { hasMeaningfulCurrentAffairsText(it) }
+
+            if (recentQaTurns.isEmpty()) "" else recentQaTurns.joinToString("\n\n")
         }
-        if (!allowWebViewFallback) {
-            return ""
-        }
+    }
 
-        return withTimeout(timeoutMs) {
-            withContext(Dispatchers.Main) {
-                var webView: WebView? = null
-                try {
-                    val wv = WebView(context.applicationContext)
-                    webView = wv
-                    // Software layer avoids GPU rendernode errors on emulators and low-RAM devices
-                    wv.setLayerType(View.LAYER_TYPE_SOFTWARE, null)
+    private suspend fun fetchShareTextViaOkHttp(cleanUrl: String): Pair<String, String> =
+        withContext(Dispatchers.IO) {
+            try {
+                val req = Request.Builder()
+                    .url(cleanUrl)
+                    .header("User-Agent", MOBILE_CHROME_UA)
+                    .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+                    .header("Accept-Language", "hi-IN,hi;q=0.9,en-US;q=0.8,en;q=0.7")
+                    .header("Cookie", "CONSENT=YES+cb; SOCS=CAESEwgDEgk0ODE3Nzk3MjQaAmhpIAEaBgiA_LyaBg")
+                    .build()
+                shareHttpClient.newCall(req).execute().use { resp ->
+                    val resolved = resp.request.url.toString()
+                    if (!resp.isSuccessful) {
+                        Log.w(TAG, "OkHttp status ${resp.code} for $cleanUrl")
+                        return@withContext "" to resolved
+                    }
+                    val html = resp.body?.string().orEmpty()
+                    if (html.isBlank()) return@withContext "" to resolved
 
-                    var pageFinished = false
-                    var rendererGone = false
-                    var lastHttpError: String? = null
-
-                    wv.settings.apply {
-                        javaScriptEnabled = true
-                        domStorageEnabled = true
-                        loadsImagesAutomatically = false
-                        blockNetworkImage = true
-                        cacheMode = WebSettings.LOAD_NO_CACHE
-                        userAgentString =
-                            "Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+                    // Layer 1 (primary): Public Gemini Share batchexecute RPC (`ujx1Bf`)
+                    val rpcText = runCatching { fetchShareTurnsViaBatchExecute(resolved, html) }
+                        .onFailure { Log.w(TAG, "Gemini batchexecute fetch failed: ${it.message}") }
+                        .getOrDefault("")
+                    if (rpcText.isNotBlank() && hasMeaningfulCurrentAffairsText(rpcText)) {
+                        return@withContext rpcText to resolved
                     }
 
-                    wv.webViewClient = object : WebViewClient() {
-                        override fun onPageFinished(view: WebView?, url: String?) {
-                            pageFinished = true
+                    // Layer 2: Embedded SSR / AF_initDataCallback HTML text
+                    val extracted = extractTextFromGeminiHtml(html)
+                    extracted to resolved
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "OkHttp fetch for Gemini Share URL failed: ${e.message}")
+                "" to cleanUrl
+            }
+        }
+
+    /**
+     * Fetches current affairs text from the connected Google Gemini Share URL:
+     * 1) Fast OkHttp SSR / `AF_initDataCallback` extraction (~1s, zero renderer overhead).
+     * 2) On real devices (or manual tap), sized offscreen WebView (`1080x2400`) with persistent
+     *    cookies, software rendering, and `onRenderProcessGone` crash safety.
+     * 3) Returns `NeedsInteractiveBrowser` if Google requires consent/login so the UI can open
+     *    the built-in 1-tap Gemini Chat Import sheet seamlessly.
+     */
+    @SuppressLint("SetJavaScriptEnabled")
+    suspend fun fetchFromGeminiShareUrl(
+        context: Context,
+        shareUrl: String,
+        timeoutMs: Long = 22_000L,
+        allowWebViewFallback: Boolean = !isRunningOnEmulator()
+    ): GeminiFetchResult {
+        val cleanUrl = extractGeminiShareUrl(shareUrl)
+            ?: return GeminiFetchResult.Failure("कृपया मान्य Gemini शेयर लिंक डालें (https://share.gemini.google/...)।")
+
+        val (httpText, resolvedUrl) = fetchShareTextViaOkHttp(cleanUrl)
+        if (httpText.isNotBlank()) {
+            Log.d(TAG, "Extracted ${httpText.length} chars via OkHttp from $resolvedUrl")
+            return GeminiFetchResult.Success(httpText, resolvedUrl)
+        }
+
+        if (!allowWebViewFallback) {
+            return GeminiFetchResult.NeedsInteractiveBrowser(
+                url = cleanUrl,
+                reasonHi = "चैट को एक बार ऐप में खोलकर प्रश्न इम्पोर्ट करें।"
+            )
+        }
+
+        return try {
+            withTimeout(timeoutMs) {
+                withContext(Dispatchers.Main) {
+                    var webView: WebView? = null
+                    try {
+                        val wv = WebView(context.applicationContext)
+                        webView = wv
+                        wv.setLayerType(View.LAYER_TYPE_SOFTWARE, null)
+                        // Non-zero layout bounds ensure Angular/WIZ SPA virtual message list renders!
+                        wv.layout(0, 0, 1080, 2400)
+
+                        runCatching {
+                            CookieManager.getInstance().setAcceptCookie(true)
+                            CookieManager.getInstance().setAcceptThirdPartyCookies(wv, true)
                         }
 
-                        override fun onReceivedError(
-                            view: WebView?,
-                            request: WebResourceRequest?,
-                            error: WebResourceError?
-                        ) {
-                            if (request?.isForMainFrame == true) {
-                                lastHttpError = error?.description?.toString()
+                        var pageFinished = false
+                        var rendererGone = false
+                        var lastHttpError: String? = null
+                        var currentUrl = cleanUrl
+
+                        wv.settings.apply {
+                            javaScriptEnabled = true
+                            domStorageEnabled = true
+                            loadsImagesAutomatically = false
+                            blockNetworkImage = true
+                            cacheMode = WebSettings.LOAD_DEFAULT
+                            userAgentString = MOBILE_CHROME_UA
+                        }
+
+                        wv.webViewClient = object : WebViewClient() {
+                            override fun onPageFinished(view: WebView?, url: String?) {
+                                pageFinished = true
+                                if (!url.isNullOrBlank()) currentUrl = url
+                            }
+
+                            override fun onReceivedError(
+                                view: WebView?,
+                                request: WebResourceRequest?,
+                                error: WebResourceError?
+                            ) {
+                                if (request?.isForMainFrame == true) {
+                                    lastHttpError = error?.description?.toString()
+                                }
+                            }
+
+                            override fun onRenderProcessGone(
+                                view: WebView?,
+                                detail: RenderProcessGoneDetail?
+                            ): Boolean {
+                                Log.w(TAG, "Offscreen WebView renderer exited cleanly")
+                                rendererGone = true
+                                runCatching { view?.destroy() }
+                                if (webView === view) webView = null
+                                return true
                             }
                         }
 
-                        override fun onRenderProcessGone(
-                            view: WebView?,
-                            detail: RenderProcessGoneDetail?
-                        ): Boolean {
-                            Log.w(TAG, "WebView renderer exited cleanly; handling without app crash")
-                            rendererGone = true
-                            runCatching { view?.destroy() }
-                            if (webView === view) webView = null
-                            return true
-                        }
-                    }
+                        wv.loadUrl(cleanUrl)
 
-                    wv.loadUrl(cleanUrl)
+                        var bestText = ""
+                        var stablePolls = 0
+                        val maxPolls = 26
 
-                    var bestText = ""
-                    var stablePolls = 0
-                    val maxPolls = 20
+                        for (attempt in 0 until maxPolls) {
+                            delay(650L)
+                            if (rendererGone || webView == null) break
+                            if (attempt < 2 && !pageFinished) continue
 
-                    for (attempt in 0 until maxPolls) {
-                        delay(600L)
-                        if (rendererGone || webView == null) break
-                        if (attempt < 2 && !pageFinished) continue
+                            val jsText = evalGeminiDomText(wv)
+                            val stripped = stripGeminiChromeLines(jsText)
 
-                        val jsText = evalBodyInnerText(wv)
-                        val stripped = stripGeminiChromeLines(jsText)
+                            if (stripped.length > bestText.length) {
+                                bestText = stripped
+                                stablePolls = 0
+                            } else if (stripped.isNotBlank() && stripped.length == bestText.length) {
+                                stablePolls++
+                            }
 
-                        if (stripped.length > bestText.length) {
-                            bestText = stripped
-                            stablePolls = 0
-                        } else if (stripped.isNotBlank() && stripped.length == bestText.length) {
-                            stablePolls++
+                            val hasQa = hasMeaningfulCurrentAffairsText(bestText)
+                            if (hasQa && (stablePolls >= 2 || bestText.length >= 1500)) {
+                                break
+                            }
+                            if (pageFinished && attempt >= 14 && stablePolls >= 4 && bestText.length >= 160) {
+                                break
+                            }
                         }
 
-                        val hasQaContent = hasMeaningfulCurrentAffairsText(bestText)
-                        if (hasQaContent && (stablePolls >= 2 || bestText.length >= 1200)) {
-                            break
+                        if (hasMeaningfulCurrentAffairsText(bestText)) {
+                            GeminiFetchResult.Success(bestText, currentUrl)
+                        } else {
+                            val lower = bestText.lowercase()
+                            when {
+                                !lastHttpError.isNullOrBlank() ->
+                                    GeminiFetchResult.Failure("Gemini शेयर लिंक लोड नहीं हुआ ($lastHttpError)। इंटरनेट जांचें।")
+                                rendererGone ->
+                                    GeminiFetchResult.NeedsInteractiveBrowser(
+                                        url = cleanUrl,
+                                        reasonHi = "'चैट से लाइव लाएं' दबाकर सीधे इस Gemini चैट से प्रश्न इम्पोर्ट करें।"
+                                    )
+                                "sign in" in lower || "साइन इन" in lower || "accounts.google.com" in currentUrl ->
+                                    GeminiFetchResult.NeedsInteractiveBrowser(
+                                        url = cleanUrl,
+                                        reasonHi = "यह Gemini चैट देखने के लिए एक बार ऐप के अंदर 'चैट से लाइव लाएं' खोलें या Gemini में पब्लिक लिंक बनाएं।"
+                                    )
+                                else ->
+                                    GeminiFetchResult.NeedsInteractiveBrowser(
+                                        url = cleanUrl,
+                                        reasonHi = "बैकग्राउंड में चैट पूरी तरह लोड नहीं हुई। 'चैट से लाइव लाएं' दबाकर 1 टैप में प्रश्न इम्पोर्ट करें।"
+                                    )
+                            }
                         }
-                        if (pageFinished && attempt >= 10 && stablePolls >= 3 && bestText.length >= 120) {
-                            break
-                        }
-                    }
-
-                    if (!hasMeaningfulCurrentAffairsText(bestText)) {
-                        val lower = bestText.lowercase()
-                        when {
-                            rendererGone ->
-                                throw IllegalStateException("Gemini वेब पेज इस डिवाइस पर लोड नहीं हुआ। Gemini ऐप से सीधे Share → करंट अफेयर करें।")
-                            !lastHttpError.isNullOrBlank() ->
-                                throw IllegalStateException("Gemini शेयर लिंक लोड नहीं हुआ ($lastHttpError)। इंटरनेट जांचें।")
-                            "sign in" in lower || "साइन इन" in lower ->
-                                throw IllegalStateException("यह Gemini लिंक पब्लिक नहीं है या लॉगिन मांग रहा है। Gemini में नया पब्लिक शेयर लिंक बनाएं।")
-                            else ->
-                                throw IllegalStateException("इस Gemini शेयर लिंक में अभी कोई करंट अफेयर प्रश्न नहीं मिले। Gemini ऐप से सीधे Share → करंट अफेयर भी कर सकते हैं।")
-                        }
-                    }
-
-                    bestText
-                } finally {
-                    withContext(NonCancellable + Dispatchers.Main) {
-                        runCatching {
-                            webView?.stopLoading()
-                            webView?.destroy()
+                    } finally {
+                        withContext(NonCancellable + Dispatchers.Main) {
+                            runCatching {
+                                webView?.stopLoading()
+                                webView?.destroy()
+                            }
                         }
                     }
                 }
             }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "WebView extraction fallback error: ${e.message}")
+            GeminiFetchResult.NeedsInteractiveBrowser(
+                url = cleanUrl,
+                reasonHi = "Gemini चैट लोड होने में समय लगा। 'चैट से लाइव लाएं' दबाकर सीधे इम्पोर्ट करें।"
+            )
         }
     }
 
-    private suspend fun evalBodyInnerText(webView: WebView): String =
+    suspend fun evalGeminiDomText(webView: WebView): String =
         suspendCancellableCoroutine { cont ->
             try {
-                webView.evaluateJavascript(
-                    "(function(){ return (document.body && document.body.innerText) ? document.body.innerText : ''; })()"
-                ) { raw ->
+                webView.evaluateJavascript(GEMINI_DOM_EXTRACTION_JS) { raw ->
                     if (!cont.isActive) return@evaluateJavascript
-                    val decoded = decodeJsString(raw)
-                    cont.resume(decoded)
+                    cont.resume(decodeJsString(raw))
                 }
             } catch (e: Exception) {
                 Log.w(TAG, "WebView JS eval failed", e)
@@ -309,18 +775,24 @@ object GeminiShareSyncEngine {
         }
     }
 
-    private fun hasMeaningfulCurrentAffairsText(text: String): Boolean {
-        if (text.length < 100) return false
+    internal fun hasMeaningfulCurrentAffairsText(text: String): Boolean {
+        if (text.length < 90) return false
+        if (isGeminiLandingBoilerplate(text)) return false
         val hasDevanagari = DEVANAGARI_REGEX.containsMatchIn(text)
-        val hasMarkers = text.contains("प्रश्न") ||
-            text.contains("उत्तर") ||
-            text.contains("विवरण") ||
-            text.contains("व्याख्या") ||
-            text.contains("राजस्थान") ||
-            text.contains("करंट") ||
-            text.contains("राष्ट्रीय") ||
-            Regex("(?m)^\\s*(?:Q\\.?\\s*\\d+|\\d+\\.)\\s+.{10,}").containsMatchIn(text)
-        return hasDevanagari && hasMarkers
+        if (!hasDevanagari) return false
+
+        val hasExplicitQaLabel = Regex("(?:प्रश्न|उत्तर|विवरण|व्याख्या)\\s*[:：\\-]").containsMatchIn(text)
+        if (hasExplicitQaLabel) return true
+
+        val hasCurrentAffairsTopic = text.contains("करंट अफेयर") ||
+            text.contains("करेंट अफेयर") ||
+            text.contains("राजस्थान करंट") ||
+            text.contains("राजस्थान करेंट") ||
+            text.contains("राष्ट्रीय एवं") ||
+            text.contains("समसामयिक") ||
+            text.contains("Current Affairs", ignoreCase = true)
+        val hasStructuredItems = Regex("(?m)^\\s*(?:Q\\.?\\s*\\d+|\\d+[.)])\\s+.{12,}").containsMatchIn(text)
+        return hasCurrentAffairsTopic && hasStructuredItems
     }
 
     internal fun stripGeminiChromeLines(rawText: String): String {
@@ -337,7 +809,10 @@ object GeminiShareSyncEngine {
                     lower.startsWith("google privacy") ||
                     lower.startsWith("created with gemini") ||
                     lower.startsWith("published with gemini") ||
-                    lower.startsWith("gemini से गलतियाँ हो सकती हैं")
+                    lower.startsWith("published using google gemini") ||
+                    lower.startsWith("gemini से गलतियाँ हो सकती हैं") ||
+                    lower.startsWith("gemini गलतियां कर सकता है") ||
+                    lower.startsWith("before you continue to google")
                 ) {
                     return@filter false
                 }
@@ -358,6 +833,8 @@ object GeminiShareSyncEngine {
     ): List<ParsedGeminiBatch> {
         val cleaned = stripGeminiChromeLines(rawText)
             .replace("**", "")
+            .replace("___", "")
+            .replace("---", "")
             .replace("###", "")
             .replace("##", "")
             .trim()
@@ -369,7 +846,6 @@ object GeminiShareSyncEngine {
         val buckets = linkedMapOf<Pair<String, CurrentAffairCategory?>, StringBuilder>()
         var currentDate = fallbackDate
         var currentCategory: CurrentAffairCategory? = null
-        var sawExplicitHeading = false
 
         for (rawLine in cleaned.lines()) {
             val line = rawLine.trim()
@@ -378,11 +854,10 @@ object GeminiShareSyncEngine {
                 continue
             }
 
-            // Skip short conversational prompt echoes like "आज के करंट अफेयर बताओ"
             if (isPromptEchoLine(line)) continue
 
             // Check if a short heading line updates the date
-            if (line.length <= 120) {
+            if (line.length <= 130) {
                 val headingDate = SyncAndVersionEngine.extractDateFromTitle(line, fallbackYear)
                 if (headingDate != null && isLikelyHeaderLine(line)) {
                     currentDate = headingDate
@@ -393,8 +868,6 @@ object GeminiShareSyncEngine {
             val detectedSection = detectSectionHeading(line)
             if (detectedSection != null) {
                 currentCategory = detectedSection
-                sawExplicitHeading = true
-                // Still check if this heading itself contains a date
                 SyncAndVersionEngine.extractDateFromTitle(line, fallbackYear)?.let { currentDate = it }
                 continue
             }
@@ -408,7 +881,7 @@ object GeminiShareSyncEngine {
         for ((key, builder) in buckets) {
             val (date, explicitCat) = key
             val sectionText = builder.toString().trim()
-            if (sectionText.length < 30) continue
+            if (sectionText.length < 25) continue
 
             val items = parseFlexibleHindiQaBlocks(sectionText)
             if (items.isEmpty()) continue
@@ -416,7 +889,6 @@ object GeminiShareSyncEngine {
             if (explicitCat != null) {
                 combinedByDateAndCat.getOrPut(date to explicitCat) { mutableListOf() }.addAll(items)
             } else {
-                // Classify each item when Gemini didn't print explicit section headings
                 for (item in items) {
                     val guessed = classifySingleItem(item)
                     combinedByDateAndCat.getOrPut(date to guessed) { mutableListOf() }.add(item)
@@ -424,7 +896,6 @@ object GeminiShareSyncEngine {
             }
         }
 
-        // If explicit heading existed only for part of the chat, merge & deduplicate cleanly
         val recentAllowed = SyncAndVersionEngine.recentDatesIst(days = 5).toSet() + fallbackDate
         val results = combinedByDateAndCat.entries
             .mapNotNull { (key, rawItems) ->
@@ -435,38 +906,49 @@ object GeminiShareSyncEngine {
             .sortedByDescending { it.date }
 
         val withinWindow = results.filter { it.date in recentAllowed }
-        return if (withinWindow.isNotEmpty()) withinWindow else results.take(2)
+        return if (withinWindow.isNotEmpty()) withinWindow else results.take(4)
     }
 
     private fun isLikelyHeaderLine(line: String): Boolean {
         val clean = line.trim()
-        if (clean.startsWith("प्रश्न:") || clean.startsWith("उत्तर:") || clean.startsWith("विवरण:")) return false
-        return clean.contains("करंट") ||
+        if (clean.startsWith("*") || clean.startsWith("-") || clean.startsWith("•")) return false
+        if (clean.startsWith("प्रश्न") || clean.startsWith("उत्तर") || clean.startsWith("विवरण") || clean.startsWith("व्याख्या")) {
+            return false
+        }
+        if (clean.endsWith("?") || clean.contains("।")) return false
+        val hasCaKeyword = clean.contains("करंट") ||
+            clean.contains("करेंट") ||
             clean.contains("अफेयर") ||
             clean.contains("समसामयिक") ||
-            clean.contains("राजस्थान") ||
-            clean.contains("राष्ट्रीय") ||
             clean.contains("Current Affairs", ignoreCase = true) ||
             clean.startsWith("तारीख") ||
-            clean.startsWith("दिनांक") ||
-            clean.length <= 55
+            clean.startsWith("दिनांक")
+        if (hasCaKeyword) return true
+        // Bare date heading like `12 दिसंबर 2026` or `12 Dec 2026`
+        return clean.length <= 32 && !Regex("^\\d{1,2}[.)]\\s+").containsMatchIn(clean)
     }
 
     private fun isPromptEchoLine(line: String): Boolean {
         val lower = line.lowercase()
-        if (line.length > 130) return false
+        if (line.length > 140) return false
         return (lower.contains("बना कर दो") ||
             lower.contains("बनाकर दो") ||
             lower.contains("लिख कर दो") ||
             lower.contains("20 मिनट के बाद चर्चा") ||
-            lower.startsWith("you said")) && !line.startsWith("प्रश्न")
+            lower.startsWith("you said") ||
+            lower.startsWith("आपने कहा")) && !line.startsWith("प्रश्न")
     }
 
     private fun detectSectionHeading(line: String): CurrentAffairCategory? {
-        val clean = line.trim().trim('#', '*', '-', '•', ':', ' ')
-        if (clean.isEmpty() || clean.length > 110) return null
-        if (clean.startsWith("प्रश्न") || clean.startsWith("उत्तर") || clean.startsWith("विवरण")) return null
-        if (clean.endsWith("?")) return null
+        val trimmed = line.trim()
+        // Never treat indented/bullet detail lines as top-level section headings
+        if (trimmed.startsWith("*") || trimmed.startsWith("-") || trimmed.startsWith("•")) return null
+        val clean = trimmed
+            .replace(Regex("^[\\p{So}\\p{Sk}#:]+\\s*"), "")
+            .trim('#', '*', '-', '•', ':', ' ')
+        if (clean.isEmpty() || clean.length > 120) return null
+        if (clean.startsWith("प्रश्न") || clean.startsWith("उत्तर") || clean.startsWith("विवरण") || clean.startsWith("व्याख्या")) return null
+        if (clean.endsWith("?") || clean.contains("।")) return null
 
         val hasRaj = RAJASTHAN_SECTION_REGEX.containsMatchIn(clean)
         val hasNat = NATIONAL_SECTION_REGEX.containsMatchIn(clean)
@@ -487,83 +969,310 @@ object GeminiShareSyncEngine {
     }
 
     /**
-     * Parses Gemini's Hindi Current Affairs output in multiple common styles:
+     * Parses Gemini's Hindi Current Affairs output across ALL common response structures:
      * 1) Strict 4-line (`1. शीर्षक` / `प्रश्न:` / `उत्तर:` / `विवरण:`)
-     * 2) Numbered Q&A (`1. ...?` / `उत्तर: ...` / `व्याख्या/विवरण/तथ्य: ...`)
-     * 3) `प्र.1:` or `Q1.` style blocks
+     * 2) Q&A / MCQ blocks (`प्रश्न 1: ...?` + optional `(A)-(D)` options + `उत्तर:` + multi-line `व्याख्या/मुख्य बिंदु`)
+     * 3) Markdown table rows (`| 1 | प्रश्न | उत्तर | विवरण |`)
+     * 4) Numbered or bulleted headline+detail facts (`1. शीर्षक: विवरण...` or `• शीर्षक: विवरण...`)
      */
     internal fun parseFlexibleHindiQaBlocks(rawText: String): List<QaItem> {
+        val now = System.currentTimeMillis()
+
+        // 0. Check Markdown table rows if present
+        val tableItems = parseMarkdownTableRows(rawText, now)
+        if (tableItems.size >= 2) return tableItems
+
+        // Normalize common Hindi/English Q&A markers and strip markdown link clutter cleanly
         val normalized = rawText
-            .replace(Regex("(?m)^\\s*[•▪▸]\\s*"), "")
-            .replace(Regex("(?i)(?:^|\\n)\\s*(?:प्र\\.?\\s*\\d+|प्रश्न\\s*\\d+|Q\\.?\\s*\\d+)\\s*[:.\\-)]\\s*")) { match ->
+            .replace(Regex("\\[([^\\]]+)]\\(https?://[^)]+\\)"), "$1")
+            .replace(Regex("(?m)^\\s*[*•▪▸🔹🔸📌✅⭐➤➔\\-]+\\s*(?:क्लास|वीडियो\\s*लिंक)\\s*[:：].*$"), "")
+            .replace(Regex("(?m)^\\s*[•▪▸🔹🔸📌✅⭐➤➔]\\s*"), "")
+            .replace(Regex("(?m)^\\s*[-*]\\s+(?=(?:प्रश्न|उत्तर|सही\\s*उत्तर|विवरण|व्याख्या|विस्तृत\\s*विवरण|प्रमुख\\s*तथ्य|मुख्य\\s*बिंदु|महत्वपूर्ण\\s*तथ्य|तथ्य|विशेष\\s*तथ्य|नोट))"), "")
+            .replace(Regex("(?i)(?:^|\\n)[ \\t]*(?:प्र\\.?\\s*\\d+|प्रश्न\\s*\\d+|सवाल\\s*\\d+|Q\\.?\\s*\\d+)[ \\t]*[:.\\-)][ \\t]*")) { match ->
                 val num = Regex("\\d+").find(match.value)?.value ?: ""
                 "\n\n$num. महत्वपूर्ण प्रश्न\nप्रश्न: "
             }
-            .replace(Regex("(?m)^\\s*(?:सही\\s*उत्तर|उत्तर|उ\\.|Ans(?:wer)?)\\s*[:\\-]\\s*", RegexOption.IGNORE_CASE), "उत्तर: ")
-            .replace(Regex("(?m)^\\s*(?:विवरण|व्याख्या|विस्तृत\\s*विवरण|मुख्य\\s*बिंदु|प्रमुख\\s*तथ्य|तथ्य|नोट|Explanation|Details?)\\s*[:\\-]\\s*", RegexOption.IGNORE_CASE), "विवरण: ")
-            .replace(Regex("(?m)^\\s*(?:प्रश्न|सवाल|Question)\\s*[:\\-]\\s*", RegexOption.IGNORE_CASE), "प्रश्न: ")
+            .replace(Regex("(?m)^[ \\t]*(?:सही\\s*उत्तर|उत्तर|उ\\.|Ans(?:wer)?)[ \\t]*[:：\\-][ \\t]*", RegexOption.IGNORE_CASE), "उत्तर: ")
+            .replace(Regex("(?m)^[ \\t]*(?:विवरण|व्याख्या|विस्तृत\\s*विवरण|मुख्य\\s*बिंदु|प्रमुख\\s*तथ्य|महत्वपूर्ण\\s*तथ्य|तथ्य|विशेष\\s*तथ्य|नोट|Explanation|Details?|Key\\s*Points?)[ \\t]*[:：\\-][ \\t]*", RegexOption.IGNORE_CASE), "विवरण: ")
+            .replace(Regex("(?m)^[ \\t]*(?:प्रश्न|सवाल|Question)[ \\t]*[:：\\-][ \\t]*", RegexOption.IGNORE_CASE), "प्रश्न: ")
             .trim()
 
-        // First try splitting when numbered headings appear without blank lines between items
+        // Ensure numbered items always start a new block
         val spaced = normalized.replace(
-            Regex("(?m)(?<!\\n)\\n(\\d+\\.\\s+[^\\n]+)")
+            Regex("(?m)(?<!\\n)\\n(\\d{1,2}[.)]\\s+[^\\n]+)")
         ) { "\n\n${it.groupValues[1]}" }
 
+        // 1. Parse Q&A blocks that have explicit `प्रश्न:` / `उत्तर:` (even with MCQ options or multi-bullet details)
+        val qaByMarkers = parseMarkerDrivenQaBlocks(spaced, now)
+        if (qaByMarkers.isNotEmpty()) {
+            return qaByMarkers
+        }
+
+        // 2. Strict 4-line parser fallback
         val strictParsed = SyncAndVersionEngine.parseFourLineBlocks(spaced)
             .filter { item ->
                 item.question.length >= 10 &&
                     item.answer.isNotBlank() &&
                     item.answer != "विवरण देखें"
             }
-
         if (strictParsed.isNotEmpty()) {
             return strictParsed.mapIndexed { idx, item ->
-                val cleanTitle = cleanTitleFromItem(item.title, item.question, idx + 1)
-                item.copy(title = cleanTitle)
+                item.copy(title = cleanTitleFromItem(item.title, item.question, idx + 1))
             }
         }
 
-        // Fallback: split by numbered items `1. ...` when Gemini gave headline + bulleted details
-        val chunks = spaced.split(Regex("(?m)(?=^\\d+\\.\\s+)"))
+        // 3. Numbered headline + body chunks (`1. शीर्षक...`), skipping intro video/channel summary blocks
+        val numberedChunks = spaced.split(Regex("(?m)(?=^\\d{1,2}[.)]\\s+)"))
             .map { it.trim() }
-            .filter { it.length >= 25 }
+            .filter { chunk ->
+                chunk.length >= 30 &&
+                    Regex("^\\d{1,2}[.)]\\s+").containsMatchIn(chunk) &&
+                    !chunk.contains("youtube.com", ignoreCase = true) &&
+                    !chunk.contains("वीडियो लिंक") &&
+                    !chunk.contains("Utkarsh Classes", ignoreCase = true) &&
+                    !chunk.contains("Utkarsh Rajasthan", ignoreCase = true)
+            }
 
-        val now = System.currentTimeMillis()
-        val fallbackItems = mutableListOf<QaItem>()
-        for (chunk in chunks) {
-            val lines = chunk.lines().map { it.trim() }.filter { it.isNotEmpty() }
-            if (lines.size < 2) continue
-            val first = lines.first().replace(Regex("^\\d+\\.\\s*"), "").trim()
-            val rest = lines.drop(1)
-            val ansLine = rest.firstOrNull { it.startsWith("उत्तर:") }
-                ?.removePrefix("उत्तर:")?.trim()
-                ?: rest.first().take(160)
-            val detailText = rest
-                .filterNot { it.startsWith("उत्तर:") }
-                .joinToString(" ") { it.removePrefix("विवरण:").trim() }
-                .trim()
-                .ifBlank { rest.joinToString(" ") }
+        if (numberedChunks.isNotEmpty()) {
+            val items = mutableListOf<QaItem>()
+            for (chunk in numberedChunks) {
+                val lines = chunk.lines().map { it.trim() }.filter { it.isNotEmpty() }
+                if (lines.isEmpty()) continue
+                val first = lines.first().replace(Regex("^\\d{1,2}[.)]\\s*"), "").trim()
+                val rest = lines.drop(1)
 
-            if (first.length >= 8 && ansLine.isNotBlank()) {
-                val num = fallbackItems.size + 1
-                fallbackItems.add(
+                val item = buildQaFromHeadlineAndRest(first, rest, items.size + 1, now)
+                if (item != null) items.add(item)
+            }
+            if (items.isNotEmpty()) return items
+        }
+
+        // 4. Bullet / Colon one-liner topic fallback (`* शीर्षक: तथ्य...`)
+        val bulletLines = rawText.lines()
+            .map { it.trim().replace(Regex("^[•▪▸🔹🔸📌✅⭐\\-*]+\\s*"), "").trim() }
+            .filter { line ->
+                line.length >= 35 &&
+                    (":" in line || "—" in line || " - " in line) &&
+                    !line.startsWith("क्लास:") &&
+                    !line.startsWith("वीडियो लिंक:") &&
+                    !line.contains("http://", ignoreCase = true) &&
+                    !line.contains("https://", ignoreCase = true) &&
+                    !line.contains("Utkarsh Classes", ignoreCase = true)
+            }
+
+        if (bulletLines.isNotEmpty()) {
+            val items = mutableListOf<QaItem>()
+            for (line in bulletLines) {
+                val sepIdx = listOf(line.indexOf(':'), line.indexOf('—'), line.indexOf(" - "))
+                    .filter { it in 5..90 }
+                    .minOrNull() ?: continue
+                val head = line.substring(0, sepIdx).trim()
+                val body = line.substring(sepIdx + 1).trim().trimStart('-', '—', ':', ' ')
+                if (head.length < 5 || body.length < 15) continue
+                val num = items.size + 1
+                items.add(
                     QaItem(
-                        id = "gem_${now}_$num",
-                        title = "$num. ${first.take(80)}",
-                        question = if (first.endsWith("?")) first else "$first के संबंध में प्रमुख तथ्य क्या हैं?",
-                        answer = ansLine.take(500),
-                        detail = detailText.take(3500)
+                        id = "gem_b_${now}_$num",
+                        title = "$num. ${head.take(80)}",
+                        question = if (head.endsWith("?")) head else "$head के संबंध में प्रमुख करंट अफेयर तथ्य क्या है?",
+                        answer = body.substringBefore("।").ifBlank { body }.take(260),
+                        detail = body.take(3500)
                     )
                 )
             }
+            if (items.isNotEmpty()) return items
         }
-        return fallbackItems
+
+        return emptyList()
+    }
+
+    /**
+     * Stateful line-by-line parser for Gemini Hindi Q&A blocks. Handles blank lines inside
+     * multi-bullet `विवरण:` lists, optional MCQ `(A)-(D)` lines, and skips non-Q&A intro text.
+     */
+    private fun parseMarkerDrivenQaBlocks(spaced: String, now: Long): List<QaItem> {
+        val items = mutableListOf<QaItem>()
+        val mcqOptionRegex = Regex("^[(（]?[A-Da-dकखगघ1-4][)）.]\\s+.+")
+        val numberedHeadlineRegex = Regex("^\\d{1,2}[.)]\\s+(.+)")
+
+        var titleLine = ""
+        var questionText = ""
+        var answerText = ""
+        val detailLines = mutableListOf<String>()
+        var inDetailSection = false
+
+        fun flushCurrent() {
+            if (questionText.length >= 8 && answerText.isNotBlank()) {
+                val num = items.size + 1
+                val finalTitle = cleanTitleFromItem(titleLine, questionText, num)
+                val finalDetail = detailLines
+                    .filter { it.isNotBlank() }
+                    .joinToString("\n")
+                    .trim()
+                    .ifBlank { "$questionText — सही उत्तर: $answerText" }
+                items.add(
+                    QaItem(
+                        id = "gem_${now}_$num",
+                        title = finalTitle.take(260),
+                        question = questionText.take(1000),
+                        answer = answerText.take(500),
+                        detail = finalDetail.take(3500)
+                    )
+                )
+            }
+            titleLine = ""
+            questionText = ""
+            answerText = ""
+            detailLines.clear()
+            inDetailSection = false
+        }
+
+        for (rawLine in spaced.lines()) {
+            val line = rawLine.trim()
+            if (line.isEmpty()) continue
+            if (line.contains("http://", ignoreCase = true) || line.contains("https://", ignoreCase = true)) {
+                continue
+            }
+
+            val isNumberedHeading = numberedHeadlineRegex.matches(line) &&
+                !line.startsWith("प्रश्न:") &&
+                !line.startsWith("उत्तर:") &&
+                !line.startsWith("विवरण:")
+
+            when {
+                isNumberedHeading -> {
+                    if (answerText.isNotBlank()) {
+                        flushCurrent()
+                    }
+                    titleLine = line
+                    questionText = ""
+                    inDetailSection = false
+                }
+                line.startsWith("प्रश्न:") -> {
+                    if (answerText.isNotBlank()) {
+                        flushCurrent()
+                    }
+                    inDetailSection = false
+                    questionText = line.removePrefix("प्रश्न:").trim()
+                }
+                line.startsWith("उत्तर:") -> {
+                    if (questionText.isBlank() && titleLine.isNotBlank()) {
+                        questionText = titleLine.replace(Regex("^\\d{1,2}[.)]\\s*"), "").trim()
+                    }
+                    inDetailSection = false
+                    answerText = line.removePrefix("उत्तर:").trim()
+                }
+                line.startsWith("विवरण:") -> {
+                    inDetailSection = true
+                    val d = line.removePrefix("विवरण:").trim()
+                    if (d.isNotBlank()) detailLines.add(cleanBulletLine(d))
+                }
+                inDetailSection -> {
+                    val cleanedBullet = cleanBulletLine(line)
+                    if (cleanedBullet.isNotBlank()) {
+                        detailLines.add(if (rawLine.trimStart().startsWith("*") || rawLine.trimStart().startsWith("-")) "• $cleanedBullet" else cleanedBullet)
+                    }
+                }
+                mcqOptionRegex.matches(line) -> {
+                    // Skip raw MCQ options (A)-(D) to keep copyable notes concise
+                }
+                questionText.isNotBlank() && answerText.isBlank() && line.length <= 180 -> {
+                    questionText = "$questionText $line".trim()
+                }
+                answerText.isNotBlank() -> {
+                    val cleanedBullet = cleanBulletLine(line)
+                    if (cleanedBullet.isNotBlank()) detailLines.add("• $cleanedBullet")
+                }
+            }
+        }
+        flushCurrent()
+        return items
+    }
+
+    private fun cleanBulletLine(line: String): String {
+        return line
+            .replace(Regex("^[•▪▸🔹🔸📌✅⭐\\-*]+\\s*"), "")
+            .replace(Regex("^\\*([^*]+)\\*$"), "$1")
+            .trim()
+    }
+
+    private fun buildQaFromHeadlineAndRest(
+        first: String,
+        rest: List<String>,
+        num: Int,
+        now: Long
+    ): QaItem? {
+        if (rest.isEmpty()) {
+            // Single line `1. शीर्षक: विवरण`
+            val sep = first.indexOf(':').takeIf { it in 5..85 } ?: return null
+            val head = first.substring(0, sep).trim()
+            val body = first.substring(sep + 1).trim()
+            if (body.length < 15) return null
+            return QaItem(
+                id = "gem_n_${now}_$num",
+                title = "$num. ${head.take(80)}",
+                question = if (head.endsWith("?")) head else "$head के संबंध में प्रमुख तथ्य क्या हैं?",
+                answer = body.substringBefore("।").ifBlank { body }.take(260),
+                detail = body.take(3500)
+            )
+        }
+
+        val ansLine = rest.firstOrNull { it.startsWith("उत्तर:") }
+            ?.removePrefix("उत्तर:")?.trim()
+            ?: rest.first().removePrefix("विवरण:").trim().substringBefore("।").take(220)
+
+        val detailText = rest
+            .filterNot { it.startsWith("उत्तर:") }
+            .joinToString(" ") { it.removePrefix("विवरण:").removePrefix("-").removePrefix("*").trim() }
+            .trim()
+            .ifBlank { rest.joinToString(" ") }
+
+        if (first.length < 8 || ansLine.isBlank()) return null
+        return QaItem(
+            id = "gem_n_${now}_$num",
+            title = "$num. ${first.take(80)}",
+            question = if (first.endsWith("?")) first else "$first के संबंध में प्रमुख तथ्य क्या हैं?",
+            answer = ansLine.take(500),
+            detail = detailText.take(3500)
+        )
+    }
+
+    private fun parseMarkdownTableRows(rawText: String, now: Long): List<QaItem> {
+        val items = mutableListOf<QaItem>()
+        for (line in rawText.lines()) {
+            val t = line.trim()
+            if (!t.startsWith("|") || !t.endsWith("|")) continue
+            if (t.contains("---")) continue
+            val cols = t.trim('|').split("|").map { it.trim() }.filter { it.isNotBlank() }
+            if (cols.size < 2) continue
+            val firstLower = cols.first().lowercase()
+            if ("प्रश्न" in firstLower || "क्र" in firstLower || "question" in firstLower || "शीर्षक" in firstLower) {
+                continue
+            }
+            val shifted = if (cols.first().matches(Regex("^\\d+[.)]?$"))) cols.drop(1) else cols
+            if (shifted.size < 2) continue
+            val q = shifted[0]
+            val a = shifted[1]
+            val d = shifted.drop(2).joinToString(" ").ifBlank { "$q — $a" }
+            if (q.length < 8 || a.isBlank()) continue
+            val num = items.size + 1
+            items.add(
+                QaItem(
+                    id = "gem_t_${now}_$num",
+                    title = cleanTitleFromItem("", q, num),
+                    question = q.take(1000),
+                    answer = a.take(500),
+                    detail = d.take(3500)
+                )
+            )
+        }
+        return items
     }
 
     private fun cleanTitleFromItem(title: String, question: String, index: Int): String {
-        val stripped = title.replace(Regex("^\\d+\\.\\s*"), "").trim()
+        val stripped = title.replace(Regex("^\\d{1,2}[.)]\\s*"), "").trim()
         val best = if (stripped.isBlank() || stripped == "महत्वपूर्ण प्रश्न") {
-            question.replace("?", "").trim().take(65)
+            question.replace("?", "").trim().take(70)
         } else {
             stripped
         }
@@ -578,7 +1287,7 @@ object GeminiShareSyncEngine {
             if (key.isBlank() || key in seen) continue
             seen.add(key)
             val idx = result.size + 1
-            val strippedTitle = item.title.replace(Regex("^\\d+\\.\\s*"), "").trim()
+            val strippedTitle = item.title.replace(Regex("^\\d{1,2}[.)]\\s*"), "").trim()
             result.add(item.copy(title = "$idx. $strippedTitle"))
         }
         return result

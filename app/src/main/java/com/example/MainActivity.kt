@@ -38,8 +38,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
-import com.example.ai.CurrentAffairsAiService
-import com.example.ai.configureAppCheck
 import com.example.data.CurrentAffairCategory
 import com.example.data.CurrentAffairsRepository
 import com.example.data.LocalPreferencesStore
@@ -47,6 +45,7 @@ import com.example.data.SyncAndVersionEngine
 import com.example.ui.BottomNavTab
 import com.example.ui.CurrentAffairsViewModel
 import com.example.ui.components.CleanUpdateDialog
+import com.example.ui.components.GeminiLiveImportDialog
 import com.example.ui.components.LiquidGlassBottomNavBar
 import com.example.ui.components.ManualPasteDialog
 import com.example.ui.screens.HomeScreen
@@ -63,10 +62,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        // STEP 1: Configure Firebase App Check with launch intent before any UI or AI calls
-        configureAppCheck(this, intent)
         captureSharedIntent(intent)
-
         enableEdgeToEdge()
 
         setContent {
@@ -111,7 +107,6 @@ private fun CurrentAffairShell(
                     appContext = app.applicationContext,
                     repository = CurrentAffairsRepository(app),
                     localPrefs = LocalPreferencesStore(app),
-                    aiService = CurrentAffairsAiService(),
                     versionConfig = SyncAndVersionEngine.loadBundledVersionConfig(app)
                 )
             }
@@ -126,22 +121,18 @@ private fun CurrentAffairShell(
     val backgroundTheme by viewModel.backgroundTheme.collectAsStateWithLifecycle()
     val fontSize by viewModel.fontSize.collectAsStateWithLifecycle()
     val showPasteModal by viewModel.showPasteModal.collectAsStateWithLifecycle()
-    val pasteModalInitialUrl by viewModel.pasteModalInitialUrl.collectAsStateWithLifecycle()
+    val showLiveGeminiBrowser by viewModel.showLiveGeminiBrowser.collectAsStateWithLifecycle()
+    val interactiveImportHint by viewModel.interactiveImportHint.collectAsStateWithLifecycle()
     val showUpdateModal by viewModel.showUpdateModal.collectAsStateWithLifecycle()
     val availableUpdateConfig by viewModel.availableUpdateConfig.collectAsStateWithLifecycle()
     val isUpdateAvailable by viewModel.isUpdateAvailable.collectAsStateWithLifecycle()
     val isCheckingUpdate by viewModel.isCheckingUpdate.collectAsStateWithLifecycle()
-    val customGeminiApiKey by viewModel.customGeminiApiKey.collectAsStateWithLifecycle()
     val githubRepo by viewModel.githubRepo.collectAsStateWithLifecycle()
     val geminiShareUrl by viewModel.geminiShareUrl.collectAsStateWithLifecycle()
     val toastMessage by viewModel.toastMessage.collectAsStateWithLifecycle()
     val lastSyncSummary by viewModel.lastSyncSummary.collectAsStateWithLifecycle()
     val isSyncing by viewModel.isSyncing.collectAsStateWithLifecycle()
     val syncProgressLabel by viewModel.syncProgressLabel.collectAsStateWithLifecycle()
-    val discoveredClasses by viewModel.discoveredClasses.collectAsStateWithLifecycle()
-    val aiFormatState by viewModel.aiFormatState.collectAsStateWithLifecycle()
-    val directExtractState by viewModel.directExtractState.collectAsStateWithLifecycle()
-    val aiRevisionState by viewModel.aiRevisionState.collectAsStateWithLifecycle()
 
     val recordsState by viewModel.dailyRecordsState.collectAsStateWithLifecycle()
     val pinnedItemsState by viewModel.pinnedItemsState.collectAsStateWithLifecycle()
@@ -193,42 +184,27 @@ private fun CurrentAffairShell(
                         pinnedItemsState = pinnedItemsState,
                         isSyncing = isSyncing,
                         syncProgressLabel = syncProgressLabel,
+                        interactiveImportHint = interactiveImportHint,
                         isUpdateAvailable = isUpdateAvailable,
                         availableUpdateVersion = availableUpdateConfig.latestVersion,
-                        discoveredClass = discoveredClasses[selectedCategory],
-                        directExtractState = directExtractState,
-                        aiRevisionState = aiRevisionState,
                         onSelectCategory = viewModel::selectCategory,
-                        onSyncCheck = { viewModel.runDailySyncCheck(manual = true) },
                         onSyncGeminiChat = { viewModel.syncFromGeminiShareLink(manual = true) },
+                        onOpenLiveGeminiBrowser = viewModel::openLiveGeminiBrowser,
                         onCancelSync = { viewModel.cancelActiveSync(showFeedback = true) },
                         onOpenUpdateModal = viewModel::openUpdateModal,
-                        onOpenSettings = { viewModel.selectTab(BottomNavTab.SETTINGS) },
                         onOpenPasteModal = viewModel::openPasteModal,
-                        onExtractYouTubeDirect = { url, dateOverride ->
-                            viewModel.extractAndSaveFromYouTubeUrl(url, dateOverride)
-                        },
                         onPrevMonth = { viewModel.changeMonth(-1) },
                         onNextMonth = { viewModel.changeMonth(1) },
                         onSelectDate = viewModel::selectDate,
                         onJumpToSyncedDate = viewModel::selectDateAndFocusMonth,
-                        onOpenVideoUrl = { url -> openExternalUrl(context, url) },
-                        onCopyRawUrl = { url, date, cat ->
-                            copyToClipboard(context, url)
-                            viewModel.logCopyAction(
-                                text = url,
-                                date = date,
-                                category = cat,
-                                toastMsg = "क्लास लिंक कॉपी हो गया"
-                            )
-                        },
+                        onOpenSourceUrl = { url -> openExternalUrl(context, url) },
                         onCopyLink = { rec ->
                             copyToClipboard(context, rec.videoUrl)
                             viewModel.logCopyAction(
                                 text = rec.videoUrl,
                                 date = rec.date,
                                 category = rec.categoryEnum(),
-                                toastMsg = "लिंक कॉपी हो गया (5 दिन तक सुरक्षित)"
+                                toastMsg = "Gemini चैट लिंक कॉपी हो गया"
                             )
                         },
                         onCopyAllNotes = { rec ->
@@ -241,6 +217,26 @@ private fun CurrentAffairShell(
                                 date = rec.date,
                                 category = rec.categoryEnum(),
                                 toastMsg = "सभी प्रश्न और लिंक कॉपी हो गए"
+                            )
+                        },
+                        onCopyQaOnly = { rec ->
+                            val qaText = SyncAndVersionEngine.formatPatternText(rec.items)
+                            copyToClipboard(context, qaText)
+                            viewModel.logCopyAction(
+                                text = qaText,
+                                date = rec.date,
+                                category = rec.categoryEnum(),
+                                toastMsg = "सभी ${rec.items.size} प्रश्न-उत्तर कॉपी हो गए"
+                            )
+                        },
+                        onCopySingleItem = { item, rec ->
+                            val formatted = "${item.title}\nप्रश्न: ${item.question}\nउत्तर: ${item.answer}\nविवरण: ${item.detail}"
+                            copyToClipboard(context, formatted)
+                            viewModel.logCopyAction(
+                                text = formatted,
+                                date = rec.date,
+                                category = rec.categoryEnum(),
+                                toastMsg = "प्रश्न कॉपी हो गया"
                             )
                         },
                         onShareWhatsApp = { rec ->
@@ -283,23 +279,7 @@ private fun CurrentAffairShell(
                         },
                         onTogglePin = { item, rec ->
                             viewModel.togglePin(item, rec.date, rec.categoryEnum(), rec.videoUrl)
-                        },
-                        onGenerateAiRevision = { rec ->
-                            viewModel.generateQuickRevisionWithGemini(rec)
-                        },
-                        onReExtractRecord = { rec ->
-                            viewModel.reExtractRecord(rec)
-                        },
-                        onCopyAiRevision = { summaryText ->
-                            copyToClipboard(context, summaryText)
-                            viewModel.logCopyAction(
-                                text = summaryText,
-                                date = selectedDate,
-                                category = selectedCategory,
-                                toastMsg = "Gemini रिविजन कैप्सूल कॉपी हो गया"
-                            )
-                        },
-                        onDismissAiRevision = viewModel::dismissRevisionCard
+                        }
                     )
                 }
 
@@ -312,7 +292,6 @@ private fun CurrentAffairShell(
                         lastSyncSummary = lastSyncSummary,
                         versionConfig = availableUpdateConfig,
                         isCheckingUpdate = isCheckingUpdate,
-                        customGeminiApiKey = customGeminiApiKey,
                         githubRepo = githubRepo,
                         geminiShareUrl = geminiShareUrl,
                         onSelectBackground = viewModel::setBackgroundTheme,
@@ -337,18 +316,17 @@ private fun CurrentAffairShell(
                                 toastMsg = "दोबारा कॉपी हो गया"
                             )
                         },
-                        onSyncCheck = { viewModel.runDailySyncCheck(manual = true) },
                         onSyncGeminiChat = { viewModel.syncFromGeminiShareLink(manual = true) },
+                        onOpenLiveGeminiBrowser = viewModel::openLiveGeminiBrowser,
                         onSaveGeminiShareUrl = viewModel::saveGeminiShareUrl,
                         onOpenGeminiShareUrl = { url -> openExternalUrl(context, url) },
-                        onSaveCustomGeminiApiKey = viewModel::saveCustomGeminiApiKey,
                         onSaveGithubRepo = viewModel::saveGithubRepo,
                         onCheckUpdate = { viewModel.checkForAppUpdates(manual = true) }
                     )
                 }
             }
 
-            // Balanced iOS Liquid Glass Floating Bottom Navigation Bar (Only 2 Tabs)
+            // Balanced Liquid Glass Floating Bottom Navigation Bar (Only 2 Tabs)
             LiquidGlassBottomNavBar(
                 activeTab = activeTab,
                 onSelectTab = viewModel::selectTab,
@@ -381,21 +359,30 @@ private fun CurrentAffairShell(
                 }
             }
 
-            // Manual "+ लिंक पेस्ट करें" + Gemini 4-Line Formatter Modal
+            // Manual Gemini Notes / Link Paste Modal
             if (showPasteModal) {
                 ManualPasteDialog(
                     selectedDate = selectedDate,
                     selectedCategory = selectedCategory,
-                    initialVideoUrl = pasteModalInitialUrl,
-                    aiFormatState = aiFormatState,
-                    onFormatWithGemini = viewModel::formatRawNotesWithGemini,
-                    onExtractFromYouTube = viewModel::extractNotesFromYouTubeInModal,
-                    onConsumeAiFormatted = viewModel::clearAiFormatState,
+                    defaultGeminiShareUrl = geminiShareUrl,
                     onDismiss = viewModel::closePasteModal,
                     onSave = { url, notes ->
-                        copyToClipboard(context, "$url\n\n$notes")
+                        if (notes.isNotBlank()) {
+                            copyToClipboard(context, notes)
+                        }
                         viewModel.saveManualEntry(url, notes)
                     }
+                )
+            }
+
+            // In-App Live Google Gemini Share Chat Importer
+            if (showLiveGeminiBrowser) {
+                GeminiLiveImportDialog(
+                    shareUrl = geminiShareUrl,
+                    onImportExtractedText = { rawText, url ->
+                        viewModel.importExtractedGeminiChatText(rawText, url)
+                    },
+                    onDismiss = viewModel::closeLiveGeminiBrowser
                 )
             }
 

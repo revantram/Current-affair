@@ -382,16 +382,15 @@ private fun LegendDotItem(color: Color, label: String) {
 @Composable
 fun DateMetaAndShareCard(
     record: DailyRecord,
-    onOpenVideoUrl: (String) -> Unit,
+    onOpenSourceUrl: (String) -> Unit,
     onCopyLink: () -> Unit,
     onCopyAllNotes: () -> Unit,
+    onCopyQaOnly: () -> Unit,
     onShareWhatsApp: () -> Unit,
     onCopyGoogleDocs: () -> Unit,
     onCopyMeriTaiyari: () -> Unit,
-    onGenerateAiRevision: () -> Unit,
-    isAiRevisionLoading: Boolean,
-    onReExtractRecord: () -> Unit,
-    isReExtracting: Boolean,
+    onSyncGeminiChat: () -> Unit,
+    isSyncing: Boolean,
     modifier: Modifier = Modifier
 ) {
     val palette = LocalAppPalette.current
@@ -412,7 +411,7 @@ fun DateMetaAndShareCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "तारीख: ${record.date}",
+                    text = "तारीख: ${record.date} (${record.items.size} प्रश्न)",
                     style = MaterialTheme.typography.titleMedium,
                     color = palette.textPrimary,
                     fontWeight = FontWeight.Bold
@@ -445,7 +444,7 @@ fun DateMetaAndShareCard(
 
             Spacer(modifier = Modifier.height(10.dp))
 
-            // Video link row
+            // Connected Gemini Share source link row
             Surface(
                 shape = RoundedCornerShape(12.dp),
                 color = palette.surfaceElevated,
@@ -466,7 +465,7 @@ fun DateMetaAndShareCard(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier
                             .weight(1f)
-                            .clickable { onOpenVideoUrl(record.videoUrl) }
+                            .clickable { onOpenSourceUrl(record.videoUrl) }
                             .padding(end = 8.dp)
                     )
                     GlassChipButton(
@@ -481,7 +480,7 @@ fun DateMetaAndShareCard(
 
             Spacer(modifier = Modifier.height(10.dp))
 
-            // 1-Tap Copy & Share Bar + Gemini Quick Revision
+            // 1-Tap Copy & Share Bar
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
@@ -492,6 +491,14 @@ fun DateMetaAndShareCard(
                     highlighted = true,
                     testTag = "copy_all_notes_button",
                     onClick = onCopyAllNotes
+                )
+                GlassChipButton(
+                    label = "केवल प्रश्न-उत्तर कॉपी",
+                    icon = AppIcons.Description,
+                    highlighted = true,
+                    accentOverride = palette.accentNational,
+                    testTag = "copy_qa_only_button",
+                    onClick = onCopyQaOnly
                 )
                 GlassChipButton(
                     label = "WhatsApp",
@@ -515,19 +522,11 @@ fun DateMetaAndShareCard(
                     onClick = onCopyMeriTaiyari
                 )
                 GlassChipButton(
-                    label = if (isAiRevisionLoading) "रिविजन बन रहा..." else "Gemini रिविजन",
-                    icon = AppIcons.AutoAwesome,
-                    highlighted = true,
-                    accentOverride = palette.accentNational,
-                    testTag = "gemini_quick_revision_button",
-                    onClick = onGenerateAiRevision
-                )
-                GlassChipButton(
-                    label = if (isReExtracting) "अपडेट हो रहा..." else "दोबारा निकालें",
+                    label = if (isSyncing) "सिंक हो रहा..." else "चैट से अपडेट",
                     icon = Icons.Rounded.Refresh,
                     highlighted = false,
                     testTag = "re_extract_record_button",
-                    onClick = onReExtractRecord
+                    onClick = onSyncGeminiChat
                 )
             }
         }
@@ -585,6 +584,7 @@ fun GlassChipButton(
 fun StudyQaCard(
     item: QaItem,
     isPinned: Boolean,
+    onCopyItem: () -> Unit,
     onTogglePin: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -600,7 +600,7 @@ fun StudyQaCard(
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 15.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            // Line 1: Short Title + Pin Button
+            // Line 1: Short Title + 1-Tap Copy & Pin Buttons
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -613,38 +613,72 @@ fun StudyQaCard(
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier
                         .weight(1f)
-                        .padding(end = 10.dp)
+                        .padding(end = 8.dp)
                 )
 
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = if (isPinned) palette.accentRajasthan.copy(alpha = 0.20f) else palette.surfaceElevated,
-                    border = BorderStroke(
-                        1.dp,
-                        if (isPinned) palette.accentRajasthan else palette.borderSubtle
-                    ),
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(10.dp))
-                        .clickable(onClick = onTogglePin)
-                        .testTag("pin_button_${item.id}")
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = palette.accentPrimary.copy(alpha = 0.16f),
+                        border = BorderStroke(1.dp, palette.accentPrimary.copy(alpha = 0.40f)),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable(onClick = onCopyItem)
+                            .testTag("copy_item_button_${item.id}")
                     ) {
-                        Icon(
-                            imageVector = if (isPinned) Icons.Rounded.Star else AppIcons.StarOutline,
-                            contentDescription = if (isPinned) "पिन हटाएं" else "पिन करें",
-                            tint = if (isPinned) palette.accentRajasthan else palette.textMuted,
-                            modifier = Modifier.size(15.dp)
-                        )
-                        Text(
-                            text = if (isPinned) "पिन है" else "पिन करें",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (isPinned) palette.accentRajasthan else palette.textMuted,
-                            fontWeight = if (isPinned) FontWeight.Bold else FontWeight.SemiBold
-                        )
+                        Row(
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = AppIcons.ContentCopy,
+                                contentDescription = "प्रश्न कॉपी करें",
+                                tint = palette.accentPrimary,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = "कॉपी",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = palette.accentPrimary,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (isPinned) palette.accentRajasthan.copy(alpha = 0.20f) else palette.surfaceElevated,
+                        border = BorderStroke(
+                            1.dp,
+                            if (isPinned) palette.accentRajasthan else palette.borderSubtle
+                        ),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable(onClick = onTogglePin)
+                            .testTag("pin_button_${item.id}")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (isPinned) Icons.Rounded.Star else AppIcons.StarOutline,
+                                contentDescription = if (isPinned) "पिन हटाएं" else "पिन करें",
+                                tint = if (isPinned) palette.accentRajasthan else palette.textMuted,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Text(
+                                text = if (isPinned) "पिन है" else "पिन",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (isPinned) palette.accentRajasthan else palette.textMuted,
+                                fontWeight = if (isPinned) FontWeight.Bold else FontWeight.SemiBold
+                            )
+                        }
                     }
                 }
             }

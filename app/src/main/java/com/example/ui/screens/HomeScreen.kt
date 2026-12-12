@@ -23,8 +23,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -44,12 +42,7 @@ import com.example.data.CurrentAffairCategory
 import com.example.data.DailyRecord
 import com.example.data.PinnedItem
 import com.example.data.QaItem
-import com.example.data.SeedData
-import com.example.ui.AiFormatState
-import com.example.ui.AiRevisionState
 import com.example.ui.DataUiState
-import com.example.ui.DiscoveredClassInfo
-import com.example.ui.components.AiRevisionCard
 import com.example.ui.components.CategorySwitcherBar
 import com.example.ui.components.DateMetaAndShareCard
 import com.example.ui.components.GlassChipButton
@@ -69,35 +62,28 @@ fun HomeScreen(
     pinnedItemsState: DataUiState<List<PinnedItem>>,
     isSyncing: Boolean,
     syncProgressLabel: String?,
+    interactiveImportHint: String?,
     isUpdateAvailable: Boolean,
     availableUpdateVersion: String,
-    discoveredClass: DiscoveredClassInfo?,
-    directExtractState: AiFormatState,
-    aiRevisionState: AiRevisionState,
     onSelectCategory: (CurrentAffairCategory) -> Unit,
-    onSyncCheck: () -> Unit,
     onSyncGeminiChat: () -> Unit,
+    onOpenLiveGeminiBrowser: () -> Unit,
     onCancelSync: () -> Unit,
     onOpenUpdateModal: () -> Unit,
-    onOpenSettings: () -> Unit,
-    onOpenPasteModal: (String) -> Unit,
-    onExtractYouTubeDirect: (String, String?) -> Unit,
+    onOpenPasteModal: () -> Unit,
     onPrevMonth: () -> Unit,
     onNextMonth: () -> Unit,
     onSelectDate: (String) -> Unit,
     onJumpToSyncedDate: (String) -> Unit,
-    onOpenVideoUrl: (String) -> Unit,
-    onCopyRawUrl: (String, String, CurrentAffairCategory) -> Unit,
+    onOpenSourceUrl: (String) -> Unit,
     onCopyLink: (DailyRecord) -> Unit,
     onCopyAllNotes: (DailyRecord) -> Unit,
+    onCopyQaOnly: (DailyRecord) -> Unit,
+    onCopySingleItem: (QaItem, DailyRecord) -> Unit,
     onShareWhatsApp: (DailyRecord) -> Unit,
     onCopyGoogleDocs: (DailyRecord) -> Unit,
     onCopyMeriTaiyari: (DailyRecord) -> Unit,
-    onTogglePin: (QaItem, DailyRecord) -> Unit,
-    onGenerateAiRevision: (DailyRecord) -> Unit,
-    onReExtractRecord: (DailyRecord) -> Unit,
-    onCopyAiRevision: (String) -> Unit,
-    onDismissAiRevision: () -> Unit
+    onTogglePin: (QaItem, DailyRecord) -> Unit
 ) {
     val palette = LocalAppPalette.current
     val allRecords = (recordsState as? DataUiState.Success)?.data.orEmpty()
@@ -105,7 +91,7 @@ fun HomeScreen(
         .flatMap { listOf(it.itemId, it.id) }
         .toSet()
 
-    // Map each date to which categories have saved class items (for Dual Dot Indicators)
+    // Map each date to which categories have saved Q&As (for Dual Dot Indicators)
     val recordsByDateAndCategory: Map<String, Set<CurrentAffairCategory>> = buildMap {
         for (rec in allRecords) {
             if (rec.items.isNotEmpty()) {
@@ -156,7 +142,7 @@ fun HomeScreen(
                         border = BorderStroke(1.dp, palette.accentPrimary.copy(alpha = 0.34f))
                     ) {
                         Text(
-                            text = "8:00 AM • 7:00 PM सिंक",
+                            text = "रोज़ 7:00 PM • Gemini सिंक",
                             style = MaterialTheme.typography.labelSmall,
                             color = palette.accentPrimary,
                             fontWeight = FontWeight.Bold,
@@ -166,7 +152,7 @@ fun HomeScreen(
                 }
             }
 
-            // 1.5 Automatic In-App Update Banner (visible whenever a newer release is detected)
+            // 1.5 Automatic In-App Update Banner
             if (isUpdateAvailable) {
                 item(key = "home_update_banner") {
                     Surface(
@@ -205,7 +191,7 @@ fun HomeScreen(
                 }
             }
 
-            // 2. Top Category Switcher
+            // 2. Top Category Switcher (Rajasthan vs National & International)
             item(key = "category_switcher") {
                 CategorySwitcherBar(
                     selectedCategory = selectedCategory,
@@ -213,14 +199,14 @@ fun HomeScreen(
                 )
             }
 
-            // 3. Sync, Connected Gemini Chat & Manual "+ लिंक पेस्ट करें" Toolbar above Calendar
+            // 3. Single-Source Google Gemini Share Chat Toolbar
             item(key = "sync_toolbar") {
                 Column(
                     modifier = Modifier.fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text(
-                        text = "${selectedCategory.sourceHintHi} • Gemini शेयर चैट जुड़ा है",
+                        text = selectedCategory.sourceHintHi,
                         style = MaterialTheme.typography.labelSmall,
                         color = palette.textMuted,
                         maxLines = 2,
@@ -231,26 +217,26 @@ fun HomeScreen(
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         GlassChipButton(
-                            label = if (isSyncing) "सिंक..." else "Gemini चैट सिंक",
-                            icon = AppIcons.AutoAwesome,
+                            label = if (isSyncing) "सिंक हो रहा..." else "Gemini चैट सिंक",
+                            icon = AppIcons.Sync,
                             highlighted = true,
                             accentOverride = palette.accentNational,
                             testTag = "sync_gemini_chat_button",
                             onClick = onSyncGeminiChat
                         )
                         GlassChipButton(
-                            label = if (isSyncing) "जांच..." else "YouTube सिंक",
-                            icon = AppIcons.Sync,
+                            label = "चैट से लाइव लाएं",
+                            icon = AppIcons.AutoAwesome,
                             highlighted = false,
-                            testTag = "sync_check_button",
-                            onClick = onSyncCheck
+                            testTag = "open_live_gemini_browser_button",
+                            onClick = onOpenLiveGeminiBrowser
                         )
                         GlassChipButton(
-                            label = "लिंक पेस्ट करें",
+                            label = "पेस्ट करें",
                             icon = Icons.Rounded.Add,
                             highlighted = false,
                             testTag = "open_paste_modal_button",
-                            onClick = { onOpenPasteModal("") }
+                            onClick = onOpenPasteModal
                         )
                     }
                 }
@@ -331,7 +317,62 @@ fun HomeScreen(
                 }
             }
 
-            // 5. Loading / Error / Empty / Notes Content
+            // Helpful interactive import card if background sync hit a Google consent/login wall
+            if (!isSyncing && !interactiveImportHint.isNullOrBlank()) {
+                item(key = "interactive_import_card") {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(20.dp),
+                        color = palette.surfaceCard,
+                        border = BorderStroke(1.dp, palette.accentNational.copy(alpha = 0.45f))
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Text(
+                                text = "Google Gemini चैट से सीधे प्रश्न लाएं",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = palette.accentNational,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = interactiveImportHint,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = palette.textSecondary
+                            )
+                            Button(
+                                onClick = onOpenLiveGeminiBrowser,
+                                shape = RoundedCornerShape(14.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = palette.accentNational,
+                                    contentColor = MaterialTheme.colorScheme.onTertiary
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .testTag("hint_open_live_gemini_button")
+                            ) {
+                                Icon(
+                                    imageVector = AppIcons.AutoAwesome,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "चैट खोलकर 1 टैप में इम्पोर्ट करें",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 5. Loading / Error / Empty / Copy-Ready Q&A Content
             when (recordsState) {
                 is DataUiState.Loading -> {
                     item(key = "loading") {
@@ -364,131 +405,7 @@ fun HomeScreen(
                 }
                 is DataUiState.Success -> {
                     if (currentRecord == null) {
-                        // Show discovered class from channel if Gemini extraction failed/pending
-                        if (discoveredClass != null) {
-                            item(key = "discovered_class_card") {
-                                val isExtracting = directExtractState is AiFormatState.Loading
-                                Surface(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    shape = RoundedCornerShape(20.dp),
-                                    color = palette.surfaceCard,
-                                    border = BorderStroke(1.dp, palette.accentNational.copy(alpha = 0.45f))
-                                ) {
-                                    Column(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(16.dp),
-                                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        Text(
-                                            text = "${discoveredClass.category.channelHandle} पर नियमित क्लास मिली (${discoveredClass.date})",
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = palette.accentNational,
-                                            fontWeight = FontWeight.Bold
-                                        )
-                                        Text(
-                                            text = discoveredClass.title,
-                                            style = MaterialTheme.typography.titleSmall,
-                                            color = palette.textPrimary,
-                                            fontWeight = FontWeight.Bold
-                                        )
-                                        if (!discoveredClass.errorMessage.isNullOrBlank()) {
-                                            Text(
-                                                text = discoveredClass.errorMessage,
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.error
-                                            )
-                                        }
-                                        Button(
-                                            onClick = {
-                                                onExtractYouTubeDirect(
-                                                    discoveredClass.videoUrl,
-                                                    discoveredClass.date
-                                                )
-                                            },
-                                            enabled = !isExtracting,
-                                            shape = RoundedCornerShape(14.dp),
-                                            colors = ButtonDefaults.buttonColors(
-                                                containerColor = palette.accentNational,
-                                                contentColor = MaterialTheme.colorScheme.onTertiary
-                                            ),
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .height(48.dp)
-                                                .testTag("retry_discovered_extract_button")
-                                        ) {
-                                            if (isExtracting) {
-                                                CircularProgressIndicator(
-                                                    modifier = Modifier.size(18.dp),
-                                                    strokeWidth = 2.dp,
-                                                    color = MaterialTheme.colorScheme.onTertiary
-                                                )
-                                                Spacer(modifier = Modifier.width(8.dp))
-                                                Text(
-                                                    text = "Gemini 4-लाइन नोट्स बना रहा है...",
-                                                    style = MaterialTheme.typography.labelLarge,
-                                                    fontWeight = FontWeight.Bold
-                                                )
-                                            } else {
-                                                Icon(
-                                                    imageVector = AppIcons.AutoAwesome,
-                                                    contentDescription = null,
-                                                    modifier = Modifier.size(18.dp)
-                                                )
-                                                Spacer(modifier = Modifier.width(6.dp))
-                                                Text(
-                                                    text = "इस क्लास से 4-लाइन नोट्स निकालें",
-                                                    style = MaterialTheme.typography.labelLarge,
-                                                    fontWeight = FontWeight.Bold
-                                                )
-                                            }
-                                        }
-                                        val showSettingsShortcut = discoveredClass.errorMessage
-                                            ?.let { "API Key" in it || "App Check" in it || "सेटिंग्स" in it } == true
-                                        Row(
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            GlassChipButton(
-                                                label = "लिंक कॉपी",
-                                                icon = AppIcons.ContentCopy,
-                                                highlighted = false,
-                                                onClick = {
-                                                    onCopyRawUrl(
-                                                        discoveredClass.videoUrl,
-                                                        discoveredClass.date,
-                                                        discoveredClass.category
-                                                    )
-                                                }
-                                            )
-                                            GlassChipButton(
-                                                label = "YouTube खोलें",
-                                                icon = Icons.Rounded.PlayArrow,
-                                                highlighted = false,
-                                                onClick = { onOpenVideoUrl(discoveredClass.videoUrl) }
-                                            )
-                                        }
-                                        if (showSettingsShortcut) {
-                                            GlassChipButton(
-                                                label = "सेटिंग्स में Gemini Key जोड़ें",
-                                                icon = Icons.Rounded.Settings,
-                                                highlighted = true,
-                                                testTag = "open_settings_for_api_key_button",
-                                                onClick = onOpenSettings
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
                         item(key = "empty_date") {
-                            val hasSuggestedNationalClass =
-                                selectedCategory == CurrentAffairCategory.NATIONAL_INTERNATIONAL &&
-                                    selectedDate == SeedData.SEED_DATE &&
-                                    discoveredClass == null
-                            val isExtracting = directExtractState is AiFormatState.Loading
-
                             Surface(
                                 modifier = Modifier.fillMaxWidth(),
                                 shape = RoundedCornerShape(20.dp),
@@ -509,7 +426,7 @@ fun HomeScreen(
                                     )
                                     Spacer(modifier = Modifier.height(10.dp))
                                     Text(
-                                        text = "$selectedDate — कोई क्लास डेटा उपलब्ध नहीं",
+                                        text = "$selectedDate — अभी कोई प्रश्न-उत्तर सेव नहीं हैं",
                                         style = MaterialTheme.typography.titleSmall,
                                         color = palette.textPrimary,
                                         fontWeight = FontWeight.Bold,
@@ -517,11 +434,7 @@ fun HomeScreen(
                                     )
                                     Spacer(modifier = Modifier.height(6.dp))
                                     Text(
-                                        text = if (hasSuggestedNationalClass) {
-                                            "${selectedCategory.channelHandle} से सुबह 8:00 AM ऑटो-सिंक (या सीधे दिए गए लिंक से प्रश्न निकालें)।"
-                                        } else {
-                                            "जिस दिन क्लास नहीं होती या केवल मैराथन/रविवार क्लास होती है, वह तारीख खाली रहती है। ${selectedCategory.channelHandle} से जांचने के लिए नीचे दबाएं।"
-                                        },
+                                        text = "रोज़ शाम 7:00 बजे जुड़े हुए Google Gemini शेयर चैट से राजस्थान और राष्ट्रीय करंट अफेयर के प्रश्न-उत्तर अपने आप यहाँ आ जाते हैं।",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = palette.textSecondary,
                                         textAlign = TextAlign.Center
@@ -530,7 +443,7 @@ fun HomeScreen(
                                     if (latestSyncedForCategory != null) {
                                         Spacer(modifier = Modifier.height(12.dp))
                                         GlassChipButton(
-                                            label = "नवीनतम सिंक क्लास देखें: ${latestSyncedForCategory.date}",
+                                            label = "नवीनतम सेव तारीख देखें: ${latestSyncedForCategory.date}",
                                             icon = AppIcons.CalendarMonth,
                                             highlighted = true,
                                             testTag = "jump_latest_synced_date_button",
@@ -538,99 +451,25 @@ fun HomeScreen(
                                         )
                                     }
 
-                                    if (directExtractState is AiFormatState.Error) {
-                                        Spacer(modifier = Modifier.height(10.dp))
-                                        Text(
-                                            text = directExtractState.message,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.error,
-                                            textAlign = TextAlign.Center
-                                        )
-                                    }
-
                                     Spacer(modifier = Modifier.height(14.dp))
 
-                                    if (hasSuggestedNationalClass) {
-                                        Button(
-                                            onClick = {
-                                                onExtractYouTubeDirect(
-                                                    SeedData.NATIONAL_10_DEC_VIDEO_URL,
-                                                    selectedDate
-                                                )
-                                            },
-                                            enabled = !isExtracting,
-                                            shape = RoundedCornerShape(14.dp),
-                                            colors = ButtonDefaults.buttonColors(
-                                                containerColor = palette.accentNational,
-                                                contentColor = MaterialTheme.colorScheme.onTertiary
-                                            ),
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .height(48.dp)
-                                                .testTag("extract_national_10dec_button")
-                                        ) {
-                                            if (isExtracting) {
-                                                CircularProgressIndicator(
-                                                    modifier = Modifier.size(18.dp),
-                                                    strokeWidth = 2.dp,
-                                                    color = MaterialTheme.colorScheme.onTertiary
-                                                )
-                                                Spacer(modifier = Modifier.width(8.dp))
-                                                Text(
-                                                    text = "YouTube से प्रश्न निकल रहे हैं...",
-                                                    style = MaterialTheme.typography.labelLarge,
-                                                    fontWeight = FontWeight.Bold
-                                                )
-                                            } else {
-                                                Icon(
-                                                    imageVector = AppIcons.AutoAwesome,
-                                                    contentDescription = null,
-                                                    modifier = Modifier.size(18.dp)
-                                                )
-                                                Spacer(modifier = Modifier.width(6.dp))
-                                                Text(
-                                                    text = "इस क्लास से प्रश्न निकालें (Gemini)",
-                                                    style = MaterialTheme.typography.labelLarge,
-                                                    fontWeight = FontWeight.Bold
-                                                )
-                                            }
-                                        }
-                                        Spacer(modifier = Modifier.height(8.dp))
-                                        Row(
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            GlassChipButton(
-                                                label = if (isSyncing) "सिंक हो रहा..." else "चैनल सिंक चेक",
-                                                icon = AppIcons.Sync,
-                                                highlighted = false,
-                                                onClick = onSyncCheck
-                                            )
-                                            GlassChipButton(
-                                                label = "अन्य लिंक पेस्ट करें",
-                                                icon = Icons.Rounded.Add,
-                                                highlighted = false,
-                                                onClick = { onOpenPasteModal(SeedData.NATIONAL_10_DEC_VIDEO_URL) }
-                                            )
-                                        }
-                                    } else {
-                                        Row(
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            GlassChipButton(
-                                                label = if (isSyncing) "सिंक हो रहा..." else "ऑटो-सिंक चेक",
-                                                icon = AppIcons.Sync,
-                                                highlighted = true,
-                                                onClick = onSyncCheck
-                                            )
-                                            GlassChipButton(
-                                                label = "लिंक पेस्ट करें",
-                                                icon = Icons.Rounded.Add,
-                                                highlighted = false,
-                                                onClick = { onOpenPasteModal("") }
-                                            )
-                                        }
+                                    FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        GlassChipButton(
+                                            label = if (isSyncing) "सिंक हो रहा..." else "अभी सिंक करें",
+                                            icon = AppIcons.Sync,
+                                            highlighted = true,
+                                            accentOverride = palette.accentNational,
+                                            onClick = onSyncGeminiChat
+                                        )
+                                        GlassChipButton(
+                                            label = "चैट खोलकर लाएं",
+                                            icon = AppIcons.AutoAwesome,
+                                            highlighted = false,
+                                            onClick = onOpenLiveGeminiBrowser
+                                        )
                                     }
                                 }
                             }
@@ -639,28 +478,16 @@ fun HomeScreen(
                         item(key = "meta_card_${currentRecord.id}") {
                             DateMetaAndShareCard(
                                 record = currentRecord,
-                                onOpenVideoUrl = onOpenVideoUrl,
+                                onOpenSourceUrl = onOpenSourceUrl,
                                 onCopyLink = { onCopyLink(currentRecord) },
                                 onCopyAllNotes = { onCopyAllNotes(currentRecord) },
+                                onCopyQaOnly = { onCopyQaOnly(currentRecord) },
                                 onShareWhatsApp = { onShareWhatsApp(currentRecord) },
                                 onCopyGoogleDocs = { onCopyGoogleDocs(currentRecord) },
                                 onCopyMeriTaiyari = { onCopyMeriTaiyari(currentRecord) },
-                                onGenerateAiRevision = { onGenerateAiRevision(currentRecord) },
-                                isAiRevisionLoading = aiRevisionState is AiRevisionState.Loading ||
-                                    aiRevisionState is AiRevisionState.Streaming,
-                                onReExtractRecord = { onReExtractRecord(currentRecord) },
-                                isReExtracting = directExtractState is AiFormatState.Loading
+                                onSyncGeminiChat = onSyncGeminiChat,
+                                isSyncing = isSyncing
                             )
-                        }
-
-                        if (aiRevisionState !is AiRevisionState.Idle) {
-                            item(key = "ai_revision_card") {
-                                AiRevisionCard(
-                                    state = aiRevisionState,
-                                    onCopySummary = onCopyAiRevision,
-                                    onDismiss = onDismissAiRevision
-                                )
-                            }
                         }
 
                         items(
@@ -670,6 +497,7 @@ fun HomeScreen(
                             StudyQaCard(
                                 item = qaItem,
                                 isPinned = qaItem.id in pinnedIds,
+                                onCopyItem = { onCopySingleItem(qaItem, currentRecord) },
                                 onTogglePin = { onTogglePin(qaItem, currentRecord) }
                             )
                         }

@@ -1,14 +1,14 @@
 {
-  "currentVersion": "1.9.0",
-  "latestVersion": "1.9.0",
-  "releaseTag": "v1.9.0",
+  "currentVersion": "2.0.0",
+  "latestVersion": "2.0.0",
+  "releaseTag": "v2.0.0",
   "githubRepo": "",
-  "releaseTitle": "नया अपडेट v1.9.0 उपलब्ध है",
+  "releaseTitle": "नया अपडेट v2.0.0 उपलब्ध है",
   "changelog": [
-    "सीधे Gemini शेयर चैट (share.gemini.google/ssF5SxSPJXSj) से राजस्थान व राष्ट्रीय प्रश्न-उत्तर ऑटो-सिंक",
-    "Gemini ऐप से Share → करंट अफेयर करते ही 1 सेकंड में दोनों श्रेणियों के प्रश्न सीधे सेव",
-    "ऐप का साइज लगभग आधा (~12 MB Release APK) और apksigner से प्रमाणित स्थायी साइनिंग",
-    "Firebase App Check फिक्स, सुरक्षित WebView और स्टैंडर्ड Gemini बैकअप"
+    "सभी YouTube सर्च व App Check सिस्टम बंद — अब केवल Google Gemini शेयर चैट (share.gemini.google/mQgNBiz3fsjG) से रोज़ शाम 7:00 बजे ऑटो-सिंक",
+    "ऐप के अंदर 'चैट से लाइव लाएं' विकल्प से 1 टैप में राजस्थान व राष्ट्रीय प्रश्न-उत्तर सीधे इम्पोर्ट",
+    "हर प्रश्न कार्ड पर 1-टैप 'कॉपी' और 'केवल प्रश्न-उत्तर कॉपी' बटन जोड़ा गया",
+    "और भी हल्का Release APK साइज और स्थायी साइनिंग"
   ],
   "downloadUrl": ""
 }
