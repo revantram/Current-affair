@@ -7,8 +7,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -28,15 +26,9 @@ import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -51,7 +43,6 @@ import com.example.data.AppFontSize
 import com.example.data.CopyHistoryEntry
 import com.example.data.PinnedItem
 import com.example.data.SyncAndVersionEngine
-import com.example.data.SyncCheckSummary
 import com.example.data.VersionConfig
 import com.example.ui.DataUiState
 import com.example.ui.components.GlassChipButton
@@ -62,36 +53,26 @@ import com.example.ui.theme.OceanTop
 import com.example.ui.theme.OledBlack
 import com.example.ui.theme.SlateBgTop
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(
     backgroundTheme: AppBackgroundTheme,
     fontSize: AppFontSize,
     pinnedItemsState: DataUiState<List<PinnedItem>>,
     copyHistoryState: DataUiState<List<CopyHistoryEntry>>,
-    lastSyncSummary: SyncCheckSummary?,
     versionConfig: VersionConfig,
+    isUpdateAvailable: Boolean,
     isCheckingUpdate: Boolean,
-    githubRepo: String,
-    geminiShareUrl: String,
     onSelectBackground: (AppBackgroundTheme) -> Unit,
     onSelectFontSize: (AppFontSize) -> Unit,
     onCopyPinnedItem: (PinnedItem) -> Unit,
     onUnpinItem: (String) -> Unit,
     onRecopyHistory: (CopyHistoryEntry) -> Unit,
-    onSyncGeminiChat: () -> Unit,
-    onOpenLiveGeminiBrowser: () -> Unit,
-    onSaveGeminiShareUrl: (String) -> Unit,
-    onOpenGeminiShareUrl: (String) -> Unit,
-    onSaveGithubRepo: (String) -> Unit,
-    onCheckUpdate: () -> Unit
+    onCheckUpdate: () -> Unit,
+    onOpenUpdateModal: () -> Unit
 ) {
     val palette = LocalAppPalette.current
     val pinnedItems = (pinnedItemsState as? DataUiState.Success)?.data.orEmpty()
     val copyHistory = (copyHistoryState as? DataUiState.Success)?.data.orEmpty()
-
-    var githubRepoDraft by rememberSaveable(githubRepo) { mutableStateOf(githubRepo) }
-    var geminiShareUrlDraft by rememberSaveable(geminiShareUrl) { mutableStateOf(geminiShareUrl) }
 
     Box(
         modifier = Modifier.fillMaxSize(),
@@ -115,86 +96,7 @@ fun SettingsScreen(
                 )
             }
 
-            // 1. Primary & Only Data Source: Connected Google Gemini Share Chat (7:00 PM IST)
-            item(key = "gemini_share_chat_source") {
-                val shareFieldColors = OutlinedTextFieldDefaults.colors(
-                    focusedTextColor = palette.textPrimary,
-                    unfocusedTextColor = palette.textPrimary,
-                    focusedContainerColor = palette.surfaceElevated,
-                    unfocusedContainerColor = palette.surfaceElevated,
-                    focusedBorderColor = palette.accentNational,
-                    unfocusedBorderColor = palette.borderSubtle,
-                    focusedPlaceholderColor = palette.textMuted,
-                    unfocusedPlaceholderColor = palette.textMuted
-                )
-                SettingsSectionCard(
-                    title = "Google Gemini शेयर चैट (रोज़ शाम 7:00 PM ऑटो-सिंक)",
-                    icon = AppIcons.Link,
-                    iconTint = palette.accentNational
-                ) {
-                    Text(
-                        text = "• यह ऐप केवल आपके जुड़े हुए Google Gemini शेयर चैट लिंक से डेटा लेता है।\n• रोज़ शाम 7:00 बजे राजस्थान और राष्ट्रीय/अंतर्राष्ट्रीय करंट अफेयर के प्रश्न-उत्तर अपने आप अलग-अलग श्रेणियों में कॉपी-तैयार सेव हो जाते हैं।\n• आप Gemini ऐप से सीधे Share → करंट अफेयर करके भी तुरंत इम्पोर्ट कर सकते हैं।",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = palette.textSecondary
-                    )
-                    if (lastSyncSummary != null) {
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Text(
-                            text = "अंतिम सिंक (${lastSyncSummary.checkedAtIstLabel}): ${lastSyncSummary.statusMessageHi}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = palette.accentPrimary
-                        )
-                    }
-                    Spacer(modifier = Modifier.height(10.dp))
-                    OutlinedTextField(
-                        value = geminiShareUrlDraft,
-                        onValueChange = { geminiShareUrlDraft = it },
-                        placeholder = { Text("https://share.gemini.google/...") },
-                        singleLine = true,
-                        shape = RoundedCornerShape(12.dp),
-                        colors = shareFieldColors,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("settings_gemini_share_url_input")
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        GlassChipButton(
-                            label = "सेव व सिंक करें",
-                            icon = AppIcons.Sync,
-                            highlighted = true,
-                            accentOverride = palette.accentNational,
-                            testTag = "settings_save_gemini_share_button",
-                            onClick = { onSaveGeminiShareUrl(geminiShareUrlDraft) }
-                        )
-                        GlassChipButton(
-                            label = "लाइव इम्पोर्ट",
-                            icon = AppIcons.AutoAwesome,
-                            highlighted = false,
-                            testTag = "settings_live_gemini_import_button",
-                            onClick = onOpenLiveGeminiBrowser
-                        )
-                        GlassChipButton(
-                            label = "अभी सिंक",
-                            highlighted = false,
-                            testTag = "settings_sync_gemini_share_button",
-                            onClick = onSyncGeminiChat
-                        )
-                        if (geminiShareUrl.isNotBlank()) {
-                            GlassChipButton(
-                                label = "चैट खोलें",
-                                highlighted = false,
-                                onClick = { onOpenGeminiShareUrl(geminiShareUrl) }
-                            )
-                        }
-                    }
-                }
-            }
-
-            // 2. 4 Background Themes
+            // 1. 4 Background Themes
             item(key = "background_theme") {
                 SettingsSectionCard(
                     title = "बैकग्राउंड और ग्लास थीम",
@@ -440,18 +342,8 @@ fun SettingsScreen(
                 }
             }
 
-            // 6. Automatic In-App GitHub Release Update Checker
+            // 6. Automatic In-App Update (Checks automatically on every app open)
             item(key = "app_update") {
-                val fieldColors = OutlinedTextFieldDefaults.colors(
-                    focusedTextColor = palette.textPrimary,
-                    unfocusedTextColor = palette.textPrimary,
-                    focusedContainerColor = palette.surfaceElevated,
-                    unfocusedContainerColor = palette.surfaceElevated,
-                    focusedBorderColor = palette.accentPrimary,
-                    unfocusedBorderColor = palette.borderSubtle,
-                    focusedPlaceholderColor = palette.textMuted,
-                    unfocusedPlaceholderColor = palette.textMuted
-                )
                 SettingsSectionCard(
                     title = "ऐप ऑटो-अपडेट (बिना पुराना ऐप हटाए)",
                     icon = AppIcons.SystemUpdate,
@@ -469,43 +361,31 @@ fun SettingsScreen(
                                 color = palette.textPrimary,
                                 fontWeight = FontWeight.SemiBold
                             )
+                            Spacer(modifier = Modifier.height(3.dp))
                             Text(
-                                text = if (githubRepo.isNotBlank()) {
-                                    "जुड़ी रिपॉजिटरी: $githubRepo • नया अपडेट आते ही अपने आप पॉपअप दिखेगा।"
+                                text = if (isUpdateAvailable) {
+                                    "नया अपडेट v${versionConfig.latestVersion} उपलब्ध है — 1 क्लिक में डाउनलोड करें।"
                                 } else {
-                                    "नया अपडेट अपने आप पाने के लिए नीचे GitHub रिपॉजिटरी (username/repo) सेव करें या GitHub Release APK इंस्टॉल करें।"
+                                    "नया अपडेट आते ही ऐप खोलते ही स्क्रीन पर अपने आप डाउनलोड विकल्प दिख जाएगा।"
                                 },
                                 style = MaterialTheme.typography.labelSmall,
-                                color = palette.textMuted
+                                color = if (isUpdateAvailable) palette.answerGreen else palette.textMuted
                             )
                         }
                         Spacer(modifier = Modifier.width(8.dp))
                         GlassChipButton(
-                            label = if (isCheckingUpdate) "जांच..." else "अपडेट जांचें",
+                            label = when {
+                                isUpdateAvailable -> "अपडेट डाउनलोड"
+                                isCheckingUpdate -> "जांच..."
+                                else -> "अपडेट जांचें"
+                            },
+                            icon = if (isUpdateAvailable) AppIcons.Download else null,
                             highlighted = true,
+                            accentOverride = if (isUpdateAvailable) palette.answerGreen else palette.accentPrimary,
                             testTag = "check_update_button",
-                            onClick = onCheckUpdate
+                            onClick = if (isUpdateAvailable) onOpenUpdateModal else onCheckUpdate
                         )
                     }
-                    Spacer(modifier = Modifier.height(10.dp))
-                    OutlinedTextField(
-                        value = githubRepoDraft,
-                        onValueChange = { githubRepoDraft = it },
-                        placeholder = { Text("GitHub रिपॉजिटरी (जैसे username/repo)") },
-                        singleLine = true,
-                        shape = RoundedCornerShape(12.dp),
-                        colors = fieldColors,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("settings_github_repo_input")
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    GlassChipButton(
-                        label = "रिपॉजिटरी सेव व चेक करें",
-                        highlighted = false,
-                        testTag = "settings_save_github_repo_button",
-                        onClick = { onSaveGithubRepo(githubRepoDraft) }
-                    )
                 }
             }
         }
@@ -524,6 +404,7 @@ private fun SettingsSectionCard(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(20.dp),
         color = palette.surfaceCard,
+        shadowElevation = if (palette.isDark) 0.dp else 1.5.dp,
         border = BorderStroke(1.dp, palette.borderSubtle)
     ) {
         Column(modifier = Modifier.padding(16.dp)) {

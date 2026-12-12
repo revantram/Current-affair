@@ -32,6 +32,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -59,6 +60,7 @@ import androidx.compose.ui.window.DialogProperties
 import com.example.data.CurrentAffairCategory
 import com.example.data.GeminiShareSyncEngine
 import com.example.data.VersionConfig
+import com.example.ui.UpdateDownloadState
 import com.example.ui.theme.AppIcons
 import com.example.ui.theme.LocalAppPalette
 import kotlinx.coroutines.delay
@@ -428,7 +430,9 @@ fun GeminiLiveImportDialog(
 @Composable
 fun CleanUpdateDialog(
     versionConfig: VersionConfig,
+    downloadState: UpdateDownloadState,
     onDownloadClick: () -> Unit,
+    onOpenDownloadedClick: () -> Unit,
     onLaterClick: () -> Unit
 ) {
     val palette = LocalAppPalette.current
@@ -449,11 +453,12 @@ fun CleanUpdateDialog(
                         text = versionConfig.releaseTitle,
                         style = MaterialTheme.typography.titleMedium,
                         color = palette.textPrimary,
-                        fontWeight = FontWeight.Bold
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.weight(1f).padding(end = 8.dp)
                     )
                     Surface(
                         shape = RoundedCornerShape(999.dp),
-                        color = palette.accentPrimary.copy(alpha = 0.16f),
+                        color = palette.accentPrimary.copy(alpha = if (palette.isDark) 0.16f else 0.12f),
                         border = BorderStroke(1.dp, palette.accentPrimary.copy(alpha = 0.35f))
                     ) {
                         Text(
@@ -476,7 +481,7 @@ fun CleanUpdateDialog(
                 )
                 Spacer(modifier = Modifier.height(6.dp))
 
-                versionConfig.changelog.take(3).forEach { bullet ->
+                versionConfig.changelog.take(4).forEach { bullet ->
                     Text(
                         text = "• $bullet",
                         style = MaterialTheme.typography.bodyMedium,
@@ -485,31 +490,151 @@ fun CleanUpdateDialog(
                     )
                 }
 
-                Spacer(modifier = Modifier.height(18.dp))
+                Spacer(modifier = Modifier.height(16.dp))
 
-                Button(
-                    onClick = onDownloadClick,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp)
-                        .testTag("update_download_button"),
-                    shape = RoundedCornerShape(14.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = palette.accentPrimary,
-                        contentColor = MaterialTheme.colorScheme.onPrimary
-                    )
-                ) {
-                    Icon(
-                        imageVector = AppIcons.Download,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = "अभी डाउनलोड व अपडेट करें",
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.Bold
-                    )
+                when (downloadState) {
+                    is UpdateDownloadState.Downloading -> {
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = palette.surfaceElevated,
+                            border = BorderStroke(1.dp, palette.accentPrimary.copy(alpha = 0.35f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "अपडेट डाउनलोड हो रहा है...",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = palette.textPrimary,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        text = "${downloadState.percent}%",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = palette.accentPrimary,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                                if (downloadState.progress > 0f) {
+                                    LinearProgressIndicator(
+                                        progress = { downloadState.progress },
+                                        color = palette.accentPrimary,
+                                        trackColor = palette.borderSubtle,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(7.dp)
+                                    )
+                                } else {
+                                    LinearProgressIndicator(
+                                        color = palette.accentPrimary,
+                                        trackColor = palette.borderSubtle,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(7.dp)
+                                    )
+                                }
+                                Text(
+                                    text = downloadState.sizeLabel,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = palette.textMuted
+                                )
+                            }
+                        }
+                    }
+
+                    is UpdateDownloadState.ReadyToInstall -> {
+                        Button(
+                            onClick = onOpenDownloadedClick,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("update_install_button"),
+                            shape = RoundedCornerShape(14.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = palette.answerGreen,
+                                contentColor = MaterialTheme.colorScheme.onPrimary
+                            )
+                        ) {
+                            Icon(
+                                imageVector = AppIcons.SystemUpdate,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "डाउनलोड पूरा ✓ — इंस्टॉल करने के लिए खोलें",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+
+                    is UpdateDownloadState.Failed -> {
+                        Text(
+                            text = downloadState.reasonHi,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.padding(bottom = 8.dp)
+                        )
+                        Button(
+                            onClick = onDownloadClick,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("update_download_button"),
+                            shape = RoundedCornerShape(14.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = palette.accentPrimary,
+                                contentColor = MaterialTheme.colorScheme.onPrimary
+                            )
+                        ) {
+                            Icon(
+                                imageVector = AppIcons.Download,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "फिर से डाउनलोड करें",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+
+                    UpdateDownloadState.Idle -> {
+                        Button(
+                            onClick = onDownloadClick,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("update_download_button"),
+                            shape = RoundedCornerShape(14.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = palette.accentPrimary,
+                                contentColor = MaterialTheme.colorScheme.onPrimary
+                            )
+                        ) {
+                            Icon(
+                                imageVector = AppIcons.Download,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "1-क्लिक डाउनलोड व अपडेट करें",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
                 }
 
                 Spacer(modifier = Modifier.height(6.dp))
@@ -522,7 +647,7 @@ fun CleanUpdateDialog(
                         .testTag("update_later_button")
                 ) {
                     Text(
-                        text = "बाद में",
+                        text = if (downloadState is UpdateDownloadState.Downloading) "बैकग्राउंड में डाउनलोड चलने दें" else "बाद में",
                         style = MaterialTheme.typography.labelLarge,
                         color = palette.textMuted
                     )

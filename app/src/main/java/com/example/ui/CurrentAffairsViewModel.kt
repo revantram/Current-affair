@@ -1,6 +1,9 @@
 package com.example.ui
 
+import android.app.DownloadManager
 import android.content.Context
+import android.net.Uri
+import android.os.Environment
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -20,6 +23,7 @@ import com.example.data.SyncAndVersionEngine
 import com.example.data.SyncCheckSummary
 import com.example.data.VersionConfig
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -32,10 +36,13 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.Calendar
+import java.util.Locale
 import java.util.TimeZone
 
 private const val TAG = "CurrentAffairsVM"
+private const val DEFAULT_GITHUB_REPO = "revantram/Current-affair"
 
 enum class BottomNavTab { HOME, SETTINGS }
 
@@ -43,6 +50,20 @@ sealed interface DataUiState<out T> {
     data object Loading : DataUiState<Nothing>
     data class Success<T>(val data: T) : DataUiState<T>
     data class Error(val message: String) : DataUiState<Nothing>
+}
+
+sealed interface UpdateDownloadState {
+    data object Idle : UpdateDownloadState
+    data class Downloading(
+        val progress: Float,
+        val percent: Int,
+        val sizeLabel: String
+    ) : UpdateDownloadState
+    data class ReadyToInstall(
+        val fileUri: Uri?,
+        val fileName: String
+    ) : UpdateDownloadState
+    data class Failed(val reasonHi: String) : UpdateDownloadState
 }
 
 class CurrentAffairsViewModel(
@@ -102,7 +123,10 @@ class CurrentAffairsViewModel(
     private val _isCheckingUpdate = MutableStateFlow(false)
     val isCheckingUpdate: StateFlow<Boolean> = _isCheckingUpdate.asStateFlow()
 
-    private val _githubRepo = MutableStateFlow(versionConfig.githubRepo)
+    private val _updateDownloadState = MutableStateFlow<UpdateDownloadState>(UpdateDownloadState.Idle)
+    val updateDownloadState: StateFlow<UpdateDownloadState> = _updateDownloadState.asStateFlow()
+
+    private val _githubRepo = MutableStateFlow(versionConfig.githubRepo.ifBlank { DEFAULT_GITHUB_REPO })
     val githubRepo: StateFlow<String> = _githubRepo.asStateFlow()
 
     private val _geminiShareUrl = MutableStateFlow(GeminiShareSyncEngine.DEFAULT_GEMINI_SHARE_URL)
@@ -171,6 +195,7 @@ class CurrentAffairsViewModel(
     private val cleanedIds = mutableSetOf<String>()
     private var lastAutoGeminiShareSyncKey: String? = null
     private var activeSyncJob: Job? = null
+    private var activeDownloadJob: Job? = null
     private var lastAutoUpdateCheckMillis: Long = 0L
 
     init {
@@ -331,24 +356,16 @@ class CurrentAffairsViewModel(
 
     fun checkForAppUpdates(manual: Boolean) {
         val now = System.currentTimeMillis()
-        if (!manual && (now - lastAutoUpdateCheckMillis) < 120_000L) {
+        if (!manual && (now - lastAutoUpdateCheckMillis) < 90_000L) {
             return
         }
         viewModelScope.launch {
             val savedRepo = localPrefs.githubRepo.first()
             if (savedRepo.isNotBlank()) _githubRepo.value = savedRepo
-            val repo = _githubRepo.value.ifBlank { versionConfig.githubRepo }
-            if (repo.isBlank()) {
-                if (manual) {
-                    if (_availableUpdateConfig.value.latestVersion != _availableUpdateConfig.value.currentVersion) {
-                        _isUpdateAvailable.value = true
-                        _showUpdateModal.value = true
-                    } else {
-                        showToast("ऑटो-अपडेट के लिए नीचे अपनी GitHub रिपॉजिटरी (username/repo) सेव करें")
-                    }
-                }
-                return@launch
-            }
+            val repo = _githubRepo.value
+                .ifBlank { versionConfig.githubRepo }
+                .ifBlank { DEFAULT_GITHUB_REPO }
+
             lastAutoUpdateCheckMillis = now
             if (manual) _isCheckingUpdate.value = true
             try {
@@ -380,6 +397,126 @@ class CurrentAffairsViewModel(
             } finally {
                 _isCheckingUpdate.value = false
             }
+        }
+    }
+
+    /**
+     * Downloads the latest Release APK right inside the app via Android DownloadManager,
+     * streaming live download progress (%) for the in-app progress bar and handing off
+     * to the system Downloads / APK viewer once 100% complete (zero restricted permissions).
+     */
+    fun startInAppUpdateDownload(onDownloadCompleteOpen: (Uri?) -> Unit) {
+        val cfg = _availableUpdateConfig.value
+        val downloadUrl = cfg.downloadUrl.trim()
+        if (downloadUrl.isBlank()) {
+            _updateDownloadState.value = UpdateDownloadState.Failed("डाउनलोड लिंक उपलब्ध नहीं है।")
+            return
+        }
+        if (_updateDownloadState.value is UpdateDownloadState.Downloading) return
+
+        val dm = appContext.getSystemService(Context.DOWNLOAD_SERVICE) as? DownloadManager
+        if (dm == null) {
+            _updateDownloadState.value = UpdateDownloadState.Failed("डाउनलोड मैनेजर उपलब्ध नहीं है।")
+            onDownloadCompleteOpen(null)
+            return
+        }
+
+        val safeTag = cfg.releaseTag.replace(Regex("[^A-Za-z0-9._-]"), "_")
+        val fileName = "CurrentAffair-$safeTag.apk"
+
+        val downloadId = try {
+            val req = DownloadManager.Request(Uri.parse(downloadUrl))
+                .setTitle("करंट अफेयर अपडेट v${cfg.latestVersion}")
+                .setDescription("नया अपडेट डाउनलोड हो रहा है...")
+                .setMimeType("application/vnd.android.package-archive")
+                .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+                .setAllowedOverMetered(true)
+                .setAllowedOverRoaming(true)
+
+            runCatching {
+                req.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, fileName)
+            }.onFailure {
+                req.setDestinationInExternalFilesDir(appContext, Environment.DIRECTORY_DOWNLOADS, fileName)
+            }
+
+            dm.enqueue(req)
+        } catch (e: Exception) {
+            Log.w(TAG, "DownloadManager enqueue failed", e)
+            _updateDownloadState.value = UpdateDownloadState.Failed("सीधा डाउनलोड शुरू नहीं हुआ, ब्राउज़र से खोलें।")
+            onDownloadCompleteOpen(null)
+            return
+        }
+
+        _updateDownloadState.value = UpdateDownloadState.Downloading(
+            progress = 0f,
+            percent = 0,
+            sizeLabel = "डाउनलोड शुरू हो रहा है..."
+        )
+        showToast("नया अपडेट v${cfg.latestVersion} डाउनलोड शुरू हो गया है...")
+
+        activeDownloadJob?.cancel()
+        activeDownloadJob = viewModelScope.launch {
+            try {
+                while (isActive) {
+                    val snapshot = withContext(Dispatchers.IO) {
+                        val query = DownloadManager.Query().setFilterById(downloadId)
+                        dm.query(query)?.use { cursor ->
+                            if (!cursor.moveToFirst()) return@use null
+                            val status = cursor.getInt(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS))
+                            val bytesSoFar = cursor.getLong(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR))
+                            val bytesTotal = cursor.getLong(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_TOTAL_SIZE_BYTES))
+                            Triple(status, bytesSoFar, bytesTotal)
+                        }
+                    }
+
+                    if (snapshot == null) {
+                        _updateDownloadState.value = UpdateDownloadState.Failed("डाउनलोड रद्द हो गया।")
+                        break
+                    }
+
+                    val (status, soFar, total) = snapshot
+                    when (status) {
+                        DownloadManager.STATUS_SUCCESSFUL -> {
+                            val uri = runCatching { dm.getUriForDownloadedFile(downloadId) }.getOrNull()
+                            _updateDownloadState.value = UpdateDownloadState.ReadyToInstall(uri, fileName)
+                            showToast("डाउनलोड पूरा हुआ! अब टैप करके इंस्टॉल करें")
+                            onDownloadCompleteOpen(uri)
+                            break
+                        }
+                        DownloadManager.STATUS_FAILED -> {
+                            _updateDownloadState.value = UpdateDownloadState.Failed("डाउनलोड विफल हुआ। इंटरनेट जांचकर फिर प्रयास करें।")
+                            break
+                        }
+                        else -> {
+                            val pct = if (total > 0L) ((soFar * 100L) / total).toInt().coerceIn(0, 99) else 0
+                            val prog = if (total > 0L) (soFar.toFloat() / total.toFloat()).coerceIn(0f, 0.99f) else 0f
+                            val soFarMb = String.format(Locale.US, "%.1f", soFar / (1024f * 1024f))
+                            val totalMb = if (total > 0L) {
+                                String.format(Locale.US, "%.1f", total / (1024f * 1024f))
+                            } else {
+                                "..."
+                            }
+                            _updateDownloadState.value = UpdateDownloadState.Downloading(
+                                progress = prog,
+                                percent = pct,
+                                sizeLabel = "$soFarMb MB / $totalMb MB ($pct%)"
+                            )
+                        }
+                    }
+                    delay(350L)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Download progress poll error", e)
+                _updateDownloadState.value = UpdateDownloadState.Failed("डाउनलोड स्थिति जांचने में समस्या आई।")
+            }
+        }
+    }
+
+    fun resetUpdateDownloadState() {
+        if (_updateDownloadState.value !is UpdateDownloadState.Downloading) {
+            _updateDownloadState.value = UpdateDownloadState.Idle
         }
     }
 

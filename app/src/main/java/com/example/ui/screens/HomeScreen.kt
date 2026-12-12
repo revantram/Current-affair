@@ -21,12 +21,12 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -43,6 +43,7 @@ import com.example.data.DailyRecord
 import com.example.data.PinnedItem
 import com.example.data.QaItem
 import com.example.ui.DataUiState
+import com.example.ui.UpdateDownloadState
 import com.example.ui.components.CategorySwitcherBar
 import com.example.ui.components.DateMetaAndShareCard
 import com.example.ui.components.GlassChipButton
@@ -65,24 +66,21 @@ fun HomeScreen(
     interactiveImportHint: String?,
     isUpdateAvailable: Boolean,
     availableUpdateVersion: String,
+    updateDownloadState: UpdateDownloadState,
     onSelectCategory: (CurrentAffairCategory) -> Unit,
     onSyncGeminiChat: () -> Unit,
     onOpenLiveGeminiBrowser: () -> Unit,
     onCancelSync: () -> Unit,
     onOpenUpdateModal: () -> Unit,
-    onOpenPasteModal: () -> Unit,
+    onStartDirectUpdateDownload: () -> Unit,
+    onOpenDownloadedUpdate: () -> Unit,
     onPrevMonth: () -> Unit,
     onNextMonth: () -> Unit,
     onSelectDate: (String) -> Unit,
     onJumpToSyncedDate: (String) -> Unit,
-    onOpenSourceUrl: (String) -> Unit,
-    onCopyLink: (DailyRecord) -> Unit,
     onCopyAllNotes: (DailyRecord) -> Unit,
-    onCopyQaOnly: (DailyRecord) -> Unit,
     onCopySingleItem: (QaItem, DailyRecord) -> Unit,
     onShareWhatsApp: (DailyRecord) -> Unit,
-    onCopyGoogleDocs: (DailyRecord) -> Unit,
-    onCopyMeriTaiyari: (DailyRecord) -> Unit,
     onTogglePin: (QaItem, DailyRecord) -> Unit
 ) {
     val palette = LocalAppPalette.current
@@ -152,40 +150,124 @@ fun HomeScreen(
                 }
             }
 
-            // 1.5 Automatic In-App Update Banner
+            // 1.5 Automatic In-App Update Card with Live Download Bar & 1-Click Action
             if (isUpdateAvailable) {
                 item(key = "home_update_banner") {
                     Surface(
-                        onClick = onOpenUpdateModal,
+                        onClick = {
+                            when (updateDownloadState) {
+                                is UpdateDownloadState.ReadyToInstall -> onOpenDownloadedUpdate()
+                                is UpdateDownloadState.Downloading -> onOpenUpdateModal()
+                                else -> onOpenUpdateModal()
+                            }
+                        },
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("home_update_banner"),
-                        shape = RoundedCornerShape(16.dp),
-                        color = palette.accentPrimary.copy(alpha = 0.18f),
-                        border = BorderStroke(1.dp, palette.accentPrimary.copy(alpha = 0.55f))
+                        shape = RoundedCornerShape(18.dp),
+                        color = palette.surfaceCard,
+                        shadowElevation = if (palette.isDark) 0.dp else 1.5.dp,
+                        border = BorderStroke(1.25.dp, palette.accentPrimary.copy(alpha = 0.55f))
                     ) {
-                        Row(
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Icon(
-                                imageVector = AppIcons.SystemUpdate,
-                                contentDescription = "नया अपडेट उपलब्ध है",
-                                tint = palette.accentPrimary,
-                                modifier = Modifier.size(20.dp)
-                            )
-                            Text(
-                                text = "नया अपडेट v$availableUpdateVersion उपलब्ध है — टैप करके अपडेट करें",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = palette.textPrimary,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f)
-                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.weight(1f).padding(end = 8.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = AppIcons.SystemUpdate,
+                                        contentDescription = "नया अपडेट उपलब्ध है",
+                                        tint = palette.accentPrimary,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                    Column {
+                                        Text(
+                                            text = "नया अपडेट v$availableUpdateVersion उपलब्ध है",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = palette.textPrimary,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = when (updateDownloadState) {
+                                                is UpdateDownloadState.Downloading -> updateDownloadState.sizeLabel
+                                                is UpdateDownloadState.ReadyToInstall -> "डाउनलोड पूरा ✓ — टैप करके इंस्टॉल करें"
+                                                is UpdateDownloadState.Failed -> updateDownloadState.reasonHi
+                                                UpdateDownloadState.Idle -> "सीधे यहीं से 1 क्लिक में डाउनलोड व अपडेट करें"
+                                            },
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = if (updateDownloadState is UpdateDownloadState.ReadyToInstall) {
+                                                palette.answerGreen
+                                            } else {
+                                                palette.textSecondary
+                                            },
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+
+                                when (updateDownloadState) {
+                                    is UpdateDownloadState.Downloading -> {
+                                        Text(
+                                            text = "${updateDownloadState.percent}%",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = palette.accentPrimary,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                    is UpdateDownloadState.ReadyToInstall -> {
+                                        GlassChipButton(
+                                            label = "इंस्टॉल करें",
+                                            icon = AppIcons.SystemUpdate,
+                                            highlighted = true,
+                                            accentOverride = palette.answerGreen,
+                                            onClick = onOpenDownloadedUpdate
+                                        )
+                                    }
+                                    else -> {
+                                        GlassChipButton(
+                                            label = "डाउनलोड",
+                                            icon = AppIcons.Download,
+                                            highlighted = true,
+                                            onClick = onStartDirectUpdateDownload
+                                        )
+                                    }
+                                }
+                            }
+
+                            if (updateDownloadState is UpdateDownloadState.Downloading) {
+                                if (updateDownloadState.progress > 0f) {
+                                    LinearProgressIndicator(
+                                        progress = { updateDownloadState.progress },
+                                        color = palette.accentPrimary,
+                                        trackColor = palette.borderSubtle,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(6.dp)
+                                    )
+                                } else {
+                                    LinearProgressIndicator(
+                                        color = palette.accentPrimary,
+                                        trackColor = palette.borderSubtle,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(6.dp)
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -197,49 +279,6 @@ fun HomeScreen(
                     selectedCategory = selectedCategory,
                     onSelectCategory = onSelectCategory
                 )
-            }
-
-            // 3. Single-Source Google Gemini Share Chat Toolbar
-            item(key = "sync_toolbar") {
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text(
-                        text = selectedCategory.sourceHintHi,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = palette.textMuted,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        GlassChipButton(
-                            label = if (isSyncing) "सिंक हो रहा..." else "Gemini चैट सिंक",
-                            icon = AppIcons.Sync,
-                            highlighted = true,
-                            accentOverride = palette.accentNational,
-                            testTag = "sync_gemini_chat_button",
-                            onClick = onSyncGeminiChat
-                        )
-                        GlassChipButton(
-                            label = "चैट से लाइव लाएं",
-                            icon = AppIcons.AutoAwesome,
-                            highlighted = false,
-                            testTag = "open_live_gemini_browser_button",
-                            onClick = onOpenLiveGeminiBrowser
-                        )
-                        GlassChipButton(
-                            label = "पेस्ट करें",
-                            icon = Icons.Rounded.Add,
-                            highlighted = false,
-                            testTag = "open_paste_modal_button",
-                            onClick = onOpenPasteModal
-                        )
-                    }
-                }
             }
 
             // 4. Monthly Calendar with Dual Dot Indicators
@@ -478,15 +517,8 @@ fun HomeScreen(
                         item(key = "meta_card_${currentRecord.id}") {
                             DateMetaAndShareCard(
                                 record = currentRecord,
-                                onOpenSourceUrl = onOpenSourceUrl,
-                                onCopyLink = { onCopyLink(currentRecord) },
                                 onCopyAllNotes = { onCopyAllNotes(currentRecord) },
-                                onCopyQaOnly = { onCopyQaOnly(currentRecord) },
-                                onShareWhatsApp = { onShareWhatsApp(currentRecord) },
-                                onCopyGoogleDocs = { onCopyGoogleDocs(currentRecord) },
-                                onCopyMeriTaiyari = { onCopyMeriTaiyari(currentRecord) },
-                                onSyncGeminiChat = onSyncGeminiChat,
-                                isSyncing = isSyncing
+                                onShareWhatsApp = { onShareWhatsApp(currentRecord) }
                             )
                         }
 

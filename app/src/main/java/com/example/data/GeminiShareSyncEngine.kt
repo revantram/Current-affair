@@ -832,7 +832,6 @@ object GeminiShareSyncEngine {
         fallbackDate: String = SyncAndVersionEngine.todayDateIst()
     ): List<ParsedGeminiBatch> {
         val cleaned = stripGeminiChromeLines(rawText)
-            .replace("**", "")
             .replace("___", "")
             .replace("---", "")
             .replace("###", "")
@@ -854,21 +853,22 @@ object GeminiShareSyncEngine {
                 continue
             }
 
-            if (isPromptEchoLine(line)) continue
+            val plainLine = line.replace("**", "").trim()
+            if (isPromptEchoLine(plainLine)) continue
 
             // Check if a short heading line updates the date
-            if (line.length <= 130) {
-                val headingDate = SyncAndVersionEngine.extractDateFromTitle(line, fallbackYear)
-                if (headingDate != null && isLikelyHeaderLine(line)) {
+            if (plainLine.length <= 130) {
+                val headingDate = SyncAndVersionEngine.extractDateFromTitle(plainLine, fallbackYear)
+                if (headingDate != null && isLikelyHeaderLine(plainLine)) {
                     currentDate = headingDate
                 }
             }
 
             // Check if a heading switches section between Rajasthan and National/International
-            val detectedSection = detectSectionHeading(line)
+            val detectedSection = detectSectionHeading(plainLine)
             if (detectedSection != null) {
                 currentCategory = detectedSection
-                SyncAndVersionEngine.extractDateFromTitle(line, fallbackYear)?.let { currentDate = it }
+                SyncAndVersionEngine.extractDateFromTitle(plainLine, fallbackYear)?.let { currentDate = it }
                 continue
             }
 
@@ -982,19 +982,20 @@ object GeminiShareSyncEngine {
         val tableItems = parseMarkdownTableRows(rawText, now)
         if (tableItems.size >= 2) return tableItems
 
-        // Normalize common Hindi/English Q&A markers and strip markdown link clutter cleanly
+        // Normalize common Hindi/English Q&A markers while preserving inline **bold** emphasis for notes
         val normalized = rawText
             .replace(Regex("\\[([^\\]]+)]\\(https?://[^)]+\\)"), "$1")
-            .replace(Regex("(?m)^\\s*[*•▪▸🔹🔸📌✅⭐➤➔\\-]+\\s*(?:क्लास|वीडियो\\s*लिंक)\\s*[:：].*$"), "")
+            .replace(Regex("(?m)^\\s*[*•▪▸🔹🔸📌✅⭐➤➔\\-]+\\s*(?:\\*\\*)?(?:क्लास|वीडियो\\s*लिंक)(?:\\*\\*)?\\s*[:：].*$"), "")
+            .replace(Regex("(?m)^[ \\t]*\\*\\*(\\d{1,2}[.)]\\s+[^\\n]+?)\\*\\*[ \\t]*$"), "$1")
             .replace(Regex("(?m)^\\s*[•▪▸🔹🔸📌✅⭐➤➔]\\s*"), "")
-            .replace(Regex("(?m)^\\s*[-*]\\s+(?=(?:प्रश्न|उत्तर|सही\\s*उत्तर|विवरण|व्याख्या|विस्तृत\\s*विवरण|प्रमुख\\s*तथ्य|मुख्य\\s*बिंदु|महत्वपूर्ण\\s*तथ्य|तथ्य|विशेष\\s*तथ्य|नोट))"), "")
-            .replace(Regex("(?i)(?:^|\\n)[ \\t]*(?:प्र\\.?\\s*\\d+|प्रश्न\\s*\\d+|सवाल\\s*\\d+|Q\\.?\\s*\\d+)[ \\t]*[:.\\-)][ \\t]*")) { match ->
+            .replace(Regex("(?m)^\\s*[-*]\\s+(?:\\*\\*)?(?=(?:प्रश्न|उत्तर|सही\\s*उत्तर|विवरण|व्याख्या|विस्तृत\\s*विवरण|प्रमुख\\s*तथ्य|मुख्य\\s*बिंदु|महत्वपूर्ण\\s*तथ्य|तथ्य|विशेष\\s*तथ्य|नोट))"), "")
+            .replace(Regex("(?i)(?:^|\\n)[ \\t]*(?:\\*\\*)?(?:प्र\\.?\\s*\\d+|प्रश्न\\s*\\d+|सवाल\\s*\\d+|Q\\.?\\s*\\d+)[ \\t]*[:.\\-)][ \\t]*(?:\\*\\*)?[ \\t]*")) { match ->
                 val num = Regex("\\d+").find(match.value)?.value ?: ""
                 "\n\n$num. महत्वपूर्ण प्रश्न\nप्रश्न: "
             }
-            .replace(Regex("(?m)^[ \\t]*(?:सही\\s*उत्तर|उत्तर|उ\\.|Ans(?:wer)?)[ \\t]*[:：\\-][ \\t]*", RegexOption.IGNORE_CASE), "उत्तर: ")
-            .replace(Regex("(?m)^[ \\t]*(?:विवरण|व्याख्या|विस्तृत\\s*विवरण|मुख्य\\s*बिंदु|प्रमुख\\s*तथ्य|महत्वपूर्ण\\s*तथ्य|तथ्य|विशेष\\s*तथ्य|नोट|Explanation|Details?|Key\\s*Points?)[ \\t]*[:：\\-][ \\t]*", RegexOption.IGNORE_CASE), "विवरण: ")
-            .replace(Regex("(?m)^[ \\t]*(?:प्रश्न|सवाल|Question)[ \\t]*[:：\\-][ \\t]*", RegexOption.IGNORE_CASE), "प्रश्न: ")
+            .replace(Regex("(?m)^[ \\t]*(?:\\*\\*)?(?:सही\\s*उत्तर|उत्तर|उ\\.|Ans(?:wer)?)[ \\t]*[:：\\-][ \\t]*(?:\\*\\*)?[ \\t]*", RegexOption.IGNORE_CASE), "उत्तर: ")
+            .replace(Regex("(?m)^[ \\t]*(?:\\*\\*)?(?:विवरण|व्याख्या|विस्तृत\\s*विवरण|मुख्य\\s*बिंदु|प्रमुख\\s*तथ्य|महत्वपूर्ण\\s*तथ्य|तथ्य|विशेष\\s*तथ्य|नोट|Explanation|Details?|Key\\s*Points?)[ \\t]*[:：\\-][ \\t]*(?:\\*\\*)?[ \\t]*", RegexOption.IGNORE_CASE), "विवरण: ")
+            .replace(Regex("(?m)^[ \\t]*(?:\\*\\*)?(?:प्रश्न|सवाल|Question)[ \\t]*[:：\\-][ \\t]*(?:\\*\\*)?[ \\t]*", RegexOption.IGNORE_CASE), "प्रश्न: ")
             .trim()
 
         // Ensure numbered items always start a new block
@@ -1102,20 +1103,21 @@ object GeminiShareSyncEngine {
         var inDetailSection = false
 
         fun flushCurrent() {
-            if (questionText.length >= 8 && answerText.isNotBlank()) {
+            val cleanAns = answerText.replace("**", "").trim()
+            if (questionText.length >= 8 && cleanAns.isNotBlank()) {
                 val num = items.size + 1
-                val finalTitle = cleanTitleFromItem(titleLine, questionText, num)
+                val finalTitle = cleanTitleFromItem(titleLine.replace("**", ""), questionText.replace("**", ""), num)
                 val finalDetail = detailLines
                     .filter { it.isNotBlank() }
                     .joinToString("\n")
                     .trim()
-                    .ifBlank { "$questionText — सही उत्तर: $answerText" }
+                    .ifBlank { "$questionText — सही उत्तर: $cleanAns" }
                 items.add(
                     QaItem(
                         id = "gem_${now}_$num",
                         title = finalTitle.take(260),
                         question = questionText.take(1000),
-                        answer = answerText.take(500),
+                        answer = cleanAns.take(500),
                         detail = finalDetail.take(3500)
                     )
                 )

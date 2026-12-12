@@ -119,11 +119,11 @@ private fun CategoryPillTab(
 ) {
     val palette = LocalAppPalette.current
     val bgColor by animateColorAsState(
-        targetValue = if (selected) accentColor.copy(alpha = 0.20f) else Color.Transparent,
+        targetValue = if (selected) accentColor.copy(alpha = if (palette.isDark) 0.20f else 0.13f) else Color.Transparent,
         label = "cat_bg"
     )
     val borderColor by animateColorAsState(
-        targetValue = if (selected) accentColor.copy(alpha = 0.48f) else Color.Transparent,
+        targetValue = if (selected) accentColor.copy(alpha = if (palette.isDark) 0.48f else 0.42f) else Color.Transparent,
         label = "cat_border"
     )
     val textColor by animateColorAsState(
@@ -179,6 +179,7 @@ fun MonthlyDualDotCalendar(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(22.dp),
         color = palette.surfaceCard,
+        shadowElevation = if (palette.isDark) 0.dp else 1.5.dp,
         border = BorderStroke(1.dp, palette.borderSubtle)
     ) {
         Column(modifier = Modifier.padding(14.dp)) {
@@ -382,15 +383,8 @@ private fun LegendDotItem(color: Color, label: String) {
 @Composable
 fun DateMetaAndShareCard(
     record: DailyRecord,
-    onOpenSourceUrl: (String) -> Unit,
-    onCopyLink: () -> Unit,
     onCopyAllNotes: () -> Unit,
-    onCopyQaOnly: () -> Unit,
     onShareWhatsApp: () -> Unit,
-    onCopyGoogleDocs: () -> Unit,
-    onCopyMeriTaiyari: () -> Unit,
-    onSyncGeminiChat: () -> Unit,
-    isSyncing: Boolean,
     modifier: Modifier = Modifier
 ) {
     val palette = LocalAppPalette.current
@@ -402,6 +396,7 @@ fun DateMetaAndShareCard(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(20.dp),
         color = palette.surfaceCard,
+        shadowElevation = if (palette.isDark) 0.dp else 1.5.dp,
         border = BorderStroke(1.dp, palette.borderSubtle)
     ) {
         Column(modifier = Modifier.padding(14.dp)) {
@@ -418,7 +413,7 @@ fun DateMetaAndShareCard(
                 )
                 Surface(
                     shape = RoundedCornerShape(999.dp),
-                    color = palette.accentRajasthan.copy(alpha = 0.16f),
+                    color = palette.accentRajasthan.copy(alpha = if (palette.isDark) 0.16f else 0.12f),
                     border = BorderStroke(1.dp, palette.accentRajasthan.copy(alpha = 0.38f))
                 ) {
                     Row(
@@ -444,45 +439,9 @@ fun DateMetaAndShareCard(
 
             Spacer(modifier = Modifier.height(10.dp))
 
-            // Connected Gemini Share source link row
-            Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = palette.surfaceElevated,
-                border = BorderStroke(1.dp, palette.borderSubtle)
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 10.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text(
-                        text = record.videoUrl,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = palette.accentPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier
-                            .weight(1f)
-                            .clickable { onOpenSourceUrl(record.videoUrl) }
-                            .padding(end = 8.dp)
-                    )
-                    GlassChipButton(
-                        label = "लिंक कॉपी",
-                        icon = AppIcons.Link,
-                        highlighted = false,
-                        testTag = "copy_video_link_button",
-                        onClick = onCopyLink
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(10.dp))
-
-            // 1-Tap Copy & Share Bar
+            // Clean 1-Tap Copy & WhatsApp Bar
             FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 GlassChipButton(
@@ -493,40 +452,11 @@ fun DateMetaAndShareCard(
                     onClick = onCopyAllNotes
                 )
                 GlassChipButton(
-                    label = "केवल प्रश्न-उत्तर कॉपी",
-                    icon = AppIcons.Description,
-                    highlighted = true,
-                    accentOverride = palette.accentNational,
-                    testTag = "copy_qa_only_button",
-                    onClick = onCopyQaOnly
-                )
-                GlassChipButton(
                     label = "WhatsApp",
                     icon = Icons.Rounded.Share,
                     highlighted = false,
                     testTag = "share_whatsapp_button",
                     onClick = onShareWhatsApp
-                )
-                GlassChipButton(
-                    label = "Google Docs",
-                    icon = AppIcons.Description,
-                    highlighted = false,
-                    testTag = "copy_google_docs_button",
-                    onClick = onCopyGoogleDocs
-                )
-                GlassChipButton(
-                    label = "Meri Taiyari",
-                    icon = AppIcons.School,
-                    highlighted = false,
-                    testTag = "copy_meri_taiyari_button",
-                    onClick = onCopyMeriTaiyari
-                )
-                GlassChipButton(
-                    label = if (isSyncing) "सिंक हो रहा..." else "चैट से अपडेट",
-                    icon = Icons.Rounded.Refresh,
-                    highlighted = false,
-                    testTag = "re_extract_record_button",
-                    onClick = onSyncGeminiChat
                 )
             }
         }
@@ -544,8 +474,8 @@ fun GlassChipButton(
 ) {
     val palette = LocalAppPalette.current
     val accent = accentOverride ?: palette.accentPrimary
-    val bgColor = if (highlighted) accent.copy(alpha = 0.20f) else palette.surfaceElevated
-    val borderColor = if (highlighted) accent.copy(alpha = 0.45f) else palette.borderSubtle
+    val bgColor = if (highlighted) accent.copy(alpha = if (palette.isDark) 0.20f else 0.12f) else palette.surfaceElevated
+    val borderColor = if (highlighted) accent.copy(alpha = if (palette.isDark) 0.45f else 0.36f) else palette.borderSubtle
     val textColor = if (highlighted) accent else palette.textPrimary
 
     Surface(
@@ -589,32 +519,61 @@ fun StudyQaCard(
     modifier: Modifier = Modifier
 ) {
     val palette = LocalAppPalette.current
+    val cleanFullTitle = item.title.replace("**", "").trim()
+    val numberMatch = Regex("^(\\d{1,2})[.)]\\s*(.+)$").find(cleanFullTitle)
+    val badgeNum = numberMatch?.groupValues?.get(1)
+    val displayTitle = numberMatch?.groupValues?.get(2)?.trim()?.ifBlank { cleanFullTitle } ?: cleanFullTitle
+    val cleanAnswer = item.answer.replace("**", "").trim()
+    val bulletPoints = extractStructuredNotePoints(item.detail)
 
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(20.dp),
         color = palette.surfaceCard,
+        shadowElevation = if (palette.isDark) 0.dp else 1.5.dp,
         border = BorderStroke(1.dp, palette.borderSubtle)
     ) {
         Column(
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 15.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            // Line 1: Short Title + 1-Tap Copy & Pin Buttons
+            // 1. Structured Note Header: Number Badge + Bold Headline + Copy & Pin Chips
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.Top
             ) {
-                Text(
-                    text = item.title,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = palette.textPrimary,
-                    fontWeight = FontWeight.Bold,
+                Row(
                     modifier = Modifier
                         .weight(1f)
-                        .padding(end = 8.dp)
-                )
+                        .padding(end = 8.dp),
+                    verticalAlignment = Alignment.Top,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (badgeNum != null) {
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = palette.accentPrimary.copy(alpha = if (palette.isDark) 0.22f else 0.12f),
+                            border = BorderStroke(1.dp, palette.accentPrimary.copy(alpha = 0.36f)),
+                            modifier = Modifier.padding(top = 2.dp)
+                        ) {
+                            Text(
+                                text = badgeNum.padStart(2, '0'),
+                                fontFamily = DisplayOutfitFontFamily,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = palette.accentPrimary,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                            )
+                        }
+                    }
+                    Text(
+                        text = displayTitle,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = palette.textPrimary,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
 
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -622,8 +581,8 @@ fun StudyQaCard(
                 ) {
                     Surface(
                         shape = RoundedCornerShape(10.dp),
-                        color = palette.accentPrimary.copy(alpha = 0.16f),
-                        border = BorderStroke(1.dp, palette.accentPrimary.copy(alpha = 0.40f)),
+                        color = palette.accentPrimary.copy(alpha = if (palette.isDark) 0.16f else 0.11f),
+                        border = BorderStroke(1.dp, palette.accentPrimary.copy(alpha = if (palette.isDark) 0.40f else 0.34f)),
                         modifier = Modifier
                             .clip(RoundedCornerShape(10.dp))
                             .clickable(onClick = onCopyItem)
@@ -651,7 +610,7 @@ fun StudyQaCard(
 
                     Surface(
                         shape = RoundedCornerShape(10.dp),
-                        color = if (isPinned) palette.accentRajasthan.copy(alpha = 0.20f) else palette.surfaceElevated,
+                        color = if (isPinned) palette.accentRajasthan.copy(alpha = if (palette.isDark) 0.20f else 0.13f) else palette.surfaceElevated,
                         border = BorderStroke(
                             1.dp,
                             if (isPinned) palette.accentRajasthan else palette.borderSubtle
@@ -683,44 +642,199 @@ fun StudyQaCard(
                 }
             }
 
-            // Line 2: प्रश्न
+            // 2. Question with bold key-term emphasis
             Text(
                 text = buildAnnotatedString {
-                    withStyle(SpanStyle(fontWeight = FontWeight.Bold, color = palette.textPrimary)) {
+                    withStyle(SpanStyle(fontWeight = FontWeight.Bold, color = palette.accentPrimary)) {
                         append("प्रश्न: ")
                     }
-                    withStyle(SpanStyle(color = palette.textPrimary)) {
-                        append(item.question)
-                    }
+                    append(
+                        buildRichNoteAnnotatedString(
+                            raw = item.question,
+                            baseColor = palette.textPrimary,
+                            boldColor = palette.textPrimary,
+                            boldLeadingLabel = false
+                        )
+                    )
                 },
                 style = MaterialTheme.typography.bodyLarge
             )
 
-            // Line 3: उत्तर (High-contrast emerald highlight)
-            Text(
-                text = buildAnnotatedString {
-                    withStyle(SpanStyle(fontWeight = FontWeight.Bold, color = palette.textPrimary)) {
-                        append("उत्तर: ")
-                    }
-                    withStyle(SpanStyle(fontWeight = FontWeight.SemiBold, color = palette.answerGreen)) {
-                        append(item.answer)
-                    }
-                },
-                style = MaterialTheme.typography.bodyLarge
-            )
+            // 3. Dedicated Emerald Answer Callout Notice Box
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = palette.answerGreen.copy(alpha = if (palette.isDark) 0.14f else 0.09f),
+                border = BorderStroke(1.dp, palette.answerGreen.copy(alpha = if (palette.isDark) 0.34f else 0.28f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .width(3.dp)
+                            .height(22.dp)
+                            .clip(RoundedCornerShape(2.dp))
+                            .background(palette.answerGreen)
+                    )
+                    Text(
+                        text = buildAnnotatedString {
+                            withStyle(SpanStyle(fontWeight = FontWeight.Bold, color = palette.textPrimary)) {
+                                append("उत्तर: ")
+                            }
+                            withStyle(SpanStyle(fontWeight = FontWeight.Bold, color = palette.answerGreen)) {
+                                append(cleanAnswer)
+                            }
+                        },
+                        style = MaterialTheme.typography.bodyLarge
+                    )
+                }
+            }
 
-            // Line 4: विवरण
-            Text(
-                text = buildAnnotatedString {
-                    withStyle(SpanStyle(fontWeight = FontWeight.Bold, color = palette.textSecondary)) {
-                        append("विवरण: ")
+            // 4. Structured Study Notes Box (मुख्य बिंदु एवं तथ्य)
+            if (bulletPoints.isNotEmpty()) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = palette.surfaceElevated,
+                    border = BorderStroke(1.dp, palette.borderSubtle),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(6.dp)
+                                    .clip(CircleShape)
+                                    .background(palette.accentPrimary)
+                            )
+                            Text(
+                                text = "मुख्य बिंदु एवं नोट्स",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = palette.accentPrimary,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+
+                        bulletPoints.forEach { point ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.Top,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = "•",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = palette.accentPrimary,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(top = 1.dp)
+                                )
+                                Text(
+                                    text = buildRichNoteAnnotatedString(
+                                        raw = point,
+                                        baseColor = palette.textSecondary,
+                                        boldColor = palette.textPrimary,
+                                        boldLeadingLabel = true
+                                    ),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
                     }
-                    withStyle(SpanStyle(color = palette.textSecondary)) {
-                        append(item.detail)
-                    }
-                },
-                style = MaterialTheme.typography.bodyMedium
-            )
+                }
+            }
+        }
+    }
+}
+
+private fun extractStructuredNotePoints(rawDetail: String): List<String> {
+    val normalized = rawDetail
+        .replace("\r\n", "\n")
+        .replace(Regex("(?<=\\S)\\s+•\\s+"), "\n• ")
+        .trim()
+    if (normalized.isBlank()) return emptyList()
+
+    val lines = normalized.lines()
+        .map { it.trim().replace(Regex("^[•▪▸🔹🔸\\-*]+\\s*"), "").trim() }
+        .filter { it.isNotBlank() }
+
+    if (lines.size > 1) return lines
+
+    // If single long paragraph has semicolon-separated facts, keep clean sub-points when meaningful
+    val single = lines.first()
+    if (single.length > 130 && single.contains("; ")) {
+        val parts = single.split("; ").map { it.trim() }.filter { it.length >= 18 }
+        if (parts.size >= 2) return parts
+    }
+    return listOf(single)
+}
+
+/**
+ * Renders structured study note text with clear bold highlights for:
+ * 1) Explicit `**...**` key terms preserved from Gemini
+ * 2) Leading sub-headings before `:` (e.g., `धोलावीरा तथ्य:`, `शीर्ष स्थान:`, `विशेष:`)
+ * 3) Quoted topic names like `'बेस्ट टूरिज्म विलेज 2026'` or `'माटी धुन'`
+ */
+private fun buildRichNoteAnnotatedString(
+    raw: String,
+    baseColor: Color,
+    boldColor: Color,
+    boldLeadingLabel: Boolean
+) = buildAnnotatedString {
+    val trimmed = raw.trim()
+    var remaining = trimmed
+
+    // Auto-bold a concise leading label before ':' (e.g. "धोलावीरा तथ्य: ...")
+    if (boldLeadingLabel && !remaining.startsWith("**")) {
+        val colonIdx = remaining.indexOf(':')
+        if (colonIdx in 2..46 && !remaining.substring(0, colonIdx).contains("।")) {
+            val labelPart = remaining.substring(0, colonIdx + 1).replace("**", "")
+            withStyle(SpanStyle(fontWeight = FontWeight.Bold, color = boldColor)) {
+                append(labelPart)
+            }
+            remaining = remaining.substring(colonIdx + 1)
+        }
+    }
+
+    // Highlight `**...**` spans and single-quoted `'...'` key terms cleanly
+    val highlightRegex = Regex("\\*\\*([^*\\n]{2,140})\\*\\*|'([^'\\n]{2,60})'")
+    var cursor = 0
+    for (match in highlightRegex.findAll(remaining)) {
+        if (match.range.first > cursor) {
+            withStyle(SpanStyle(color = baseColor)) {
+                append(remaining.substring(cursor, match.range.first).replace("**", ""))
+            }
+        }
+        val boldGroup = match.groups[1]?.value
+        val quotedGroup = match.groups[2]?.value
+        when {
+            boldGroup != null -> {
+                withStyle(SpanStyle(fontWeight = FontWeight.Bold, color = boldColor)) {
+                    append(boldGroup)
+                }
+            }
+            quotedGroup != null -> {
+                withStyle(SpanStyle(fontWeight = FontWeight.Bold, color = boldColor)) {
+                    append("'$quotedGroup'")
+                }
+            }
+        }
+        cursor = match.range.last + 1
+    }
+
+    if (cursor < remaining.length) {
+        withStyle(SpanStyle(color = baseColor)) {
+            append(remaining.substring(cursor).replace("**", ""))
         }
     }
 }
@@ -748,10 +862,10 @@ fun LiquidGlassBottomNavBar(
                 .fillMaxWidth()
                 .widthIn(max = 440.dp)
                 .shadow(
-                    elevation = 18.dp,
+                    elevation = if (palette.isDark) 18.dp else 10.dp,
                     shape = RoundedCornerShape(26.dp),
-                    ambientColor = Color.Black.copy(alpha = 0.45f),
-                    spotColor = Color.Black.copy(alpha = 0.45f)
+                    ambientColor = Color.Black.copy(alpha = if (palette.isDark) 0.45f else 0.14f),
+                    spotColor = Color.Black.copy(alpha = if (palette.isDark) 0.45f else 0.16f)
                 )
                 .clip(RoundedCornerShape(26.dp))
                 .background(palette.glassNavSurface)
@@ -794,7 +908,7 @@ private fun LiquidNavTabItem(
 ) {
     val palette = LocalAppPalette.current
     val bgColor by animateColorAsState(
-        targetValue = if (selected) palette.accentPrimary.copy(alpha = 0.22f) else Color.Transparent,
+        targetValue = if (selected) palette.accentPrimary.copy(alpha = if (palette.isDark) 0.22f else 0.13f) else Color.Transparent,
         label = "nav_tab_bg"
     )
     val contentColor by animateColorAsState(

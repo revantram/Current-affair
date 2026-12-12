@@ -1,5 +1,6 @@
 package com.example
 
+import android.app.DownloadManager
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -44,6 +45,7 @@ import com.example.data.LocalPreferencesStore
 import com.example.data.SyncAndVersionEngine
 import com.example.ui.BottomNavTab
 import com.example.ui.CurrentAffairsViewModel
+import com.example.ui.UpdateDownloadState
 import com.example.ui.components.CleanUpdateDialog
 import com.example.ui.components.GeminiLiveImportDialog
 import com.example.ui.components.LiquidGlassBottomNavBar
@@ -127,10 +129,9 @@ private fun CurrentAffairShell(
     val availableUpdateConfig by viewModel.availableUpdateConfig.collectAsStateWithLifecycle()
     val isUpdateAvailable by viewModel.isUpdateAvailable.collectAsStateWithLifecycle()
     val isCheckingUpdate by viewModel.isCheckingUpdate.collectAsStateWithLifecycle()
-    val githubRepo by viewModel.githubRepo.collectAsStateWithLifecycle()
+    val updateDownloadState by viewModel.updateDownloadState.collectAsStateWithLifecycle()
     val geminiShareUrl by viewModel.geminiShareUrl.collectAsStateWithLifecycle()
     val toastMessage by viewModel.toastMessage.collectAsStateWithLifecycle()
-    val lastSyncSummary by viewModel.lastSyncSummary.collectAsStateWithLifecycle()
     val isSyncing by viewModel.isSyncing.collectAsStateWithLifecycle()
     val syncProgressLabel by viewModel.syncProgressLabel.collectAsStateWithLifecycle()
 
@@ -187,26 +188,25 @@ private fun CurrentAffairShell(
                         interactiveImportHint = interactiveImportHint,
                         isUpdateAvailable = isUpdateAvailable,
                         availableUpdateVersion = availableUpdateConfig.latestVersion,
+                        updateDownloadState = updateDownloadState,
                         onSelectCategory = viewModel::selectCategory,
                         onSyncGeminiChat = { viewModel.syncFromGeminiShareLink(manual = true) },
                         onOpenLiveGeminiBrowser = viewModel::openLiveGeminiBrowser,
                         onCancelSync = { viewModel.cancelActiveSync(showFeedback = true) },
                         onOpenUpdateModal = viewModel::openUpdateModal,
-                        onOpenPasteModal = viewModel::openPasteModal,
+                        onStartDirectUpdateDownload = {
+                            viewModel.startInAppUpdateDownload { uri ->
+                                openDownloadedApkOrDownloads(context, uri, availableUpdateConfig.downloadUrl)
+                            }
+                        },
+                        onOpenDownloadedUpdate = {
+                            val readyUri = (updateDownloadState as? UpdateDownloadState.ReadyToInstall)?.fileUri
+                            openDownloadedApkOrDownloads(context, readyUri, availableUpdateConfig.downloadUrl)
+                        },
                         onPrevMonth = { viewModel.changeMonth(-1) },
                         onNextMonth = { viewModel.changeMonth(1) },
                         onSelectDate = viewModel::selectDate,
                         onJumpToSyncedDate = viewModel::selectDateAndFocusMonth,
-                        onOpenSourceUrl = { url -> openExternalUrl(context, url) },
-                        onCopyLink = { rec ->
-                            copyToClipboard(context, rec.videoUrl)
-                            viewModel.logCopyAction(
-                                text = rec.videoUrl,
-                                date = rec.date,
-                                category = rec.categoryEnum(),
-                                toastMsg = "Gemini चैट लिंक कॉपी हो गया"
-                            )
-                        },
                         onCopyAllNotes = { rec ->
                             val export = SyncAndVersionEngine.formatFullExport(
                                 rec.date, rec.videoUrl, rec.items
@@ -216,21 +216,11 @@ private fun CurrentAffairShell(
                                 text = export,
                                 date = rec.date,
                                 category = rec.categoryEnum(),
-                                toastMsg = "सभी प्रश्न और लिंक कॉपी हो गए"
-                            )
-                        },
-                        onCopyQaOnly = { rec ->
-                            val qaText = SyncAndVersionEngine.formatPatternText(rec.items)
-                            copyToClipboard(context, qaText)
-                            viewModel.logCopyAction(
-                                text = qaText,
-                                date = rec.date,
-                                category = rec.categoryEnum(),
                                 toastMsg = "सभी ${rec.items.size} प्रश्न-उत्तर कॉपी हो गए"
                             )
                         },
                         onCopySingleItem = { item, rec ->
-                            val formatted = "${item.title}\nप्रश्न: ${item.question}\nउत्तर: ${item.answer}\nविवरण: ${item.detail}"
+                            val formatted = "${item.title.replace("**", "")}\nप्रश्न: ${item.question.replace("**", "")}\nउत्तर: ${item.answer.replace("**", "")}\nविवरण: ${item.detail.replace("**", "")}"
                             copyToClipboard(context, formatted)
                             viewModel.logCopyAction(
                                 text = formatted,
@@ -252,31 +242,6 @@ private fun CurrentAffairShell(
                             )
                             shareTextToWhatsAppOrChooser(context, export)
                         },
-                        onCopyGoogleDocs = { rec ->
-                            val export = SyncAndVersionEngine.formatFullExport(
-                                rec.date, rec.videoUrl, rec.items
-                            )
-                            copyToClipboard(context, export)
-                            viewModel.logCopyAction(
-                                text = export,
-                                date = rec.date,
-                                category = rec.categoryEnum(),
-                                toastMsg = "Google Docs के लिए कॉपी हो गया"
-                            )
-                            sharePlainTextChooser(context, export, "Google Docs में भेजें")
-                        },
-                        onCopyMeriTaiyari = { rec ->
-                            val export = SyncAndVersionEngine.formatFullExport(
-                                rec.date, rec.videoUrl, rec.items
-                            )
-                            copyToClipboard(context, export)
-                            viewModel.logCopyAction(
-                                text = export,
-                                date = rec.date,
-                                category = rec.categoryEnum(),
-                                toastMsg = "Meri Taiyari के लिए डेटा कॉपी हो गया"
-                            )
-                        },
                         onTogglePin = { item, rec ->
                             viewModel.togglePin(item, rec.date, rec.categoryEnum(), rec.videoUrl)
                         }
@@ -289,15 +254,13 @@ private fun CurrentAffairShell(
                         fontSize = fontSize,
                         pinnedItemsState = pinnedItemsState,
                         copyHistoryState = copyHistoryState,
-                        lastSyncSummary = lastSyncSummary,
                         versionConfig = availableUpdateConfig,
+                        isUpdateAvailable = isUpdateAvailable,
                         isCheckingUpdate = isCheckingUpdate,
-                        githubRepo = githubRepo,
-                        geminiShareUrl = geminiShareUrl,
                         onSelectBackground = viewModel::setBackgroundTheme,
                         onSelectFontSize = viewModel::setFontSize,
                         onCopyPinnedItem = { pin ->
-                            val formatted = "${pin.title}\nप्रश्न: ${pin.question}\nउत्तर: ${pin.answer}\nविवरण: ${pin.detail}"
+                            val formatted = "${pin.title.replace("**", "")}\nप्रश्न: ${pin.question.replace("**", "")}\nउत्तर: ${pin.answer.replace("**", "")}\nविवरण: ${pin.detail.replace("**", "")}"
                             copyToClipboard(context, formatted)
                             viewModel.logCopyAction(
                                 text = formatted,
@@ -316,12 +279,8 @@ private fun CurrentAffairShell(
                                 toastMsg = "दोबारा कॉपी हो गया"
                             )
                         },
-                        onSyncGeminiChat = { viewModel.syncFromGeminiShareLink(manual = true) },
-                        onOpenLiveGeminiBrowser = viewModel::openLiveGeminiBrowser,
-                        onSaveGeminiShareUrl = viewModel::saveGeminiShareUrl,
-                        onOpenGeminiShareUrl = { url -> openExternalUrl(context, url) },
-                        onSaveGithubRepo = viewModel::saveGithubRepo,
-                        onCheckUpdate = { viewModel.checkForAppUpdates(manual = true) }
+                        onCheckUpdate = { viewModel.checkForAppUpdates(manual = true) },
+                        onOpenUpdateModal = viewModel::openUpdateModal
                     )
                 }
             }
@@ -386,21 +345,44 @@ private fun CurrentAffairShell(
                 )
             }
 
-            // Clean Premium Auto-Update Popup
+            // Clean Premium Auto-Update Popup with Live In-App Download Progress Bar
             if (showUpdateModal) {
                 CleanUpdateDialog(
                     versionConfig = availableUpdateConfig,
+                    downloadState = updateDownloadState,
                     onDownloadClick = {
-                        viewModel.closeUpdateModal()
-                        viewModel.showToast("नया अपडेट (v${availableUpdateConfig.latestVersion}) डाउनलोड शुरू हो गया है...")
-                        if (availableUpdateConfig.downloadUrl.isNotBlank()) {
-                            openExternalUrl(context, availableUpdateConfig.downloadUrl)
+                        viewModel.startInAppUpdateDownload { uri ->
+                            openDownloadedApkOrDownloads(context, uri, availableUpdateConfig.downloadUrl)
                         }
                     },
-                    onLaterClick = viewModel::closeUpdateModal
+                    onOpenDownloadedClick = {
+                        val readyUri = (updateDownloadState as? UpdateDownloadState.ReadyToInstall)?.fileUri
+                        openDownloadedApkOrDownloads(context, readyUri, availableUpdateConfig.downloadUrl)
+                    },
+                    onLaterClick = {
+                        viewModel.closeUpdateModal()
+                        viewModel.resetUpdateDownloadState()
+                    }
                 )
             }
         }
+    }
+}
+
+private fun openDownloadedApkOrDownloads(context: Context, downloadedUri: Uri?, fallbackUrl: String) {
+    if (downloadedUri != null) {
+        val viewApkIntent = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(downloadedUri, "application/vnd.android.package-archive")
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        if (runCatching { context.startActivity(viewApkIntent) }.isSuccess) return
+    }
+    val downloadsIntent = Intent(DownloadManager.ACTION_VIEW_DOWNLOADS).apply {
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+    if (runCatching { context.startActivity(downloadsIntent) }.isSuccess) return
+    if (fallbackUrl.isNotBlank()) {
+        openExternalUrl(context, fallbackUrl)
     }
 }
 

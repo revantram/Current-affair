@@ -8,11 +8,11 @@ import com.example.data.AppBackgroundTheme
 val AccentRajasthan = Color(0xFFF59E0B)
 val AccentNational = Color(0xFF22D3EE)
 val AccentPrimary = Color(0xFF38BDF8)
-val AccentPrimaryLight = Color(0xFF0284C7)
+val AccentPrimaryLight = Color(0xFF0369A1)
 
 // Answer Highlight (Emerald)
 val AnswerEmeraldDark = Color(0xFF34D399)
-val AnswerEmeraldLight = Color(0xFF059669)
+val AnswerEmeraldLight = Color(0xFF047857)
 
 // Dark Surfaces (High-Contrast Solid Study Cards)
 val DarkSurfaceCard = Color(0xF018181B)       // ~94% opacity solid crisp card
@@ -24,15 +24,15 @@ val DarkTextPrimary = Color(0xFFF8FAFC)
 val DarkTextSecondary = Color(0xFFCBD5E1)
 val DarkTextMuted = Color(0xFF94A3B8)
 
-// Frosted Slate (Light High-Contrast Surfaces)
-val SlateSurfaceCard = Color(0xF7FFFFFF)      // ~97% solid crisp white card
-val SlateSurfaceElevated = Color(0xFAF1F5F9)
-val SlateGlassNav = Color(0xCCFFFFFF)         // Balanced frosted glass bar
-val SlateGlassHighlight = Color(0x99FFFFFF)
-val SlateBorderSubtle = Color(0x240F172A)
-val SlateTextPrimary = Color(0xFF0F172A)
-val SlateTextSecondary = Color(0xFF334155)
-val SlateTextMuted = Color(0xFF64748B)
+// Standard Comfortable Light Theme (Eye-Friendly Neutral Surfaces — No Blinding Glare)
+val SlateSurfaceCard = Color(0xFFFAFBFD)      // 100% opaque soft off-white card
+val SlateSurfaceElevated = Color(0xFFEDF1F7)  // Solid calm neutral container
+val SlateGlassNav = Color(0xFFFDFDFE)         // 100% opaque clean bottom bar (no text bleed-through)
+val SlateGlassHighlight = Color(0xFFCBD5E1)   // Crisp visible top border
+val SlateBorderSubtle = Color(0xFFCFD8E3)     // Clean Material hairline border
+val SlateTextPrimary = Color(0xFF111827)      // Deep crisp ink for titles & questions
+val SlateTextSecondary = Color(0xFF273244)    // Strong readable dark slate for details
+val SlateTextMuted = Color(0xFF4B5563)        // Clear medium-dark gray (never washed out)
 
 // Theme Background Stops
 val OledBlack = Color(0xFF000000)
@@ -42,8 +42,8 @@ val OceanDeep = Color(0xFF02080F)
 val AuroraTop = Color(0xFF1E1B4B)
 val AuroraMid = Color(0xFF0F172A)
 val AuroraDeep = Color(0xFF040711)
-val SlateBgTop = Color(0xFFE2E8F0)
-val SlateBgBottom = Color(0xFFCBD5E1)
+val SlateBgTop = Color(0xFFEBEFF5)            // Calm soft light-gray backdrop (no glare)
+val SlateBgBottom = Color(0xFFE4E9F0)
 
 data class AppPalette(
     val isDark: Boolean,
@@ -127,8 +127,8 @@ fun paletteForTheme(theme: AppBackgroundTheme): AppPalette = when (theme) {
         textPrimary = SlateTextPrimary,
         textSecondary = SlateTextSecondary,
         textMuted = SlateTextMuted,
-        accentRajasthan = Color(0xFFD97706),
-        accentNational = Color(0xFF0891B2),
+        accentRajasthan = Color(0xFFB45309),
+        accentNational = Color(0xFF0E7490),
         accentPrimary = AccentPrimaryLight,
         answerGreen = AnswerEmeraldLight
     )

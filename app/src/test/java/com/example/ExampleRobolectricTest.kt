@@ -131,8 +131,8 @@ class ExampleRobolectricTest {
     fun repositorySeeds10Dec2026Successfully() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val versionCfg = SyncAndVersionEngine.loadBundledVersionConfig(context)
-        assertEquals("2.0.0", versionCfg.currentVersion)
-        assertEquals("2.0.0", versionCfg.latestVersion)
+        assertEquals("2.0.1", versionCfg.currentVersion)
+        assertEquals("2.0.1", versionCfg.latestVersion)
 
         val repo = CurrentAffairsRepository(context)
         val seedResult = repo.seedInitial10DecIfMissing()
@@ -159,12 +159,9 @@ class ExampleRobolectricTest {
         composeRule.onNodeWithTag("category_tab_rajasthan").performClick()
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithTag("open_paste_modal_button").performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("paste_cancel_button").performClick()
-        composeRule.waitForIdle()
-
         composeRule.onNodeWithTag("bottom_nav_settings").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("theme_option_slate").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("bottom_nav_home").performClick()
         composeRule.waitForIdle()

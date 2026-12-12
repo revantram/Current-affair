@@ -311,17 +311,26 @@ object SyncAndVersionEngine {
 
     fun formatPatternText(items: List<QaItem>): String {
         return items.joinToString("\n\n") { item ->
+            val cleanTitle = item.title.replace("**", "").trim()
+            val cleanQuestion = item.question.replace("**", "").trim()
+            val cleanAnswer = item.answer.replace("**", "").trim()
+            val cleanDetail = item.detail.replace("**", "").trim()
             buildString {
-                appendLine(item.title)
-                appendLine("प्रश्न: ${item.question}")
-                appendLine("उत्तर: ${item.answer}")
-                append("विवरण: ${item.detail}")
+                appendLine(cleanTitle)
+                appendLine("प्रश्न: $cleanQuestion")
+                appendLine("उत्तर: $cleanAnswer")
+                if (cleanDetail.contains("\n") || cleanDetail.startsWith("•")) {
+                    appendLine("मुख्य बिंदु:")
+                    append(cleanDetail)
+                } else {
+                    append("विवरण: $cleanDetail")
+                }
             }
         }
     }
 
     fun formatFullExport(date: String, videoUrl: String, items: List<QaItem>): String {
-        return "तारीख: $date\nवीडियो लिंक: $videoUrl\n\n${formatPatternText(items)}"
+        return "तारीख: $date\n\n${formatPatternText(items)}"
     }
 
     fun extractYouTubeVideoId(url: String): String {
