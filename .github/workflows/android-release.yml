@@ -70,6 +70,8 @@ jobs:
           GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
           DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           if [ ! -f app/google-services.json ]; then
             if [ -n "$GOOGLE_SERVICES_JSON" ]; then
@@ -109,12 +111,31 @@ jobs:
           fi
           echo "Signing debug keystore source: ${KEYSTORE_SOURCE}"
 
-          if [ -n "$KEYSTORE_BASE64" ]; then
+          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$STORE_PASSWORD" ] && [ -n "$KEY_PASSWORD" ]; then
             printf '%s' "$KEYSTORE_BASE64" | tr -d '\r\n ' | base64 -d > my-upload-key.jks
+            echo "Loaded custom upload keystore from KEYSTORE_BASE64 secret."
+          else
+            # Reuse the exact persistent certificate (registered in Firebase google-services.json)
+            # under alias 'upload' so GitHub Releases ships a non-debuggable Release APK
+            # (enabling Firebase reCAPTCHA App Check on real phones & stripping debug-only deps)
+            # while keeping the identical signing certificate for seamless in-place updates.
+            rm -f my-upload-key.jks
+            keytool -importkeystore \
+              -srckeystore debug.keystore \
+              -srcstorepass android \
+              -srcalias androiddebugkey \
+              -srckeypass android \
+              -destkeystore my-upload-key.jks \
+              -deststorepass android \
+              -destalias upload \
+              -destkeypass android \
+              -deststoretype PKCS12 \
+              -noprompt
+            echo "Converted persistent debug.keystore into my-upload-key.jks (alias=upload, identical certificate)."
           fi
 
-          SHA1_FP=$(keytool -list -v -keystore debug.keystore -alias androiddebugkey -storepass android -keypass android | grep -m1 "SHA1:" | sed -E 's/.*SHA1:\s*//')
-          SHA256_FP=$(keytool -list -v -keystore debug.keystore -alias androiddebugkey -storepass android -keypass android | grep -m1 "SHA256:" | sed -E 's/.*SHA256:\s*//')
+          SHA1_FP=$(keytool -list -v -keystore my-upload-key.jks -alias upload -storepass "${STORE_PASSWORD:-android}" -keypass "${KEY_PASSWORD:-android}" 2>/dev/null | grep -m1 "SHA1:" | sed -E 's/.*SHA1:\s*//' || keytool -list -v -keystore debug.keystore -alias androiddebugkey -storepass android -keypass android | grep -m1 "SHA1:" | sed -E 's/.*SHA1:\s*//')
+          SHA256_FP=$(keytool -list -v -keystore my-upload-key.jks -alias upload -storepass "${STORE_PASSWORD:-android}" -keypass "${KEY_PASSWORD:-android}" 2>/dev/null | grep -m1 "SHA256:" | sed -E 's/.*SHA256:\s*//' || keytool -list -v -keystore debug.keystore -alias androiddebugkey -storepass android -keypass android | grep -m1 "SHA256:" | sed -E 's/.*SHA256:\s*//')
           echo "sha1=${SHA1_FP}" >> "$GITHUB_OUTPUT"
           echo "sha256=${SHA256_FP}" >> "$GITHUB_OUTPUT"
           echo "SHA1: ${SHA1_FP}"
@@ -140,7 +161,7 @@ jobs:
           mkdir -p release-output
 
           APP_VERSION=$(grep -E 'versionName\s*=' app/build.gradle.kts | head -n 1 | sed -E 's/.*"([^"]+)".*/\1/')
-          APP_VERSION="${APP_VERSION:-1.7.0}"
+          APP_VERSION="${APP_VERSION:-1.9.0}"
           APP_VERSION_CODE=$((10 + GITHUB_RUN_NUM))
 
           if [[ "${{ github.ref }}" == refs/tags/* ]]; then
@@ -149,7 +170,11 @@ jobs:
             RELEASE_TAG="v${APP_VERSION}-build.${GITHUB_RUN_NUM}"
           fi
 
-          if [ -f my-upload-key.jks ] && [ -n "$STORE_PASSWORD" ] && [ -n "$KEY_PASSWORD" ]; then
+          if [ -f my-upload-key.jks ]; then
+            if [ -z "$STORE_PASSWORD" ] || [ -z "$KEY_PASSWORD" ]; then
+              export STORE_PASSWORD="android"
+              export KEY_PASSWORD="android"
+            fi
             BUILD_VARIANT="release"
           else
             BUILD_VARIANT="debug"
@@ -183,6 +208,15 @@ jobs:
           fi
 
           cp "$APK_SRC" "release-output/${APK_NAME}"
+
+          # Verify APK signature & integrity so invalid/corrupt APKs are never published
+          SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          APKSIGNER=$(ls -1 "$SDK_ROOT"/build-tools/*/apksigner 2>/dev/null | sort -V | tail -n 1)
+          if [ -n "$APKSIGNER" ] && [ -x "$APKSIGNER" ]; then
+            echo "Verifying APK signature with $APKSIGNER..."
+            "$APKSIGNER" verify --verbose --print-certs "release-output/${APK_NAME}"
+          fi
+          ls -lh "release-output/${APK_NAME}"
 
           if [ -f app/src/main/assets/version.json ]; then
             cp app/src/main/assets/version.json release-output/version.json

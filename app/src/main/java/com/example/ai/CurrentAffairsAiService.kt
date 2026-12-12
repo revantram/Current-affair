@@ -298,20 +298,31 @@ class CurrentAffairsAiService {
         primaryTimeoutMs: Long = PRIMARY_TIMEOUT_MS,
         fallbackTimeoutMs: Long = FALLBACK_TIMEOUT_MS
     ): List<QaItem> {
-        val jsonString = runWithFallback(
-            primary = primaryStructuredModel,
-            fallback = fallbackStructuredModel,
-            primaryTimeoutMs = primaryTimeoutMs,
-            fallbackTimeoutMs = fallbackTimeoutMs
-        ) { model ->
-            val buffer = StringBuilder()
-            model.generateContentStream(requestContent).collect { chunk ->
-                val delta = chunk.text
-                if (!delta.isNullOrEmpty()) {
-                    buffer.append(delta)
+        val jsonString = try {
+            runWithFallback(
+                primary = primaryStructuredModel,
+                fallback = fallbackStructuredModel,
+                primaryTimeoutMs = primaryTimeoutMs,
+                fallbackTimeoutMs = fallbackTimeoutMs
+            ) { model ->
+                val buffer = StringBuilder()
+                model.generateContentStream(requestContent).collect { chunk ->
+                    val delta = chunk.text
+                    if (!delta.isNullOrEmpty()) {
+                        buffer.append(delta)
+                    }
                 }
+                buffer.toString()
             }
-            buffer.toString()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(TAG, "Structured stream failed (${formatErrorChain(e)}); attempting unary fallback", e)
+            if (isAppCheckFailure(e)) throw e
+            // Unary generateContent avoids SSE stream chunk deserialization bugs in some SDK/backend states
+            withTimeout(fallbackTimeoutMs) {
+                fallbackStructuredModel.generateContent(requestContent).text.orEmpty()
+            }
         }
         return parseStructuredQaJson(jsonString)
     }
@@ -519,11 +530,11 @@ class CurrentAffairsAiService {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                Log.w(TAG, "Grounded model attempt failed (${formatErrorChain(e)}); trying next model")
                 if (isAppCheckFailure(e)) {
                     throw e
                 }
                 lastError = e
-                Log.w(TAG, "Grounded model attempt failed (${e.message}); trying next grounded model")
             }
         }
 
@@ -782,6 +793,12 @@ class CurrentAffairsAiService {
                 guard++
             }
             return list
+        }
+
+        private fun formatErrorChain(error: Throwable): String {
+            return collectErrorChain(error).joinToString(" -> ") { t ->
+                "${t::class.simpleName.orEmpty()}: ${t.message.orEmpty()}"
+            }
         }
 
         fun isAppCheckFailure(error: Throwable): Boolean {

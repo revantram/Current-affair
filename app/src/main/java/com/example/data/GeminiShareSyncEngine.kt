@@ -2,7 +2,10 @@ package com.example.data
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.os.Build
 import android.util.Log
+import android.view.View
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
@@ -15,9 +18,12 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import okhttp3.OkHttpClient
+import okhttp3.Request
 import org.json.JSONArray
 import java.util.Calendar
 import java.util.TimeZone
+import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 
 private const val TAG = "GeminiShareSync"
@@ -99,18 +105,74 @@ object GeminiShareSyncEngine {
         return extractGeminiShareUrl(url) != null
     }
 
+    private val shareHttpClient: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .followRedirects(true)
+            .followSslRedirects(true)
+            .connectTimeout(8, TimeUnit.SECONDS)
+            .readTimeout(10, TimeUnit.SECONDS)
+            .callTimeout(12, TimeUnit.SECONDS)
+            .build()
+    }
+
+    private suspend fun fetchShareTextViaOkHttp(cleanUrl: String): String = withContext(Dispatchers.IO) {
+        try {
+            val req = Request.Builder()
+                .url(cleanUrl)
+                .header(
+                    "User-Agent",
+                    "Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+                )
+                .header("Accept-Language", "hi-IN,hi;q=0.9,en;q=0.8")
+                .build()
+            shareHttpClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@withContext ""
+                val html = resp.body?.string().orEmpty()
+                if (html.isBlank()) return@withContext ""
+                // Extract any Devanagari / Q&A blocks embedded in SSR HTML or AF_initDataCallback strings
+                val unescaped = html
+                    .replace("\\n", "\n")
+                    .replace("\\u003c", "<")
+                    .replace("\\u003e", ">")
+                    .replace("\\\"", "\"")
+                val strippedTags = unescaped
+                    .replace(Regex("<script[^>]*>.*?</script>", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE)), "\n")
+                    .replace(Regex("<style[^>]*>.*?</style>", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE)), "\n")
+                    .replace(Regex("<[^>]+>"), "\n")
+                val cleaned = stripGeminiChromeLines(strippedTags)
+                if (hasMeaningfulCurrentAffairsText(cleaned)) cleaned else ""
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "OkHttp pre-fetch for Gemini Share URL failed: ${e.message}")
+            ""
+        }
+    }
+
     /**
-     * Renders the public Gemini Share URL in an offscreen Android WebView (0 extra APK bytes,
-     * no API key or App Check needed) and returns the hydrated conversation body text.
+     * Loads a public Gemini Share URL:
+     * 1) First tries lightweight OkHttp (zero Chromium renderer overhead / crash risk).
+     * 2) On explicit user tap (`allowWebViewFallback = true`), renders in an offscreen software-layer
+     *    WebView with `onRenderProcessGone` crash protection so SPA content hydrates safely.
      */
     @SuppressLint("SetJavaScriptEnabled")
     suspend fun extractTextFromGeminiShareUrl(
         context: Context,
         shareUrl: String,
-        timeoutMs: Long = 16_000L
+        timeoutMs: Long = 16_000L,
+        allowWebViewFallback: Boolean = true
     ): String {
         val cleanUrl = extractGeminiShareUrl(shareUrl)
             ?: throw IllegalArgumentException("कृपया मान्य Gemini शेयर लिंक डालें (https://share.gemini.google/...)।")
+
+        val httpText = fetchShareTextViaOkHttp(cleanUrl)
+        if (httpText.isNotBlank()) {
+            return httpText
+        }
+        if (!allowWebViewFallback) {
+            return ""
+        }
 
         return withTimeout(timeoutMs) {
             withContext(Dispatchers.Main) {
@@ -118,8 +180,11 @@ object GeminiShareSyncEngine {
                 try {
                     val wv = WebView(context.applicationContext)
                     webView = wv
+                    // Software layer avoids GPU rendernode errors on emulators and low-RAM devices
+                    wv.setLayerType(View.LAYER_TYPE_SOFTWARE, null)
 
                     var pageFinished = false
+                    var rendererGone = false
                     var lastHttpError: String? = null
 
                     wv.settings.apply {
@@ -146,16 +211,28 @@ object GeminiShareSyncEngine {
                                 lastHttpError = error?.description?.toString()
                             }
                         }
+
+                        override fun onRenderProcessGone(
+                            view: WebView?,
+                            detail: RenderProcessGoneDetail?
+                        ): Boolean {
+                            Log.w(TAG, "WebView renderer exited cleanly; handling without app crash")
+                            rendererGone = true
+                            runCatching { view?.destroy() }
+                            if (webView === view) webView = null
+                            return true
+                        }
                     }
 
                     wv.loadUrl(cleanUrl)
 
                     var bestText = ""
                     var stablePolls = 0
-                    val maxPolls = 22 // ~13.2s inside 16s timeout
+                    val maxPolls = 20
 
                     for (attempt in 0 until maxPolls) {
                         delay(600L)
+                        if (rendererGone || webView == null) break
                         if (attempt < 2 && !pageFinished) continue
 
                         val jsText = evalBodyInnerText(wv)
@@ -180,6 +257,8 @@ object GeminiShareSyncEngine {
                     if (!hasMeaningfulCurrentAffairsText(bestText)) {
                         val lower = bestText.lowercase()
                         when {
+                            rendererGone ->
+                                throw IllegalStateException("Gemini वेब पेज इस डिवाइस पर लोड नहीं हुआ। Gemini ऐप से सीधे Share → करंट अफेयर करें।")
                             !lastHttpError.isNullOrBlank() ->
                                 throw IllegalStateException("Gemini शेयर लिंक लोड नहीं हुआ ($lastHttpError)। इंटरनेट जांचें।")
                             "sign in" in lower || "साइन इन" in lower ->
@@ -194,7 +273,6 @@ object GeminiShareSyncEngine {
                     withContext(NonCancellable + Dispatchers.Main) {
                         runCatching {
                             webView?.stopLoading()
-                            webView?.loadUrl("about:blank")
                             webView?.destroy()
                         }
                     }

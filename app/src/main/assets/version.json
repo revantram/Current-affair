@@ -1,14 +1,14 @@
 {
-  "currentVersion": "1.7.0",
-  "latestVersion": "1.7.0",
-  "releaseTag": "v1.7.0",
+  "currentVersion": "1.9.0",
+  "latestVersion": "1.9.0",
+  "releaseTag": "v1.9.0",
   "githubRepo": "",
-  "releaseTitle": "नया अपडेट v1.7.0 उपलब्ध है",
+  "releaseTitle": "नया अपडेट v1.9.0 उपलब्ध है",
   "changelog": [
-    "बिना रुके तेज़ Gemini प्रश्न-उत्तर निष्कर्षण (0 B/s स्टॉल समस्या ठीक की गई)",
-    "राष्ट्रीय/अंतर्राष्ट्रीय और राजस्थान चैनल से बेहतर क्लास खोज (streams + videos + search)",
-    "5G नेटवर्क पर भी बिना API लिमिट के अपने आप ऐप अपडेट पॉपअप व होम बैनर",
-    "स्थायी APK साइनिंग ताकि भविष्य में पुराना ऐप हटाए बिना सीधे अपडेट इंस्टॉल हो सके"
+    "सीधे Gemini शेयर चैट (share.gemini.google/ssF5SxSPJXSj) से राजस्थान व राष्ट्रीय प्रश्न-उत्तर ऑटो-सिंक",
+    "Gemini ऐप से Share → करंट अफेयर करते ही 1 सेकंड में दोनों श्रेणियों के प्रश्न सीधे सेव",
+    "ऐप का साइज लगभग आधा (~12 MB Release APK) और apksigner से प्रमाणित स्थायी साइनिंग",
+    "Firebase App Check फिक्स, सुरक्षित WebView और स्टैंडर्ड Gemini बैकअप"
   ],
   "downloadUrl": ""
 }

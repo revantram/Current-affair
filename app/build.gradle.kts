@@ -16,10 +16,14 @@ android {
     applicationId = "com.aistudio.meritaiyari.rjkxmv"
     minSdk = 24
     targetSdk = 36
-    versionCode = (project.findProperty("appVersionCode") as? String)?.toIntOrNull() ?: 8
-    versionName = "1.7.0"
+    versionCode = (project.findProperty("appVersionCode") as? String)?.toIntOrNull() ?: 10
+    versionName = "1.9.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+  }
+
+  androidResources {
+    localeFilters += listOf("en", "hi")
   }
 
   // Do not remove or modify these signingConfigs. They are necessary for building, installing,
@@ -92,7 +96,7 @@ dependencies {
   // implementation(libs.androidx.camera.lifecycle)
   // implementation(libs.androidx.camera.view)
   implementation(libs.androidx.compose.material.icons.core)
-  implementation(libs.androidx.compose.material.icons.extended)
+  // implementation(libs.androidx.compose.material.icons.extended)
   implementation(libs.androidx.compose.material3)
   implementation(libs.androidx.compose.ui)
   implementation(libs.androidx.compose.ui.graphics)

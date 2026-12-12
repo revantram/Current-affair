@@ -72,12 +72,16 @@ fun SettingsScreen(
     isCheckingUpdate: Boolean,
     customGeminiApiKey: String,
     githubRepo: String,
+    geminiShareUrl: String,
     onSelectBackground: (AppBackgroundTheme) -> Unit,
     onSelectFontSize: (AppFontSize) -> Unit,
     onCopyPinnedItem: (PinnedItem) -> Unit,
     onUnpinItem: (String) -> Unit,
     onRecopyHistory: (CopyHistoryEntry) -> Unit,
     onSyncCheck: () -> Unit,
+    onSyncGeminiChat: () -> Unit,
+    onSaveGeminiShareUrl: (String) -> Unit,
+    onOpenGeminiShareUrl: (String) -> Unit,
     onSaveCustomGeminiApiKey: (String) -> Unit,
     onSaveGithubRepo: (String) -> Unit,
     onCheckUpdate: () -> Unit
@@ -88,6 +92,7 @@ fun SettingsScreen(
 
     var geminiKeyDraft by rememberSaveable(customGeminiApiKey) { mutableStateOf(customGeminiApiKey) }
     var githubRepoDraft by rememberSaveable(githubRepo) { mutableStateOf(githubRepo) }
+    var geminiShareUrlDraft by rememberSaveable(geminiShareUrl) { mutableStateOf(geminiShareUrl) }
 
     Box(
         modifier = Modifier.fillMaxSize(),
@@ -385,6 +390,71 @@ fun SettingsScreen(
                         testTag = "settings_sync_now_button",
                         onClick = onSyncCheck
                     )
+                }
+            }
+
+            // 5.5 Connected Gemini Share Chat Source (7:00 PM Daily Rajasthan + National Sync)
+            item(key = "gemini_share_chat_source") {
+                val shareFieldColors = OutlinedTextFieldDefaults.colors(
+                    focusedTextColor = palette.textPrimary,
+                    unfocusedTextColor = palette.textPrimary,
+                    focusedContainerColor = palette.surfaceElevated,
+                    unfocusedContainerColor = palette.surfaceElevated,
+                    focusedBorderColor = palette.accentNational,
+                    unfocusedBorderColor = palette.borderSubtle,
+                    focusedPlaceholderColor = palette.textMuted,
+                    unfocusedPlaceholderColor = palette.textMuted
+                )
+                SettingsSectionCard(
+                    title = "जुड़ा हुआ Gemini शेयर चैट (शाम 7:00 बजे सिंक)",
+                    icon = AppIcons.Link,
+                    iconTint = palette.accentNational
+                ) {
+                    Text(
+                        text = "यह ऐप सीधे आपके Gemini शेयर चैट लिंक से राजस्थान और राष्ट्रीय करंट अफेयर्स के प्रश्न-उत्तर निकालकर सही तारीख़ व श्रेणी में सेव करता है। आप Gemini ऐप से सीधे Share → करंट अफेयर करके भी आज के उत्तर तुरंत इम्पोर्ट कर सकते हैं।",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = palette.textSecondary
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    OutlinedTextField(
+                        value = geminiShareUrlDraft,
+                        onValueChange = { geminiShareUrlDraft = it },
+                        placeholder = { Text("https://share.gemini.google/...") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
+                        colors = shareFieldColors,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("settings_gemini_share_url_input")
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        GlassChipButton(
+                            label = "सेव व सिंक करें",
+                            icon = AppIcons.AutoAwesome,
+                            highlighted = true,
+                            accentOverride = palette.accentNational,
+                            testTag = "settings_save_gemini_share_button",
+                            onClick = { onSaveGeminiShareUrl(geminiShareUrlDraft) }
+                        )
+                        GlassChipButton(
+                            label = "अभी लाएं",
+                            icon = AppIcons.Sync,
+                            highlighted = false,
+                            testTag = "settings_sync_gemini_share_button",
+                            onClick = onSyncGeminiChat
+                        )
+                        if (geminiShareUrl.isNotBlank()) {
+                            GlassChipButton(
+                                label = "चैट खोलें",
+                                highlighted = false,
+                                onClick = { onOpenGeminiShareUrl(geminiShareUrl) }
+                            )
+                        }
+                    }
                 }
             }
 

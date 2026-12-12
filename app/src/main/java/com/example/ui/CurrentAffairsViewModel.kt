@@ -480,8 +480,10 @@ class CurrentAffairsViewModel(
             val rawText = GeminiShareSyncEngine.extractTextFromGeminiShareUrl(
                 context = appContext,
                 shareUrl = shareUrl,
-                timeoutMs = 16_000L
+                timeoutMs = 16_000L,
+                allowWebViewFallback = showFeedback
             )
+            if (rawText.isBlank()) return 0
             saveParsedGeminiChatText(
                 rawText = rawText,
                 sourceUrl = shareUrl,

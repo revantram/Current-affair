@@ -4,6 +4,8 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -20,15 +22,9 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.ContentCopy
-import androidx.compose.material.icons.rounded.EventBusy
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material.icons.rounded.Sync
-import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -59,8 +55,10 @@ import com.example.ui.components.DateMetaAndShareCard
 import com.example.ui.components.GlassChipButton
 import com.example.ui.components.MonthlyDualDotCalendar
 import com.example.ui.components.StudyQaCard
+import com.example.ui.theme.AppIcons
 import com.example.ui.theme.LocalAppPalette
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun HomeScreen(
     selectedCategory: CurrentAffairCategory,
@@ -78,6 +76,7 @@ fun HomeScreen(
     aiRevisionState: AiRevisionState,
     onSelectCategory: (CurrentAffairCategory) -> Unit,
     onSyncCheck: () -> Unit,
+    onSyncGeminiChat: () -> Unit,
     onCancelSync: () -> Unit,
     onOpenUpdateModal: () -> Unit,
     onOpenSettings: () -> Unit,
@@ -187,7 +186,7 @@ fun HomeScreen(
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.SystemUpdate,
+                                imageVector = AppIcons.SystemUpdate,
                                 contentDescription = "नया अपडेट उपलब्ध है",
                                 tint = palette.accentPrimary,
                                 modifier = Modifier.size(20.dp)
@@ -214,27 +213,34 @@ fun HomeScreen(
                 )
             }
 
-            // 3. Sync & Manual "+ लिंक पेस्ट करें" Toolbar above Calendar
+            // 3. Sync, Connected Gemini Chat & Manual "+ लिंक पेस्ट करें" Toolbar above Calendar
             item(key = "sync_toolbar") {
-                Row(
+                Column(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text(
-                        text = selectedCategory.sourceHintHi,
+                        text = "${selectedCategory.sourceHintHi} • Gemini शेयर चैट जुड़ा है",
                         style = MaterialTheme.typography.labelSmall,
                         color = palette.textMuted,
                         maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier
-                            .weight(1f)
-                            .padding(end = 8.dp)
+                        overflow = TextOverflow.Ellipsis
                     )
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
                         GlassChipButton(
-                            label = if (isSyncing) "जांच..." else "सिंक चेक",
-                            icon = Icons.Rounded.Sync,
+                            label = if (isSyncing) "सिंक..." else "Gemini चैट सिंक",
+                            icon = AppIcons.AutoAwesome,
+                            highlighted = true,
+                            accentOverride = palette.accentNational,
+                            testTag = "sync_gemini_chat_button",
+                            onClick = onSyncGeminiChat
+                        )
+                        GlassChipButton(
+                            label = if (isSyncing) "जांच..." else "YouTube सिंक",
+                            icon = AppIcons.Sync,
                             highlighted = false,
                             testTag = "sync_check_button",
                             onClick = onSyncCheck
@@ -242,7 +248,7 @@ fun HomeScreen(
                         GlassChipButton(
                             label = "लिंक पेस्ट करें",
                             icon = Icons.Rounded.Add,
-                            highlighted = true,
+                            highlighted = false,
                             testTag = "open_paste_modal_button",
                             onClick = { onOpenPasteModal("") }
                         )
@@ -425,7 +431,7 @@ fun HomeScreen(
                                                 )
                                             } else {
                                                 Icon(
-                                                    imageVector = Icons.Rounded.AutoAwesome,
+                                                    imageVector = AppIcons.AutoAwesome,
                                                     contentDescription = null,
                                                     modifier = Modifier.size(18.dp)
                                                 )
@@ -445,7 +451,7 @@ fun HomeScreen(
                                         ) {
                                             GlassChipButton(
                                                 label = "लिंक कॉपी",
-                                                icon = Icons.Rounded.ContentCopy,
+                                                icon = AppIcons.ContentCopy,
                                                 highlighted = false,
                                                 onClick = {
                                                     onCopyRawUrl(
@@ -496,7 +502,7 @@ fun HomeScreen(
                                     horizontalAlignment = Alignment.CenterHorizontally
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Rounded.EventBusy,
+                                        imageVector = AppIcons.EventBusy,
                                         contentDescription = null,
                                         tint = palette.textMuted,
                                         modifier = Modifier.size(34.dp)
@@ -525,7 +531,7 @@ fun HomeScreen(
                                         Spacer(modifier = Modifier.height(12.dp))
                                         GlassChipButton(
                                             label = "नवीनतम सिंक क्लास देखें: ${latestSyncedForCategory.date}",
-                                            icon = Icons.Rounded.CalendarMonth,
+                                            icon = AppIcons.CalendarMonth,
                                             highlighted = true,
                                             testTag = "jump_latest_synced_date_button",
                                             onClick = { onJumpToSyncedDate(latestSyncedForCategory.date) }
@@ -577,7 +583,7 @@ fun HomeScreen(
                                                 )
                                             } else {
                                                 Icon(
-                                                    imageVector = Icons.Rounded.AutoAwesome,
+                                                    imageVector = AppIcons.AutoAwesome,
                                                     contentDescription = null,
                                                     modifier = Modifier.size(18.dp)
                                                 )
@@ -596,7 +602,7 @@ fun HomeScreen(
                                         ) {
                                             GlassChipButton(
                                                 label = if (isSyncing) "सिंक हो रहा..." else "चैनल सिंक चेक",
-                                                icon = Icons.Rounded.Sync,
+                                                icon = AppIcons.Sync,
                                                 highlighted = false,
                                                 onClick = onSyncCheck
                                             )
@@ -614,7 +620,7 @@ fun HomeScreen(
                                         ) {
                                             GlassChipButton(
                                                 label = if (isSyncing) "सिंक हो रहा..." else "ऑटो-सिंक चेक",
-                                                icon = Icons.Rounded.Sync,
+                                                icon = AppIcons.Sync,
                                                 highlighted = true,
                                                 onClick = onSyncCheck
                                             )
