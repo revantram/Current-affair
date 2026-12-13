@@ -6,6 +6,7 @@ import com.squareup.moshi.Types
 import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 
 const val FIVE_DAYS_MILLIS: Long = 5L * 24L * 60L * 60L * 1000L
@@ -103,6 +104,8 @@ class CurrentAffairsRepository(
         val docId = "${date}_${category.wireValue}"
         return try {
             require(date.matches(Regex("^\\d{4}-\\d{2}-\\d{2}$"))) { "Invalid date format" }
+            val cleanItems = items.filterNot { SyncAndVersionEngine.isCorruptedNonCurrentAffairsItem(it) }
+            require(cleanItems.isNotEmpty()) { "केवल मान्य हिंदी करंट अफेयर प्रश्न-उत्तर ही सेव किए जा सकते हैं" }
             val now = System.currentTimeMillis()
             val existing = dao.getDailyRecordById(docId)
             val incomingLink = SyncAndVersionEngine.extractCopyableClassLink(videoUrl)
@@ -115,7 +118,7 @@ class CurrentAffairsRepository(
                 category = category.wireValue,
                 videoId = cleanVideoId,
                 videoUrl = cleanUrl,
-                itemsJson = serializeItems(items),
+                itemsJson = serializeItems(cleanItems),
                 createdAtMillis = existing?.createdAtMillis ?: now,
                 updatedAtMillis = now
             )
@@ -126,6 +129,31 @@ class CurrentAffairsRepository(
         } catch (e: Exception) {
             android.util.Log.e("CurrentAffairsRepo", "saveDailyRecord failed", e)
             Result.failure(e)
+        }
+    }
+
+    /**
+     * Automatically removes any corrupted / non-factual Hinglish or technical-chat records
+     * (for example, old Gemini share turns containing Python script instructions) so fresh
+     * factual Current Affairs can be synced cleanly.
+     */
+    suspend fun purgeCorruptedRecords(): Int {
+        return try {
+            val all = dao.observeDailyRecords().first()
+            var purged = 0
+            for (entity in all) {
+                val parsed = deserializeItems(entity.itemsJson)
+                if (!SyncAndVersionEngine.isValidCurrentAffairsItems(parsed)) {
+                    dao.deleteDailyRecord(entity.id)
+                    purged++
+                }
+            }
+            purged
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            android.util.Log.w("CurrentAffairsRepo", "purgeCorruptedRecords skipped: ${e.message}")
+            0
         }
     }
 

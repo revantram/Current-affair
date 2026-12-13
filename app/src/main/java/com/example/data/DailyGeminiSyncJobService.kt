@@ -46,6 +46,7 @@ class DailyGeminiSyncJobService : JobService() {
 
                 val today = SyncAndVersionEngine.todayDateIst()
                 val repo = CurrentAffairsRepository(applicationContext)
+                repo.purgeCorruptedRecords()
                 val existingToday = repo.observeDailyRecords().first()
                     .filter { it.date == today && it.items.isNotEmpty() }
                     .map { it.categoryEnum() }

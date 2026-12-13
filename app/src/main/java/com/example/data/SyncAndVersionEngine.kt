@@ -101,6 +101,64 @@ object SyncAndVersionEngine {
     private const val INNERTUBE_ANDROID_UA =
         "com.google.android.youtube/19.44.38 (Linux; U; Android 14; hi_IN) gzip"
 
+    private const val INNERTUBE_IOS_UA =
+        "com.google.ios.youtube/19.45.4 (iPhone16,2; U; CPU iOS 18_1_0 like Mac OS X)"
+
+    private val DEVANAGARI_CHAR_REGEX = Regex("[\\u0900-\\u097F]")
+
+    // Technical / app-building / meta-chat markers that must NEVER be saved as Current Affairs Q&As
+    private val NON_CURRENT_AFFAIRS_NOISE_MARKERS = listOf(
+        "python script",
+        "youtube-transcript-api",
+        "rss feeds",
+        "rss feed",
+        "transcript fetcher",
+        "gemini api processor",
+        "gemini 2.5 flash",
+        "google ai studio",
+        "free tier",
+        "api par bhejega",
+        "extract karega",
+        "id nikalega",
+        "mcq generator",
+        "wahi exact prompt",
+        "prompt chalega",
+        "github actions",
+        "kotlin",
+        "jetpack compose",
+        "android studio",
+        "build.gradle",
+        "firestore"
+    )
+
+    fun isCorruptedNonCurrentAffairsItem(item: QaItem): Boolean {
+        val combined = "${item.title}\n${item.question}\n${item.answer}\n${item.detail}"
+        val lower = combined.lowercase(Locale.ROOT)
+        if (NON_CURRENT_AFFAIRS_NOISE_MARKERS.any { marker -> marker in lower }) {
+            return true
+        }
+        val devanagariCount = DEVANAGARI_CHAR_REGEX.findAll(combined).count()
+        val latinLetterCount = combined.count { it in 'a'..'z' || it in 'A'..'Z' }
+        // Genuine Hindi Current Affairs cards must have real Devanagari text (not pure Hinglish/English code notes)
+        if (devanagariCount < 10) return true
+        if (latinLetterCount > devanagariCount * 3 && devanagariCount < 30) return true
+
+        val qTrim = item.question.trim()
+        val aTrim = item.answer.trim()
+        if ((qTrim.startsWith("* ") || qTrim.startsWith("- ")) &&
+            (aTrim.startsWith("* ") || aTrim.startsWith("- "))
+        ) {
+            return true
+        }
+        return false
+    }
+
+    fun isValidCurrentAffairsItems(items: List<QaItem>): Boolean {
+        if (items.isEmpty()) return false
+        val validCount = items.count { !isCorruptedNonCurrentAffairsItem(it) }
+        return validCount > 0 && validCount * 2 >= items.size
+    }
+
     private val httpClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
             .connectTimeout(8, TimeUnit.SECONDS)
@@ -491,14 +549,27 @@ object SyncAndVersionEngine {
      * Reliably returns `captionTracks`, `videoDetails`, and `liveBroadcastDetails`
      * even when desktop watch page HTML omits captions for unauthenticated clients.
      */
-    private fun fetchInnertubePlayerJson(videoId: String): JSONObject? {
+    private fun fetchInnertubePlayerJson(
+        videoId: String,
+        useIosClient: Boolean = false
+    ): JSONObject? {
         return try {
-            val clientObj = JSONObject()
-                .put("clientName", "ANDROID")
-                .put("clientVersion", "19.44.38")
-                .put("androidSdkVersion", 34)
-                .put("hl", "hi")
-                .put("gl", "IN")
+            val clientObj = if (useIosClient) {
+                JSONObject()
+                    .put("clientName", "IOS")
+                    .put("clientVersion", "19.45.4")
+                    .put("deviceMake", "Apple")
+                    .put("deviceModel", "iPhone16,2")
+                    .put("hl", "hi")
+                    .put("gl", "IN")
+            } else {
+                JSONObject()
+                    .put("clientName", "ANDROID")
+                    .put("clientVersion", "19.44.38")
+                    .put("androidSdkVersion", 34)
+                    .put("hl", "hi")
+                    .put("gl", "IN")
+            }
             val bodyJson = JSONObject()
                 .put("videoId", videoId)
                 .put("context", JSONObject().put("client", clientObj))
@@ -507,7 +578,7 @@ object SyncAndVersionEngine {
 
             val req = Request.Builder()
                 .url("https://www.youtube.com/youtubei/v1/player?prettyPrint=false")
-                .header("User-Agent", INNERTUBE_ANDROID_UA)
+                .header("User-Agent", if (useIosClient) INNERTUBE_IOS_UA else INNERTUBE_ANDROID_UA)
                 .header("Accept-Language", "hi-IN,hi;q=0.9,en;q=0.8")
                 .post(bodyJson.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
                 .build()
@@ -518,14 +589,15 @@ object SyncAndVersionEngine {
                 if (raw.isBlank()) null else JSONObject(raw)
             }
         } catch (e: Exception) {
-            Log.w(TAG, "Innertube player fetch skipped for $videoId: ${e.message}")
+            Log.w(TAG, "Innertube player fetch (${if (useIosClient) "IOS" else "ANDROID"}) skipped for $videoId: ${e.message}")
             null
         }
     }
 
     suspend fun fetchYouTubeVideoContext(
         videoUrl: String,
-        includeTranscript: Boolean = true
+        includeTranscript: Boolean = true,
+        minStartMs: Long = 0L
     ): YouTubeVideoContext =
         withContext(Dispatchers.IO) {
             val trimmed = videoUrl.trim()
@@ -600,9 +672,17 @@ object SyncAndVersionEngine {
             }
 
             // 1. Fast Path: Innertube Android player JSON (~15 KB, < 1s)
-            val innertubeJson = fetchInnertubePlayerJson(videoId)
+            val innertubeJson = fetchInnertubePlayerJson(videoId, useIosClient = false)
             if (innertubeJson != null) {
                 extractFromPlayerJson(innertubeJson)
+            }
+
+            // 1.5 Secondary Innertube iOS player JSON if captions or metadata were missing
+            if (title.isBlank() || broadcastDateIst.isBlank() || (includeTranscript && captionUrl.isBlank())) {
+                val iosJson = fetchInnertubePlayerJson(videoId, useIosClient = true)
+                if (iosJson != null) {
+                    extractFromPlayerJson(iosJson)
+                }
             }
 
             // 2. Fallback to Desktop watch page ONLY if metadata or requested captions were missing
@@ -628,9 +708,9 @@ object SyncAndVersionEngine {
                 }
             }
 
-            // 3. Download & clean transcript only when requested
+            // 3. Download & clean transcript (respecting optional minStartMs, e.g. 20 min for National CA)
             if (includeTranscript && captionUrl.isNotBlank()) {
-                transcript = fetchAndCleanCaptionText(captionUrl).take(15000)
+                transcript = fetchAndCleanCaptionText(captionUrl, minStartMs = minStartMs).take(32000)
             }
 
             // 4. Lightweight oEmbed fallback only if title is still blank
@@ -697,30 +777,69 @@ object SyncAndVersionEngine {
         }
     }
 
-    internal fun parseJson3Captions(jsonStr: String): String {
+    internal fun parseJson3Captions(
+        jsonStr: String,
+        minStartMs: Long = 0L
+    ): String {
         if (jsonStr.isBlank()) return ""
         try {
             val root = JSONObject(jsonStr)
             val events = root.optJSONArray("events")
             if (events != null && events.length() > 0) {
-                val sb = StringBuilder()
-                for (i in 0 until events.length()) {
-                    val ev = events.optJSONObject(i) ?: continue
-                    val segs = ev.optJSONArray("segs") ?: continue
-                    for (j in 0 until segs.length()) {
-                        val seg = segs.optJSONObject(j) ?: continue
-                        val utf8 = seg.optString("utf8").replace("\n", " ").trim()
-                        if (utf8.isNotEmpty() && utf8 != "[संगीत]" && utf8 != "[Music]") {
-                            if (sb.isNotEmpty()) sb.append(' ')
-                            sb.append(utf8)
+                fun collectFrom(startThresholdMs: Long): String {
+                    val sb = StringBuilder()
+                    for (i in 0 until events.length()) {
+                        val ev = events.optJSONObject(i) ?: continue
+                        val tStart = ev.optLong("tStartMs", 0L)
+                        if (startThresholdMs > 0L && tStart < startThresholdMs) continue
+                        val segs = ev.optJSONArray("segs") ?: continue
+                        for (j in 0 until segs.length()) {
+                            val seg = segs.optJSONObject(j) ?: continue
+                            val utf8 = seg.optString("utf8").replace("\n", " ").trim()
+                            if (utf8.isNotEmpty() && utf8 != "[संगीत]" && utf8 != "[Music]") {
+                                if (sb.isNotEmpty()) sb.append(' ')
+                                sb.append(utf8)
+                            }
                         }
                     }
+                    return sb.toString().replace(Regex("\\s+"), " ").trim()
                 }
-                val parsed = sb.toString().replace(Regex("\\s+"), " ").trim()
-                if (parsed.isNotEmpty()) return parsed
+
+                val filtered = collectFrom(minStartMs)
+                if (filtered.length >= 120 || minStartMs <= 0L) {
+                    if (filtered.isNotEmpty()) return filtered
+                }
+                // If video was shorter than minStartMs, gracefully include full transcript
+                val full = collectFrom(0L)
+                if (full.isNotEmpty()) return full
             }
         } catch (_: Exception) {
-            // Fall through to resilient utf8 segment scan
+            // Fall through to resilient event/utf8 segment scan (works in pure JVM too)
+        }
+
+        // Pure-JVM / regex fallback that also respects "tStartMs":<ms> when minStartMs > 0
+        if (minStartMs > 0L && "\"tStartMs\"" in jsonStr) {
+            val eventBlocks = jsonStr.split("\"tStartMs\"")
+            val segRegex = Regex("\"utf8\"\\s*:\\s*\"((?:\\\\.|[^\"\\\\])*)\"")
+            val timeRegex = Regex("^\\s*:\\s*(\\d+)")
+            val kept = mutableListOf<String>()
+            for (idx in 1 until eventBlocks.size) {
+                val blk = eventBlocks[idx]
+                val tMs = timeRegex.find(blk)?.groupValues?.get(1)?.toLongOrNull() ?: 0L
+                if (tMs < minStartMs) continue
+                for (m in segRegex.findAll(blk)) {
+                    val raw = m.groupValues[1]
+                        .replace("\\n", " ")
+                        .replace("\\\"", "\"")
+                        .replace("\\\\", "\\")
+                        .trim()
+                    if (raw.isNotEmpty() && raw != "[संगीत]" && raw != "[Music]") {
+                        kept.add(raw)
+                    }
+                }
+            }
+            val joinedFiltered = kept.joinToString(" ").replace(Regex("\\s+"), " ").trim()
+            if (joinedFiltered.length >= 40) return joinedFiltered
         }
 
         val segRegex = Regex("\"utf8\"\\s*:\\s*\"((?:\\\\.|[^\"\\\\])*)\"")
@@ -735,8 +854,58 @@ object SyncAndVersionEngine {
         return parts.joinToString(" ").replace(Regex("\\s+"), " ").trim()
     }
 
-    private fun fetchAndCleanCaptionText(captionUrl: String): String {
-        // 1. Try JSON3 format first (most reliable for Hindi auto-captions from Innertube)
+    private fun parseXmlCaptions(xml: String, minStartMs: Long = 0L): String {
+        if (xml.isBlank()) return ""
+        val minStartSec = minStartMs / 1000.0
+
+        fun extractWithRegex(
+            regex: Regex,
+            isMillisAttr: Boolean,
+            applyOffset: Boolean
+        ): String {
+            val parts = regex.findAll(xml).mapNotNull { m ->
+                if (applyOffset && minStartMs > 0L) {
+                    val attrVal = m.groupValues[1].toDoubleOrNull()
+                    if (attrVal != null) {
+                        val ok = if (isMillisAttr) attrVal >= minStartMs else attrVal >= minStartSec
+                        if (!ok) return@mapNotNull null
+                    }
+                }
+                val clean = decodeHtmlEntities(m.groupValues[2])
+                    .replace(Regex("<[^>]+>"), " ")
+                    .replace(Regex("\\s+"), " ")
+                    .trim()
+                clean.ifEmpty { null }
+            }.toList()
+            return parts.joinToString(" ")
+        }
+
+        val textWithStart = Regex("<text[^>]*\\bstart=\"([0-9.]+)\"[^>]*>(.*?)</text>", RegexOption.DOT_MATCHES_ALL)
+        val filteredText = extractWithRegex(textWithStart, isMillisAttr = false, applyOffset = true)
+        if (filteredText.length >= 120) return filteredText
+        val fullText = extractWithRegex(textWithStart, isMillisAttr = false, applyOffset = false)
+        if (fullText.isNotEmpty()) return fullText
+
+        val pWithT = Regex("<p[^>]*\\bt=\"(\\d+)\"[^>]*>(.*?)</p>", RegexOption.DOT_MATCHES_ALL)
+        val filteredP = extractWithRegex(pWithT, isMillisAttr = true, applyOffset = true)
+        if (filteredP.length >= 120) return filteredP
+        val fullP = extractWithRegex(pWithT, isMillisAttr = true, applyOffset = false)
+        if (fullP.isNotEmpty()) return fullP
+
+        val plainText = Regex("<text[^>]*>(.*?)</text>", RegexOption.DOT_MATCHES_ALL)
+        return plainText.findAll(xml).map { m ->
+            decodeHtmlEntities(m.groupValues[1])
+                .replace(Regex("<[^>]+>"), " ")
+                .replace(Regex("\\s+"), " ")
+                .trim()
+        }.filter { it.isNotEmpty() }.joinToString(" ")
+    }
+
+    private fun fetchAndCleanCaptionText(
+        captionUrl: String,
+        minStartMs: Long = 0L
+    ): String {
+        // 1. Try JSON3 format first (most reliable for Hindi auto-captions + exact ms timestamps)
         try {
             val json3Url = if ("fmt=" in captionUrl) {
                 captionUrl.replace(Regex("fmt=[^&]+"), "fmt=json3")
@@ -752,7 +921,7 @@ object SyncAndVersionEngine {
             val body = httpClient.newCall(req).execute().use { resp ->
                 if (resp.isSuccessful) resp.body?.string().orEmpty() else ""
             }
-            val parsedJson3 = parseJson3Captions(body)
+            val parsedJson3 = parseJson3Captions(body, minStartMs = minStartMs)
             if (parsedJson3.length >= 80) {
                 return parsedJson3
             }
@@ -760,7 +929,7 @@ object SyncAndVersionEngine {
             // Fall through to XML captions
         }
 
-        // 2. Fallback to standard XML timedtext (<text> / <p> / <s>)
+        // 2. Fallback to standard XML timedtext (<text start="..."> / <p t="...">)
         return try {
             val req = Request.Builder()
                 .url(captionUrl)
@@ -770,27 +939,7 @@ object SyncAndVersionEngine {
             val xml = httpClient.newCall(req).execute().use { resp ->
                 if (resp.isSuccessful) resp.body?.string().orEmpty() else ""
             }
-            if (xml.isBlank()) return ""
-
-            val textRegex = Regex("<text[^>]*>(.*?)</text>", RegexOption.DOT_MATCHES_ALL)
-            val textParts = textRegex.findAll(xml).map { m ->
-                decodeHtmlEntities(m.groupValues[1])
-                    .replace(Regex("<[^>]+>"), " ")
-                    .replace(Regex("\\s+"), " ")
-                    .trim()
-            }.filter { it.isNotEmpty() }.toList()
-            if (textParts.isNotEmpty()) {
-                return textParts.joinToString(" ")
-            }
-
-            val pRegex = Regex("<p[^>]*>(.*?)</p>", RegexOption.DOT_MATCHES_ALL)
-            val pParts = pRegex.findAll(xml).map { m ->
-                decodeHtmlEntities(m.groupValues[1])
-                    .replace(Regex("<[^>]+>"), " ")
-                    .replace(Regex("\\s+"), " ")
-                    .trim()
-            }.filter { it.isNotEmpty() }.toList()
-            pParts.joinToString(" ")
+            parseXmlCaptions(xml, minStartMs = minStartMs)
         } catch (_: Exception) {
             ""
         }

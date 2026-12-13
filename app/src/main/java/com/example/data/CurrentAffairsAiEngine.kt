@@ -109,12 +109,12 @@ object CurrentAffairsAiEngine {
         text(
             """
             आप राजस्थान (RPSC/RAS/REET/Patwar) और राष्ट्रीय-अंतर्राष्ट्रीय (SSC/UPSC/Railway) प्रतियोगी परीक्षाओं के विशेषज्ञ हिंदी करंट अफेयर शिक्षक हैं।
-            नियम:
-            1. दिए गए YouTube क्लास के टाइटल, विवरण और हिंदी ट्रांसक्रिप्ट से ही प्रमुख करंट अफेयर प्रश्न-उत्तर तैयार करें।
-            2. प्रत्येक प्रश्न के लिए संक्षिप्त शीर्षक, स्पष्ट प्रश्न, सटीक उत्तर, और 2 से 4 छोटे-स्पष्ट बुलेट मुख्य बिंदु (keyPoints) लिखें।
-            3. मुख्य बिंदुओं में सबसे महत्वपूर्ण नाम, स्थान, तारीख, योजना या पुरस्कार को **डबल स्टार बोल्ड** (जैसे **जयपुर**, **10 दिसंबर 2026**) में उभारें ताकि नोट्स पढ़ने में आकर्षक लगें।
-            4. कोई भी YouTube लिंक, चैनल प्रमोशन, बैच विज्ञापन या अनावश्यक बातचीत शामिल न करें।
-            5. केवल शुद्ध और सटीक हिंदी (आवश्यक अंग्रेजी संक्षिप्ताक्षर कोष्ठक में) का उपयोग करें।
+            कठोर नियम (तथ्य-आधारित):
+            1. केवल नीचे दिए गए क्लास ट्रांसक्रिप्ट में वास्तव में पढ़ाए गए करंट अफेयर प्रश्नों और तथ्यों से ही प्रश्न-उत्तर तैयार करें।
+            2. अपनी कल्पना या अनुमान से कोई भी तारीख, नाम, पुरस्कार, योजना या आंकड़ा बिल्कुल न बनाएं। यदि ट्रांसक्रिप्ट में कोई तथ्य स्पष्ट न हो तो उसे छोड़ दें।
+            3. प्रत्येक प्रश्न के लिए संक्षिप्त हिंदी शीर्षक, स्पष्ट परीक्षा-स्तरीय प्रश्न, सटीक उत्तर, और 2 से 4 परीक्षा-उपयोगी बुलेट मुख्य बिंदु (keyPoints) लिखें।
+            4. मुख्य बिंदुओं में प्रमुख नाम, स्थान, तारीख, योजना या पुरस्कार को **डबल स्टार बोल्ड** (जैसे **जयपुर**, **13 दिसंबर 2026**) में उभारें।
+            5. कोई भी YouTube लिंक, चैनल प्रमोशन, कोर्स/बैच विज्ञापन, या तकनीकी/कोडिंग शब्द शामिल न करें। केवल शुद्ध देवनागरी हिंदी का प्रयोग करें।
             """.trimIndent()
         )
     }
@@ -227,6 +227,17 @@ object CurrentAffairsAiEngine {
         return result
     }
 
+    private const val NATIONAL_START_OFFSET_MS = 20L * 60L * 1000L
+
+    internal fun promptInstructionForCategory(category: CurrentAffairCategory): String {
+        return when (category) {
+            CurrentAffairCategory.NATIONAL_INTERNATIONAL ->
+                "इस वीडियो में 20 मिनट के बाद चर्चा किए गए प्रमुख करंट अफेयर्स प्रश्नों को पूरी डिटेल के साथ बना कर दो।"
+            CurrentAffairCategory.RAJASTHAN ->
+                "इस क्लास में दिए गए सभी करंट अफेयर्स प्रश्नों की सूची दो थोड़ी डिटेल में।"
+        }
+    }
+
     /**
      * Generates structured Hindi Current Affairs Q&As for a discovered YouTube class using Firebase AI Logic.
      */
@@ -239,15 +250,12 @@ object CurrentAffairsAiEngine {
             CurrentAffairCategory.RAJASTHAN ->
                 "राजस्थान करंट अफेयर (केवल राजस्थान राज्य से संबंधित प्रमुख घटनाएं, योजनाएं, नियुक्तियां, पुरस्कार, खेल और समाचार)"
             CurrentAffairCategory.NATIONAL_INTERNATIONAL ->
-                "राष्ट्रीय एवं अंतर्राष्ट्रीय करंट अफेयर (भारत व विश्व के प्रमुख समाचार, सम्मेलन, सूचकांक, पुरस्कार, खेल, विज्ञान और नियुक्तियां)"
+                "राष्ट्रीय एवं अंतर्राष्ट्रीय करंट अफेयर (20 मिनट के बाद पढ़ाए गए भारत व विश्व के प्रमुख करंट अफेयर प्रश्न)"
         }
 
         val transcriptBlock = videoContext.transcriptText
             .trim()
-            .take(14_000)
-        val descriptionBlock = videoContext.description
-            .trim()
-            .take(2_500)
+            .take(28_000)
 
         val userPrompt = buildString {
             appendLine("तारीख: $date")
@@ -256,18 +264,14 @@ object CurrentAffairsAiEngine {
             if (videoContext.authorName.isNotBlank()) {
                 appendLine("चैनल: ${videoContext.authorName}")
             }
-            if (descriptionBlock.isNotBlank()) {
-                appendLine()
-                appendLine("--- वीडियो विवरण ---")
-                appendLine(descriptionBlock)
-            }
-            if (transcriptBlock.isNotBlank()) {
-                appendLine()
-                appendLine("--- क्लास हिंदी ट्रांसक्रिप्ट ---")
-                appendLine(transcriptBlock)
-            }
             appendLine()
-            appendLine("निर्देश: ऊपर दी गई क्लास से 6 से 10 सबसे महत्वपूर्ण परीक्षा-उपयोगी हिंदी करंट अफेयर प्रश्न-उत्तर और बोल्ड मुख्य बिंदु तैयार करें।")
+            appendLine("मुख्य कार्य:")
+            appendLine(promptInstructionForCategory(category))
+            appendLine()
+            appendLine("--- क्लास हिंदी ट्रांसक्रिप्ट (केवल इसी से तथ्य लें) ---")
+            appendLine(transcriptBlock)
+            appendLine()
+            appendLine("महत्वपूर्ण: केवल ऊपर दिए गए ट्रांसक्रिप्ट में पढ़ाए गए वास्तविक करंट अफेयर प्रश्न-उत्तर और बोल्ड मुख्य बिंदु ही बनाएं। कोई अनुमानित या काल्पनिक तथ्य न जोड़ें।")
         }
 
         val jsonString = runWithFallback { model ->
@@ -282,10 +286,11 @@ object CurrentAffairsAiEngine {
         }
 
         return parseStructuredQaJson(jsonString, date, category)
+            .filterNot { SyncAndVersionEngine.isCorruptedNonCurrentAffairsItem(it) }
     }
 
     /**
-     * End-to-end 100% automatic discovery + transcript extraction + Firebase AI Q&A generation
+     * End-to-end 100% automatic discovery + timestamped transcript extraction + Firebase AI Q&A generation
      * for a single category and target date (defaults to today IST).
      */
     suspend fun syncDailyClassAutomatically(
@@ -306,18 +311,28 @@ object CurrentAffairsAiEngine {
                     messageHi = "$targetDate को ${category.labelHi} की कोई पूर्ण दैनिक क्लास अभी YouTube पर उपलब्ध नहीं मिली।"
                 )
 
+            // National & International daily Phool Patti class starts today's new Q&As after 20 minutes
+            val minStartMs = if (category == CurrentAffairCategory.NATIONAL_INTERNATIONAL) {
+                NATIONAL_START_OFFSET_MS
+            } else {
+                0L
+            }
+
             val videoContext = SyncAndVersionEngine.fetchYouTubeVideoContext(
                 videoUrl = candidate.videoUrl,
-                includeTranscript = true
+                includeTranscript = true,
+                minStartMs = minStartMs
             )
             val effectiveContext = videoContext.copy(
                 title = videoContext.title.ifBlank { candidate.title }
             )
-            if (effectiveContext.transcriptText.length < 60 && effectiveContext.description.length < 40 && effectiveContext.title.isBlank()) {
+
+            // Strict zero-hallucination gate: NEVER generate Q&As from only a video title without real class transcript!
+            if (effectiveContext.transcriptText.length < 250) {
                 return AutoSyncCategoryResult.Failure(
                     date = targetDate,
                     category = category,
-                    errorMessageHi = "${category.labelHi}: आज की क्लास का हिंदी ट्रांसक्रिप्ट अभी उपलब्ध नहीं है, थोड़ी देर में पुनः प्रयास करें।"
+                    errorMessageHi = "${category.labelHi}: आज की क्लास (${effectiveContext.title.take(60)}) का हिंदी ट्रांसक्रिप्ट अभी YouTube पर उपलब्ध नहीं हुआ है। बिना सटीक तथ्य के प्रश्न नहीं बनाए गए — थोड़ी देर बाद पुनः प्रयास करें।"
                 )
             }
 
@@ -326,11 +341,11 @@ object CurrentAffairsAiEngine {
                 date = targetDate,
                 category = category
             )
-            if (items.isEmpty()) {
+            if (!SyncAndVersionEngine.isValidCurrentAffairsItems(items)) {
                 AutoSyncCategoryResult.Failure(
                     date = targetDate,
                     category = category,
-                    errorMessageHi = "${category.labelHi}: Gemini AI से प्रश्न-उत्तर खाली प्राप्त हुए, कृपया पुनः प्रयास करें।"
+                    errorMessageHi = "${category.labelHi}: आज की क्लास के ट्रांसक्रिप्ट से सत्यापित हिंदी प्रश्न-उत्तर नहीं बन सके, कृपया थोड़ी देर में पुनः प्रयास करें।"
                 )
             } else {
                 AutoSyncCategoryResult.Synced(

@@ -316,5 +316,46 @@ class SyncEngineUnitTest {
         assertTrue(parsed[0].detail.contains("• यह अभियान **जयपुर** से प्रारंभ किया गया।"))
         assertTrue(parsed[0].detail.contains("• इसमें राज्य के **50 जिलों**"))
         assertFalse(parsed[0].detail.contains("• •"))
+
+        // Exact user prompts for both categories
+        assertTrue(
+            CurrentAffairsAiEngine.promptInstructionForCategory(CurrentAffairCategory.NATIONAL_INTERNATIONAL)
+                .contains("20 मिनट के बाद")
+        )
+        assertTrue(
+            CurrentAffairsAiEngine.promptInstructionForCategory(CurrentAffairCategory.RAJASTHAN)
+                .contains("सभी करंट अफेयर्स प्रश्नों की सूची")
+        )
+
+        // Corrupted Hinglish / Python script items from old chat turn MUST be rejected
+        val corruptedItems = listOf(
+            com.example.data.QaItem(
+                id = "bad_1",
+                title = "1. YouTube RSS + Transcript Fetcher (Python Script):",
+                question = "* Utkarsh Rajasthan Exams aur Utkarsh Classes Jodhpur ke RSS feeds se aaj ki latest Current Affairs video ka ID nikalega.",
+                answer = "* `youtube-transcript-api` library ka use karke video ke Hindi captions/transcript extract karega.",
+                detail = ""
+            ),
+            com.example.data.QaItem(
+                id = "bad_2",
+                title = "2. Gemini API Processor (Q&A + MCQ Generator):",
+                question = "* Transcript ko Google AI Studio (Gemini 2.5 Flash - Free Tier) API par bhejega.",
+                answer = "* Wahi exact prompt chalega jo aapne video mein dikhaya.",
+                detail = ""
+            )
+        )
+        assertFalse(SyncAndVersionEngine.isValidCurrentAffairsItems(corruptedItems))
+        assertTrue(SyncAndVersionEngine.isValidCurrentAffairsItems(parsed))
+
+        // 20-minute offset filter in json3 captions excludes intro/revision (< 20m) and keeps post-20m Q&As
+        val sampleJson3 = """
+            {"events":[
+              {"tStartMs":60000,"segs":[{"utf8":"नमस्कार साथियों आज हम कल के प्रश्नों का फटाफट रिवीजन करेंगे और मोटिवेशन सुनेंगे।"}]},
+              {"tStartMs":1250000,"segs":[{"utf8":"आज का पहला मुख्य करंट अफेयर्स प्रश्न है कि भारत ने किस देश के साथ नया रक्षा समझौता किया है और इसका आयोजन नई दिल्ली में हुआ।"}]}
+            ]}
+        """.trimIndent()
+        val after20Min = SyncAndVersionEngine.parseJson3Captions(sampleJson3, minStartMs = 20L * 60L * 1000L)
+        assertFalse("Intro before 20 min must be excluded", after20Min.contains("मोटिवेशन"))
+        assertTrue("Post-20-min Q&A must be kept", after20Min.contains("रक्षा समझौता"))
     }
 }

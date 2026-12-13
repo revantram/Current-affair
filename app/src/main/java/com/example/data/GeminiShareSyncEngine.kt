@@ -1099,16 +1099,18 @@ object GeminiShareSyncEngine {
 
         // 1. Parse Q&A blocks that have explicit `प्रश्न:` / `उत्तर:` (even with MCQ options or multi-bullet details)
         val qaByMarkers = parseMarkerDrivenQaBlocks(spaced, now)
+            .filterNot { SyncAndVersionEngine.isCorruptedNonCurrentAffairsItem(it) }
         if (qaByMarkers.isNotEmpty()) {
             return qaByMarkers
         }
 
-        // 2. Strict 4-line parser fallback
+        // 2. Strict 4-line parser fallback (reject Hinglish/technical noise)
         val strictParsed = SyncAndVersionEngine.parseFourLineBlocks(spaced)
             .filter { item ->
                 item.question.length >= 10 &&
                     item.answer.isNotBlank() &&
-                    item.answer != "विवरण देखें"
+                    item.answer != "विवरण देखें" &&
+                    !SyncAndVersionEngine.isCorruptedNonCurrentAffairsItem(item)
             }
         if (strictParsed.isNotEmpty()) {
             return strictParsed.mapIndexed { idx, item ->
@@ -1137,7 +1139,9 @@ object GeminiShareSyncEngine {
                 val rest = lines.drop(1)
 
                 val item = buildQaFromHeadlineAndRest(first, rest, items.size + 1, now)
-                if (item != null) items.add(item)
+                if (item != null && !SyncAndVersionEngine.isCorruptedNonCurrentAffairsItem(item)) {
+                    items.add(item)
+                }
             }
             if (items.isNotEmpty()) return items
         }

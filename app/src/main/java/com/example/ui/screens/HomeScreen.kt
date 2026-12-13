@@ -602,7 +602,9 @@ fun HomeScreen(
                             DateMetaAndShareCard(
                                 record = currentRecord,
                                 onCopyAllNotes = { onCopyAllNotes(currentRecord) },
-                                onShareWhatsApp = { onShareWhatsApp(currentRecord) }
+                                onShareWhatsApp = { onShareWhatsApp(currentRecord) },
+                                onResyncDate = onSyncGeminiChat,
+                                isSyncing = isSyncing
                             )
                         }
 

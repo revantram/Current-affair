@@ -680,6 +680,8 @@ fun DateMetaAndShareCard(
     record: DailyRecord,
     onCopyAllNotes: () -> Unit,
     onShareWhatsApp: () -> Unit,
+    onResyncDate: () -> Unit = {},
+    isSyncing: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val palette = LocalAppPalette.current
@@ -752,6 +754,14 @@ fun DateMetaAndShareCard(
                     highlighted = false,
                     testTag = "share_whatsapp_button",
                     onClick = onShareWhatsApp
+                )
+                GlassChipButton(
+                    label = if (isSyncing) "सिंक हो रहा..." else "री-सिंक",
+                    icon = Icons.Rounded.Refresh,
+                    highlighted = false,
+                    accentOverride = palette.accentNational,
+                    testTag = "resync_date_button",
+                    onClick = onResyncDate
                 )
             }
         }

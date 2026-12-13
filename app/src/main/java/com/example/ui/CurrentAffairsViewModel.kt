@@ -237,6 +237,7 @@ class CurrentAffairsViewModel(
             }
         }
         viewModelScope.launch {
+            repository.purgeCorruptedRecords()
             repository.seedInitial10DecIfMissing()
             val savedRepo = localPrefs.githubRepo.first()
             if (savedRepo.isNotBlank()) _githubRepo.value = savedRepo
@@ -272,7 +273,7 @@ class CurrentAffairsViewModel(
     private fun hasTodayBothCategoriesSaved(today: String = SyncAndVersionEngine.todayDateIst()): Boolean {
         val records = (dailyRecordsState.value as? DataUiState.Success)?.data.orEmpty()
         val catsForToday = records
-            .filter { it.date == today && it.items.isNotEmpty() }
+            .filter { it.date == today && SyncAndVersionEngine.isValidCurrentAffairsItems(it.items) }
             .map { it.categoryEnum() }
             .toSet()
         return CurrentAffairCategory.RAJASTHAN in catsForToday &&
@@ -602,7 +603,7 @@ class CurrentAffairsViewModel(
         val currentRecords = (dailyRecordsState.value as? DataUiState.Success)?.data
             ?: repository.observeDailyRecords().first()
         val existingCats = currentRecords
-            .filter { it.date == date && it.items.isNotEmpty() }
+            .filter { it.date == date && SyncAndVersionEngine.isValidCurrentAffairsItems(it.items) }
             .map { it.categoryEnum() }
             .toSet()
         return listOf(
@@ -643,7 +644,10 @@ class CurrentAffairsViewModel(
         if (now - lastAutoSyncAttemptMillis < 60_000L) return
         lastAutoSyncAttemptMillis = now
 
-        syncTodayAutomatically(manual = false, targetDate = today)
+        viewModelScope.launch {
+            repository.purgeCorruptedRecords()
+            syncTodayAutomatically(manual = false, targetDate = today)
+        }
     }
 
     /**
