@@ -103,10 +103,12 @@ class CurrentAffairsRepository(
         val docId = "${date}_${category.wireValue}"
         return try {
             require(date.matches(Regex("^\\d{4}-\\d{2}-\\d{2}$"))) { "Invalid date format" }
-            val cleanUrl = videoUrl.trim().take(500).ifBlank { category.sourceUrl }
-            val cleanVideoId = videoId.trim().take(200).ifBlank { cleanUrl.take(200) }
             val now = System.currentTimeMillis()
             val existing = dao.getDailyRecordById(docId)
+            val incomingLink = SyncAndVersionEngine.extractCopyableClassLink(videoUrl)
+            val existingLink = existing?.videoUrl?.let { SyncAndVersionEngine.extractCopyableClassLink(it) }.orEmpty()
+            val cleanUrl = incomingLink.ifBlank { existingLink }.take(500)
+            val cleanVideoId = videoId.trim().take(200).ifBlank { cleanUrl.take(200).ifBlank { docId } }
             val entity = DailyRecordEntity(
                 id = docId,
                 date = date,
@@ -211,11 +213,7 @@ class CurrentAffairsRepository(
         return try {
             val trimmed = fullText.trim().take(20000)
             require(trimmed.isNotEmpty()) { "Copy text cannot be empty" }
-            val preview = if (trimmed.length > 90) {
-                trimmed.take(90).replace("\n", " ") + "..."
-            } else {
-                trimmed.replace("\n", " ")
-            }
+            val preview = SyncAndVersionEngine.buildHistoryPreviewWithoutLinks(trimmed)
             val entity = CopyHistoryEntity(
                 id = docId,
                 date = date,

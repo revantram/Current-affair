@@ -144,13 +144,17 @@ class SyncEngineUnitTest {
             )
         )
 
-        // 2. Public Gemini Share batchexecute (`ujx1Bf`) response with multi-bullet विवरण and intro summary
+        // 2. Public Gemini Share batchexecute (`ujx1Bf`) response with multi-bullet विवरण and BOTH class links
         val turnMarkdown = """
             Utkarsh Classes के दोनों आधिकारिक चैनलों पर पिछले 24 घंटे (**12 दिसंबर 2026**) में अपलोड हुई दोनों नई दैनिक करंट अफेयर्स क्लासेस मिल गई हैं:
 
             1. **राष्ट्रीय एवं अंतर्राष्ट्रीय करेंट अफेयर्स (`Utkarsh Classes` — 12 दिसंबर 2026):**
                * **क्लास:** *12 December 2026 Current Affairs | Episode 2254*
                * **वीडियो लिंक:** [http://www.youtube.com/watch?v=_EaNzrehSj0](http://www.youtube.com/watch?v=_EaNzrehSj0)
+
+            2. **राजस्थान करेंट अफेयर्स (`Rajasthan Utkarsh` — 12 दिसंबर 2026):**
+               * **क्लास:** *12 December 2026 Rajasthan Current Affairs | Narendra Sir*
+               * **वीडियो लिंक:** [https://www.youtube.com/live/RajClass123](https://www.youtube.com/live/RajClass123)
 
             ### राष्ट्रीय एवं अंतर्राष्ट्रीय करेंट अफेयर्स (12 दिसंबर 2026)
 
@@ -168,7 +172,7 @@ class SyncEngineUnitTest {
             * **उत्तर:** **माटी धुन (Maati Dhun)**
             * **विवरण:**
               * इसमें राजस्थान के लोक कलाकारों ने विशेष प्रस्तुति दी।
-              * यह कार्यक्रम जयपुर में आयोजित किया गया।
+              * *(अन्य प्रमुख आयोजन: 8 दिसंबर को खेतड़ी में शेखावाटी हेरिटेज कॉन्क्लेव आयोजित हुआ।)*
         """.trimIndent()
 
         // Double-escape like Google batchexecute wrb.fr payload
@@ -188,13 +192,42 @@ class SyncEngineUnitTest {
         val nat = batches.first { it.category == CurrentAffairCategory.NATIONAL_INTERNATIONAL }
         val raj = batches.first { it.category == CurrentAffairCategory.RAJASTHAN }
         assertEquals("2026-12-12", nat.date)
+        assertEquals("https://www.youtube.com/watch?v=_EaNzrehSj0", nat.classVideoUrl)
         assertEquals(1, nat.items.size)
         assertTrue(nat.items.first().answer.contains("जावोखिर सिंदारोव"))
         assertTrue(nat.items.first().detail.contains("ग्रैंडमास्टर"))
 
         assertEquals("2026-12-12", raj.date)
+        assertEquals("https://www.youtube.com/watch?v=RajClass123", raj.classVideoUrl)
         assertEquals(1, raj.items.size)
         assertTrue(raj.items.first().answer.contains("माटी धुन"))
-        assertTrue(raj.items.first().detail.contains("जयपुर"))
+        assertFalse(raj.items.first().detail.contains("*(अन्य"))
+
+        // Clipboard export puts the exact class link at the very top for BOTH categories
+        val natFullCopy = SyncAndVersionEngine.formatFullExport(nat.date, nat.classVideoUrl, nat.items)
+        assertTrue(natFullCopy.startsWith("https://www.youtube.com/watch?v=_EaNzrehSj0\n\nतारीख: 2026-12-12"))
+
+        val rajFullCopy = SyncAndVersionEngine.formatFullExport(raj.date, raj.classVideoUrl, raj.items)
+        assertTrue(rajFullCopy.startsWith("https://www.youtube.com/watch?v=RajClass123\n\nतारीख: 2026-12-12"))
+
+        val rajSingleCopy = SyncAndVersionEngine.formatSingleItemExport(
+            title = raj.items.first().title,
+            question = raj.items.first().question,
+            answer = raj.items.first().answer,
+            detail = raj.items.first().detail,
+            videoUrl = raj.classVideoUrl
+        )
+        assertTrue(rajSingleCopy.startsWith("https://www.youtube.com/watch?v=RajClass123\n\n"))
+        assertTrue(rajSingleCopy.contains("प्रश्न:"))
+        assertTrue(rajSingleCopy.contains("उत्तर:"))
+
+        // Gemini Share URL itself is never treated as a class link
+        assertEquals("", SyncAndVersionEngine.extractCopyableClassLink(GeminiShareSyncEngine.DEFAULT_GEMINI_SHARE_URL))
+
+        // Copy-history UI preview strips URLs completely so no link is shown in the app UI
+        val preview = SyncAndVersionEngine.buildHistoryPreviewWithoutLinks(rajFullCopy)
+        assertFalse("UI preview must hide class link", preview.contains("http"))
+        assertFalse("UI preview must hide youtube link", preview.contains("youtube.com"))
+        assertTrue(preview.contains("तारीख: 2026-12-12"))
     }
 }

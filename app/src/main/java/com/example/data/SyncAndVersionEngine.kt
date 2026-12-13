@@ -309,12 +309,39 @@ object SyncAndVersionEngine {
         }
     }
 
+    fun cleanMarkdownForCopy(raw: String): String {
+        return raw
+            .replace("**", "")
+            .replace(Regex("(?<!\\*)\\*([^*\\n]{2,})\\*(?!\\*)"), "$1")
+            .trim()
+    }
+
+    /**
+     * Returns the class video URL ready to be placed at the very top of copied clipboard text,
+     * excluding Gemini share chat links so only the actual class link is included.
+     */
+    fun extractCopyableClassLink(videoUrl: String): String {
+        val trimmed = videoUrl.trim()
+        if (trimmed.isBlank()) return ""
+        if (GeminiShareSyncEngine.isGeminiShareUrl(trimmed)) return ""
+        if (!trimmed.startsWith("http://", ignoreCase = true) &&
+            !trimmed.startsWith("https://", ignoreCase = true)
+        ) {
+            return ""
+        }
+        return if (isYouTubeUrl(trimmed)) {
+            normalizeYouTubeWatchUrl(trimmed)
+        } else {
+            trimmed
+        }
+    }
+
     fun formatPatternText(items: List<QaItem>): String {
         return items.joinToString("\n\n") { item ->
-            val cleanTitle = item.title.replace("**", "").trim()
-            val cleanQuestion = item.question.replace("**", "").trim()
-            val cleanAnswer = item.answer.replace("**", "").trim()
-            val cleanDetail = item.detail.replace("**", "").trim()
+            val cleanTitle = cleanMarkdownForCopy(item.title)
+            val cleanQuestion = cleanMarkdownForCopy(item.question)
+            val cleanAnswer = cleanMarkdownForCopy(item.answer)
+            val cleanDetail = cleanMarkdownForCopy(item.detail)
             buildString {
                 appendLine(cleanTitle)
                 appendLine("प्रश्न: $cleanQuestion")
@@ -329,8 +356,60 @@ object SyncAndVersionEngine {
         }
     }
 
+    fun formatSingleItemExport(
+        title: String,
+        question: String,
+        answer: String,
+        detail: String,
+        videoUrl: String
+    ): String {
+        val classLink = extractCopyableClassLink(videoUrl)
+        val cleanTitle = cleanMarkdownForCopy(title)
+        val cleanQuestion = cleanMarkdownForCopy(question)
+        val cleanAnswer = cleanMarkdownForCopy(answer)
+        val cleanDetail = cleanMarkdownForCopy(detail)
+        return buildString {
+            if (classLink.isNotBlank()) {
+                appendLine(classLink)
+                appendLine()
+            }
+            appendLine(cleanTitle)
+            appendLine("प्रश्न: $cleanQuestion")
+            appendLine("उत्तर: $cleanAnswer")
+            if (cleanDetail.contains("\n") || cleanDetail.startsWith("•")) {
+                appendLine("मुख्य बिंदु:")
+                append(cleanDetail)
+            } else {
+                append("विवरण: $cleanDetail")
+            }
+        }
+    }
+
     fun formatFullExport(date: String, videoUrl: String, items: List<QaItem>): String {
-        return "तारीख: $date\n\n${formatPatternText(items)}"
+        val classLink = extractCopyableClassLink(videoUrl)
+        val header = buildString {
+            if (classLink.isNotBlank()) {
+                appendLine(classLink)
+                appendLine()
+            }
+            append("तारीख: $date")
+        }
+        return "$header\n\n${formatPatternText(items)}"
+    }
+
+    /**
+     * Generates a clean copy-history preview with all URLs and link labels stripped so
+     * class links remain completely hidden in the app UI while still copied to clipboard.
+     */
+    fun buildHistoryPreviewWithoutLinks(rawText: String, maxLen: Int = 90): String {
+        val withoutLinks = rawText
+            .replace(Regex("वीडियो\\s*लिंक\\s*[:：]?\\s*https?://\\S+", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("क्लास\\s*लिंक\\s*[:：]?\\s*https?://\\S+", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("https?://\\S+", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+        val clean = cleanMarkdownForCopy(withoutLinks).ifBlank { "करंट अफेयर नोट्स" }
+        return if (clean.length > maxLen) "${clean.take(maxLen)}..." else clean
     }
 
     fun extractYouTubeVideoId(url: String): String {

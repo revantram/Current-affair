@@ -47,7 +47,7 @@ import com.example.ui.UpdateDownloadState
 import com.example.ui.components.CategorySwitcherBar
 import com.example.ui.components.DateMetaAndShareCard
 import com.example.ui.components.GlassChipButton
-import com.example.ui.components.MonthlyDualDotCalendar
+import com.example.ui.components.HorizontalScrollableDateStrip
 import com.example.ui.components.StudyQaCard
 import com.example.ui.theme.AppIcons
 import com.example.ui.theme.LocalAppPalette
@@ -57,8 +57,6 @@ import com.example.ui.theme.LocalAppPalette
 fun HomeScreen(
     selectedCategory: CurrentAffairCategory,
     selectedDate: String,
-    calYear: Int,
-    calMonth: Int,
     recordsState: DataUiState<List<DailyRecord>>,
     pinnedItemsState: DataUiState<List<PinnedItem>>,
     isSyncing: Boolean,
@@ -74,8 +72,6 @@ fun HomeScreen(
     onOpenUpdateModal: () -> Unit,
     onStartDirectUpdateDownload: () -> Unit,
     onOpenDownloadedUpdate: () -> Unit,
-    onPrevMonth: () -> Unit,
-    onNextMonth: () -> Unit,
     onSelectDate: (String) -> Unit,
     onJumpToSyncedDate: (String) -> Unit,
     onCopyAllNotes: (DailyRecord) -> Unit,
@@ -281,15 +277,11 @@ fun HomeScreen(
                 )
             }
 
-            // 4. Monthly Calendar with Dual Dot Indicators
+            // 3. Compact 5-Date Horizontal Scrollable Strip (Centered Active Date)
             item(key = "calendar") {
-                MonthlyDualDotCalendar(
-                    year = calYear,
-                    month = calMonth,
+                HorizontalScrollableDateStrip(
                     selectedDate = selectedDate,
                     recordsByDateAndCategory = recordsByDateAndCategory,
-                    onPrevMonth = onPrevMonth,
-                    onNextMonth = onNextMonth,
                     onSelectDate = onSelectDate
                 )
             }

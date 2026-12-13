@@ -118,8 +118,6 @@ private fun CurrentAffairShell(
     val activeTab by viewModel.activeTab.collectAsStateWithLifecycle()
     val selectedCategory by viewModel.selectedCategory.collectAsStateWithLifecycle()
     val selectedDate by viewModel.selectedDate.collectAsStateWithLifecycle()
-    val calYear by viewModel.calYear.collectAsStateWithLifecycle()
-    val calMonth by viewModel.calMonth.collectAsStateWithLifecycle()
     val backgroundTheme by viewModel.backgroundTheme.collectAsStateWithLifecycle()
     val fontSize by viewModel.fontSize.collectAsStateWithLifecycle()
     val showPasteModal by viewModel.showPasteModal.collectAsStateWithLifecycle()
@@ -179,8 +177,6 @@ private fun CurrentAffairShell(
                     HomeScreen(
                         selectedCategory = selectedCategory,
                         selectedDate = selectedDate,
-                        calYear = calYear,
-                        calMonth = calMonth,
                         recordsState = recordsState,
                         pinnedItemsState = pinnedItemsState,
                         isSyncing = isSyncing,
@@ -203,9 +199,7 @@ private fun CurrentAffairShell(
                             val readyUri = (updateDownloadState as? UpdateDownloadState.ReadyToInstall)?.fileUri
                             openDownloadedApkOrDownloads(context, readyUri, availableUpdateConfig.downloadUrl)
                         },
-                        onPrevMonth = { viewModel.changeMonth(-1) },
-                        onNextMonth = { viewModel.changeMonth(1) },
-                        onSelectDate = viewModel::selectDate,
+                        onSelectDate = viewModel::selectDateAndFocusMonth,
                         onJumpToSyncedDate = viewModel::selectDateAndFocusMonth,
                         onCopyAllNotes = { rec ->
                             val export = SyncAndVersionEngine.formatFullExport(
@@ -220,13 +214,19 @@ private fun CurrentAffairShell(
                             )
                         },
                         onCopySingleItem = { item, rec ->
-                            val formatted = "${item.title.replace("**", "")}\nप्रश्न: ${item.question.replace("**", "")}\nउत्तर: ${item.answer.replace("**", "")}\nविवरण: ${item.detail.replace("**", "")}"
+                            val formatted = SyncAndVersionEngine.formatSingleItemExport(
+                                title = item.title,
+                                question = item.question,
+                                answer = item.answer,
+                                detail = item.detail,
+                                videoUrl = rec.videoUrl
+                            )
                             copyToClipboard(context, formatted)
                             viewModel.logCopyAction(
                                 text = formatted,
                                 date = rec.date,
                                 category = rec.categoryEnum(),
-                                toastMsg = "प्रश्न कॉपी हो गया"
+                                toastMsg = "प्रश्न व क्लास लिंक कॉपी हो गया"
                             )
                         },
                         onShareWhatsApp = { rec ->
@@ -260,13 +260,19 @@ private fun CurrentAffairShell(
                         onSelectBackground = viewModel::setBackgroundTheme,
                         onSelectFontSize = viewModel::setFontSize,
                         onCopyPinnedItem = { pin ->
-                            val formatted = "${pin.title.replace("**", "")}\nप्रश्न: ${pin.question.replace("**", "")}\nउत्तर: ${pin.answer.replace("**", "")}\nविवरण: ${pin.detail.replace("**", "")}"
+                            val formatted = SyncAndVersionEngine.formatSingleItemExport(
+                                title = pin.title,
+                                question = pin.question,
+                                answer = pin.answer,
+                                detail = pin.detail,
+                                videoUrl = pin.videoUrl
+                            )
                             copyToClipboard(context, formatted)
                             viewModel.logCopyAction(
                                 text = formatted,
                                 date = pin.date,
                                 category = CurrentAffairCategory.fromWire(pin.category),
-                                toastMsg = "पिन किया प्रश्न कॉपी हो गया"
+                                toastMsg = "पिन किया प्रश्न व क्लास लिंक कॉपी हो गया"
                             )
                         },
                         onUnpinItem = viewModel::unpinById,

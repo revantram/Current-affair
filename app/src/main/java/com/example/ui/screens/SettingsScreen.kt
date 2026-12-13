@@ -322,7 +322,7 @@ fun SettingsScreen(
                                             )
                                             Spacer(modifier = Modifier.height(2.dp))
                                             Text(
-                                                text = entry.preview,
+                                                text = SyncAndVersionEngine.buildHistoryPreviewWithoutLinks(entry.preview),
                                                 style = MaterialTheme.typography.bodySmall,
                                                 color = palette.textSecondary,
                                                 maxLines = 2,

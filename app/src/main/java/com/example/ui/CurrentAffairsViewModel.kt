@@ -722,11 +722,13 @@ class CurrentAffairsViewModel(
         val savedCategoryLabels = mutableSetOf<String>()
 
         for (batch in batches) {
+            val classUrl = batch.classVideoUrl
             val saveRes = repository.saveDailyRecord(
                 date = batch.date,
                 category = batch.category,
-                videoId = "gemini_share_${batch.date}_${batch.category.wireValue}",
-                videoUrl = sourceUrl,
+                videoId = SyncAndVersionEngine.extractYouTubeVideoId(classUrl)
+                    .ifBlank { "gemini_share_${batch.date}_${batch.category.wireValue}" },
+                videoUrl = classUrl,
                 items = batch.items
             )
             if (saveRes.isSuccess) {
@@ -737,7 +739,7 @@ class CurrentAffairsViewModel(
                         latestForActiveCategory = batch.date
                     }
                 }
-                val exportText = SyncAndVersionEngine.formatFullExport(batch.date, sourceUrl, batch.items)
+                val exportText = SyncAndVersionEngine.formatFullExport(batch.date, classUrl, batch.items)
                 repository.addCopyHistory(
                     date = batch.date,
                     category = batch.category,
@@ -820,9 +822,7 @@ class CurrentAffairsViewModel(
             return
         }
 
-        val effectiveUrl = trimmedUrl.ifBlank {
-            _geminiShareUrl.value.ifBlank { GeminiShareSyncEngine.DEFAULT_GEMINI_SHARE_URL }
-        }
+        val manualClassLink = SyncAndVersionEngine.extractCopyableClassLink(trimmedUrl)
         val selectedDateNow = _selectedDate.value
         val selectedCatNow = _selectedCategory.value
 
@@ -835,11 +835,13 @@ class CurrentAffairsViewModel(
             if (smartBatches.isNotEmpty()) {
                 var total = 0
                 for (batch in smartBatches) {
+                    val classUrl = batch.classVideoUrl.ifBlank { manualClassLink }
                     val res = repository.saveDailyRecord(
                         date = batch.date,
                         category = batch.category,
-                        videoId = "gemini_manual_${batch.date}_${batch.category.wireValue}",
-                        videoUrl = effectiveUrl,
+                        videoId = SyncAndVersionEngine.extractYouTubeVideoId(classUrl)
+                            .ifBlank { "gemini_manual_${batch.date}_${batch.category.wireValue}" },
+                        videoUrl = classUrl,
                         items = batch.items
                     )
                     if (res.isSuccess) {
@@ -847,7 +849,7 @@ class CurrentAffairsViewModel(
                         repository.addCopyHistory(
                             date = batch.date,
                             category = batch.category,
-                            fullText = SyncAndVersionEngine.formatFullExport(batch.date, effectiveUrl, batch.items)
+                            fullText = SyncAndVersionEngine.formatFullExport(batch.date, classUrl, batch.items)
                         )
                     }
                 }
@@ -867,15 +869,16 @@ class CurrentAffairsViewModel(
             val res = repository.saveDailyRecord(
                 date = selectedDateNow,
                 category = selectedCatNow,
-                videoId = "gemini_manual_${selectedDateNow}_${selectedCatNow.wireValue}",
-                videoUrl = effectiveUrl,
+                videoId = SyncAndVersionEngine.extractYouTubeVideoId(manualClassLink)
+                    .ifBlank { "gemini_manual_${selectedDateNow}_${selectedCatNow.wireValue}" },
+                videoUrl = manualClassLink,
                 items = items
             )
             if (res.isSuccess) {
                 repository.addCopyHistory(
                     date = selectedDateNow,
                     category = selectedCatNow,
-                    fullText = SyncAndVersionEngine.formatFullExport(selectedDateNow, effectiveUrl, items)
+                    fullText = SyncAndVersionEngine.formatFullExport(selectedDateNow, manualClassLink, items)
                 )
                 _showPasteModal.value = false
                 showToast("${items.size} प्रश्न कॉपी करके तारीख में सेव किए गए")

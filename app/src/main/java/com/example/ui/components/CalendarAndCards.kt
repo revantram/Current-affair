@@ -7,9 +7,11 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -20,6 +22,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -36,7 +41,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -44,6 +53,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -61,6 +71,7 @@ import com.example.ui.theme.AppIcons
 import com.example.ui.theme.LocalAppPalette
 import java.util.Calendar
 import java.util.Locale
+import java.util.TimeZone
 
 private val HINDI_MONTHS = listOf(
     "जनवरी", "फरवरी", "मार्च", "अप्रैल", "मई", "जून",
@@ -149,6 +160,290 @@ private fun CategoryPillTab(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
+    }
+}
+
+private data class StripDateItem(
+    val dateStr: String,
+    val dayNum: Int,
+    val month: Int, // 1..12
+    val year: Int,
+    val weekdayShortHi: String
+)
+
+private fun buildScrollableDateRange(centerDateStr: String, daysEachSide: Int = 21): List<StripDateItem> {
+    val tz = TimeZone.getTimeZone("Asia/Kolkata")
+    val baseCal = Calendar.getInstance(tz).apply {
+        val parts = centerDateStr.split("-")
+        if (parts.size == 3) {
+            val y = parts[0].toIntOrNull()
+            val m = parts[1].toIntOrNull()
+            val d = parts[2].toIntOrNull()
+            if (y != null && m != null && d != null) {
+                set(Calendar.YEAR, y)
+                set(Calendar.MONTH, (m - 1).coerceIn(0, 11))
+                set(Calendar.DAY_OF_MONTH, d.coerceIn(1, 31))
+            }
+        }
+        set(Calendar.HOUR_OF_DAY, 12)
+        set(Calendar.MINUTE, 0)
+        set(Calendar.SECOND, 0)
+        set(Calendar.MILLISECOND, 0)
+    }
+
+    val list = ArrayList<StripDateItem>(daysEachSide * 2 + 1)
+    for (offset in -daysEachSide..daysEachSide) {
+        val c = (baseCal.clone() as Calendar).apply {
+            add(Calendar.DAY_OF_YEAR, offset)
+        }
+        val y = c.get(Calendar.YEAR)
+        val m = c.get(Calendar.MONTH) + 1
+        val d = c.get(Calendar.DAY_OF_MONTH)
+        val weekdayIdx = (c.get(Calendar.DAY_OF_WEEK) + 5) % 7 // Mon=0..Sun=6
+        list.add(
+            StripDateItem(
+                dateStr = String.format(Locale.US, "%04d-%02d-%02d", y, m, d),
+                dayNum = d,
+                month = m,
+                year = y,
+                weekdayShortHi = HINDI_WEEKDAYS.getOrElse(weekdayIdx) { "" }
+            )
+        )
+    }
+    return list
+}
+
+/**
+ * Compact 5-visible-date horizontal scrollable strip that keeps the active/selected date
+ * centered with scrollable dates on both left and right sides, plus Dual Dot category indicators.
+ */
+@Composable
+fun HorizontalScrollableDateStrip(
+    selectedDate: String,
+    recordsByDateAndCategory: Map<String, Set<CurrentAffairCategory>>,
+    onSelectDate: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val palette = LocalAppPalette.current
+    val todayDate = remember { SyncAndVersionEngine.todayDateIst() }
+    val dateItems = remember(todayDate, selectedDate) {
+        val defaultRange = buildScrollableDateRange(centerDateStr = todayDate, daysEachSide = 21)
+        if (defaultRange.any { it.dateStr == selectedDate }) {
+            defaultRange
+        } else {
+            buildScrollableDateRange(centerDateStr = selectedDate, daysEachSide = 21)
+        }
+    }
+    val selectedIndex = remember(dateItems, selectedDate) {
+        dateItems.indexOfFirst { it.dateStr == selectedDate }
+            .takeIf { it >= 0 }
+            ?: dateItems.indexOfFirst { it.dateStr == todayDate }.coerceAtLeast(0)
+    }
+    val activeItem = dateItems.getOrNull(selectedIndex)
+    val monthYearLabel = if (activeItem != null) {
+        "${HINDI_MONTHS.getOrElse(activeItem.month - 1) { "" }} ${activeItem.year}"
+    } else {
+        ""
+    }
+
+    val listState = rememberLazyListState()
+    var hasInitializedScroll by remember { mutableStateOf(false) }
+
+    Surface(
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("horizontal_date_strip"),
+        shape = RoundedCornerShape(22.dp),
+        color = palette.surfaceCard,
+        shadowElevation = if (palette.isDark) 0.dp else 1.5.dp,
+        border = BorderStroke(1.dp, palette.borderSubtle)
+    ) {
+        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp)) {
+            // Compact Top Month-Year + Quick "आज" Jump Pill
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 2.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = AppIcons.CalendarMonth,
+                        contentDescription = null,
+                        tint = palette.accentPrimary,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = monthYearLabel,
+                        style = MaterialTheme.typography.titleSmall,
+                        color = palette.textPrimary,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+
+                if (selectedDate != todayDate) {
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = palette.accentPrimary.copy(alpha = if (palette.isDark) 0.20f else 0.12f),
+                        border = BorderStroke(1.dp, palette.accentPrimary.copy(alpha = 0.40f)),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .clickable { onSelectDate(todayDate) }
+                            .testTag("jump_today_date_button")
+                    ) {
+                        Text(
+                            text = "आज पर जाएं",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = palette.accentPrimary,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        )
+                    }
+                } else {
+                    Text(
+                        text = "← स्क्रॉल कर तारीख चुनें →",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = palette.textMuted
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            // 5-Visible-Slot Horizontal Scrollable Date Strip with Active Date Auto-Centered
+            BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                val density = LocalDensity.current
+                val gapDp = 8.dp
+                // Fit exactly 5 date cards across the available viewport width
+                val itemWidthDp = ((maxWidth - gapDp * 4) / 5).coerceIn(54.dp, 88.dp)
+                val viewportPx = with(density) { maxWidth.roundToPx() }
+                val itemWidthPx = with(density) { itemWidthDp.roundToPx() }
+                val centerOffsetPx = -((viewportPx - itemWidthPx) / 2).coerceAtLeast(0)
+
+                LaunchedEffect(selectedIndex, centerOffsetPx) {
+                    if (!hasInitializedScroll) {
+                        listState.scrollToItem(selectedIndex, centerOffsetPx)
+                        hasInitializedScroll = true
+                    } else {
+                        listState.animateScrollToItem(selectedIndex, centerOffsetPx)
+                    }
+                }
+
+                LazyRow(
+                    state = listState,
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(gapDp),
+                    contentPadding = PaddingValues(horizontal = 0.dp)
+                ) {
+                    items(
+                        items = dateItems,
+                        key = { it.dateStr }
+                    ) { item ->
+                        val isSelected = item.dateStr == selectedDate
+                        val isToday = item.dateStr == todayDate
+                        val cats = recordsByDateAndCategory[item.dateStr].orEmpty()
+                        val hasRaj = CurrentAffairCategory.RAJASTHAN in cats
+                        val hasNat = CurrentAffairCategory.NATIONAL_INTERNATIONAL in cats
+
+                        val bgColor by animateColorAsState(
+                            targetValue = when {
+                                isSelected -> palette.accentPrimary.copy(alpha = if (palette.isDark) 0.24f else 0.15f)
+                                isToday -> palette.surfaceElevated
+                                else -> Color.Transparent
+                            },
+                            label = "strip_bg"
+                        )
+                        val borderColor by animateColorAsState(
+                            targetValue = when {
+                                isSelected -> palette.accentPrimary
+                                isToday -> palette.accentPrimary.copy(alpha = 0.35f)
+                                else -> palette.borderSubtle.copy(alpha = 0.75f)
+                            },
+                            label = "strip_border"
+                        )
+
+                        Column(
+                            modifier = Modifier
+                                .width(itemWidthDp)
+                                .height(74.dp)
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(bgColor)
+                                .border(
+                                    width = if (isSelected) 1.5.dp else 1.dp,
+                                    color = borderColor,
+                                    shape = RoundedCornerShape(16.dp)
+                                )
+                                .clickable { onSelectDate(item.dateStr) }
+                                .padding(vertical = 7.dp, horizontal = 4.dp)
+                                .testTag("calendar_day_${item.dateStr}"),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = if (isToday) "आज" else item.weekdayShortHi,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = when {
+                                    isSelected -> palette.accentPrimary
+                                    isToday -> palette.accentPrimary
+                                    else -> palette.textMuted
+                                },
+                                fontWeight = if (isSelected || isToday) FontWeight.Bold else FontWeight.Medium,
+                                maxLines = 1
+                            )
+
+                            Text(
+                                text = item.dayNum.toString(),
+                                fontFamily = DisplayOutfitFontFamily,
+                                style = if (isSelected) MaterialTheme.typography.titleMedium else MaterialTheme.typography.bodyLarge,
+                                fontWeight = if (isSelected || hasRaj || hasNat) FontWeight.Bold else FontWeight.SemiBold,
+                                color = if (isSelected) palette.accentPrimary else palette.textPrimary
+                            )
+
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                modifier = Modifier.height(6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                if (hasRaj) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(5.dp)
+                                            .clip(CircleShape)
+                                            .background(palette.accentRajasthan)
+                                    )
+                                }
+                                if (hasNat) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(5.dp)
+                                            .clip(CircleShape)
+                                            .background(palette.accentNational)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            // Compact Dual-Dot Legend
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 2.dp),
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                LegendDotItem(color = palette.accentRajasthan, label = "राजस्थान करंट अफेयर")
+                LegendDotItem(color = palette.accentNational, label = "राष्ट्रीय एवं अंतर्राष्ट्रीय")
+            }
+        }
     }
 }
 
@@ -791,7 +1086,9 @@ private fun buildRichNoteAnnotatedString(
     boldColor: Color,
     boldLeadingLabel: Boolean
 ) = buildAnnotatedString {
-    val trimmed = raw.trim()
+    val trimmed = raw
+        .trim()
+        .replace(Regex("(?<!\\*)\\*([^*\\n]{2,})\\*(?!\\*)"), "$1")
     var remaining = trimmed
 
     // Auto-bold a concise leading label before ':' (e.g. "धोलावीरा तथ्य: ...")

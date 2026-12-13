@@ -35,7 +35,8 @@ private const val TAG = "GeminiShareSync"
 data class ParsedGeminiBatch(
     val date: String,
     val category: CurrentAffairCategory,
-    val items: List<QaItem>
+    val items: List<QaItem>,
+    val classVideoUrl: String = ""
 )
 
 sealed interface GeminiFetchResult {
@@ -823,9 +824,45 @@ object GeminiShareSyncEngine {
             .trim()
     }
 
+    private val YOUTUBE_URL_IN_TEXT_REGEX = Regex(
+        pattern = "https?://(?:www\\.|m\\.)?(?:youtube\\.com/(?:watch\\?[^\\s)\\]<>\"']+|live/[A-Za-z0-9_\\-]{6,}|shorts/[A-Za-z0-9_\\-]{6,}|embed/[A-Za-z0-9_\\-]{6,})|youtu\\.be/[A-Za-z0-9_\\-]{6,})",
+        option = RegexOption.IGNORE_CASE
+    )
+
+    private val GENERIC_HTTP_URL_REGEX = Regex(
+        pattern = "https?://[^\\s)\\]<>\"']+",
+        option = RegexOption.IGNORE_CASE
+    )
+
+    /**
+     * Extracts the class video URL (YouTube watch/live/youtu.be, or an explicit class link)
+     * from a Gemini transcript line while ignoring Gemini share URLs.
+     */
+    internal fun extractClassLinkFromLine(rawLine: String): String? {
+        val ytMatch = YOUTUBE_URL_IN_TEXT_REGEX.find(rawLine)?.value
+        if (!ytMatch.isNullOrBlank()) {
+            val cleaned = ytMatch.trimEnd('.', ',', ';', ')', ']', '*', '"', '\'')
+            return SyncAndVersionEngine.normalizeYouTubeWatchUrl(cleaned)
+        }
+        val lower = rawLine.lowercase()
+        val isExplicitLinkLine = lower.contains("वीडियो लिंक") ||
+            lower.contains("क्लास लिंक") ||
+            lower.contains("video link") ||
+            lower.contains("class link")
+        if (isExplicitLinkLine) {
+            val generic = GENERIC_HTTP_URL_REGEX.find(rawLine)?.value
+                ?.trimEnd('.', ',', ';', ')', ']', '*', '"', '\'')
+            if (!generic.isNullOrBlank() && !isGeminiShareUrl(generic)) {
+                return generic
+            }
+        }
+        return null
+    }
+
     /**
      * Parses a Gemini chat transcript (containing Rajasthan and/or National & International
-     * Current Affairs, optionally across multiple dated turns) into clean category+date batches.
+     * Current Affairs, optionally across multiple dated turns) into clean category+date batches
+     * while capturing each class's hidden video URL for clipboard copy.
      */
     fun parseGeminiChatIntoCategoryRecords(
         rawText: String,
@@ -843,6 +880,7 @@ object GeminiShareSyncEngine {
             ?: Calendar.getInstance(TimeZone.getTimeZone("Asia/Kolkata")).get(Calendar.YEAR)
 
         val buckets = linkedMapOf<Pair<String, CurrentAffairCategory?>, StringBuilder>()
+        val classLinksByKey = linkedMapOf<Pair<String, CurrentAffairCategory>, String>()
         var currentDate = fallbackDate
         var currentCategory: CurrentAffairCategory? = null
 
@@ -856,11 +894,25 @@ object GeminiShareSyncEngine {
             val plainLine = line.replace("**", "").trim()
             if (isPromptEchoLine(plainLine)) continue
 
-            // Check if a short heading line updates the date
-            if (plainLine.length <= 130) {
+            // Update date from turn-intro / section / class-metadata lines
+            if (plainLine.length <= 240) {
                 val headingDate = SyncAndVersionEngine.extractDateFromTitle(plainLine, fallbackYear)
                 if (headingDate != null && isLikelyHeaderLine(plainLine)) {
                     currentDate = headingDate
+                }
+            }
+
+            // Detect class metadata lines like `* **क्लास:** *12 December 2026 Rajasthan Current Affairs*`
+            val strippedMetaLine = plainLine.replace(Regex("^[•▪▸🔹🔸📌✅⭐\\-*]+\\s*"), "").trim()
+            if (strippedMetaLine.startsWith("क्लास:") || strippedMetaLine.startsWith("क्लास :")) {
+                SyncAndVersionEngine.extractDateFromTitle(strippedMetaLine, fallbackYear)?.let {
+                    currentDate = it
+                }
+                if (currentCategory == null) {
+                    val hasRaj = RAJASTHAN_SECTION_REGEX.containsMatchIn(strippedMetaLine)
+                    val hasNat = NATIONAL_SECTION_REGEX.containsMatchIn(strippedMetaLine)
+                    if (hasRaj && !hasNat) currentCategory = CurrentAffairCategory.RAJASTHAN
+                    else if (hasNat && !hasRaj) currentCategory = CurrentAffairCategory.NATIONAL_INTERNATIONAL
                 }
             }
 
@@ -869,7 +921,27 @@ object GeminiShareSyncEngine {
             if (detectedSection != null) {
                 currentCategory = detectedSection
                 SyncAndVersionEngine.extractDateFromTitle(plainLine, fallbackYear)?.let { currentDate = it }
+                // Also capture a class URL if Gemini placed it inline on the same heading line
+                extractClassLinkFromLine(line)?.let { link ->
+                    classLinksByKey[currentDate to detectedSection] = link
+                }
                 continue
+            }
+
+            // Capture any class video link (YouTube or explicit class link) under the active (date, category)
+            val classLink = extractClassLinkFromLine(line)
+            if (classLink != null) {
+                val lineDate = SyncAndVersionEngine.extractDateFromTitle(plainLine, fallbackYear) ?: currentDate
+                val inlineCat = when {
+                    RAJASTHAN_SECTION_REGEX.containsMatchIn(plainLine) && !NATIONAL_SECTION_REGEX.containsMatchIn(plainLine) ->
+                        CurrentAffairCategory.RAJASTHAN
+                    NATIONAL_SECTION_REGEX.containsMatchIn(plainLine) && !RAJASTHAN_SECTION_REGEX.containsMatchIn(plainLine) ->
+                        CurrentAffairCategory.NATIONAL_INTERNATIONAL
+                    else -> currentCategory
+                }
+                if (inlineCat != null) {
+                    classLinksByKey[lineDate to inlineCat] = classLink
+                }
             }
 
             buckets.getOrPut(currentDate to currentCategory) { StringBuilder() }
@@ -901,7 +973,8 @@ object GeminiShareSyncEngine {
             .mapNotNull { (key, rawItems) ->
                 val (date, category) = key
                 val deduped = deduplicateAndRenumber(rawItems)
-                if (deduped.isEmpty()) null else ParsedGeminiBatch(date, category, deduped)
+                val classLink = classLinksByKey[date to category].orEmpty()
+                if (deduped.isEmpty()) null else ParsedGeminiBatch(date, category, deduped, classLink)
             }
             .sortedByDescending { it.date }
 
@@ -910,8 +983,7 @@ object GeminiShareSyncEngine {
     }
 
     private fun isLikelyHeaderLine(line: String): Boolean {
-        val clean = line.trim()
-        if (clean.startsWith("*") || clean.startsWith("-") || clean.startsWith("•")) return false
+        val clean = line.trim().replace(Regex("^[•▪▸🔹🔸📌✅⭐\\-*]+\\s*"), "").trim()
         if (clean.startsWith("प्रश्न") || clean.startsWith("उत्तर") || clean.startsWith("विवरण") || clean.startsWith("व्याख्या")) {
             return false
         }
@@ -920,6 +992,8 @@ object GeminiShareSyncEngine {
             clean.contains("करेंट") ||
             clean.contains("अफेयर") ||
             clean.contains("समसामयिक") ||
+            clean.contains("क्लास") ||
+            clean.contains("Utkarsh", ignoreCase = true) ||
             clean.contains("Current Affairs", ignoreCase = true) ||
             clean.startsWith("तारीख") ||
             clean.startsWith("दिनांक")
@@ -941,14 +1015,24 @@ object GeminiShareSyncEngine {
 
     private fun detectSectionHeading(line: String): CurrentAffairCategory? {
         val trimmed = line.trim()
-        // Never treat indented/bullet detail lines as top-level section headings
-        if (trimmed.startsWith("*") || trimmed.startsWith("-") || trimmed.startsWith("•")) return null
+        val isBulletPrefixed = trimmed.startsWith("*") || trimmed.startsWith("-") || trimmed.startsWith("•")
         val clean = trimmed
-            .replace(Regex("^[\\p{So}\\p{Sk}#:]+\\s*"), "")
+            .replace(Regex("^[\\p{So}\\p{Sk}#:*•\\-]+\\s*"), "")
             .trim('#', '*', '-', '•', ':', ' ')
-        if (clean.isEmpty() || clean.length > 120) return null
+        if (clean.isEmpty() || clean.length > 130) return null
         if (clean.startsWith("प्रश्न") || clean.startsWith("उत्तर") || clean.startsWith("विवरण") || clean.startsWith("व्याख्या")) return null
         if (clean.endsWith("?") || clean.contains("।")) return null
+
+        // For bullet-prefixed lines, only treat as a section switch when it's clearly a class summary header
+        // (e.g. `* **राजस्थान करेंट अफेयर्स (`Rajasthan Utkarsh` — 12 दिसंबर 2026):**`), not a Q&A detail bullet
+        if (isBulletPrefixed) {
+            val looksLikeClassHeader = clean.contains("Utkarsh", ignoreCase = true) ||
+                clean.endsWith(":") ||
+                trimmed.endsWith(":") ||
+                trimmed.endsWith(":**") ||
+                SyncAndVersionEngine.extractDateFromTitle(clean) != null
+            if (!looksLikeClassHeader) return null
+        }
 
         val hasRaj = RAJASTHAN_SECTION_REGEX.containsMatchIn(clean)
         val hasNat = NATIONAL_SECTION_REGEX.containsMatchIn(clean)
@@ -1193,8 +1277,9 @@ object GeminiShareSyncEngine {
 
     private fun cleanBulletLine(line: String): String {
         return line
-            .replace(Regex("^[•▪▸🔹🔸📌✅⭐\\-*]+\\s*"), "")
-            .replace(Regex("^\\*([^*]+)\\*$"), "$1")
+            .replace(Regex("^[•▪▸🔹🔸📌✅⭐\\-]+\\s*"), "")
+            .replace(Regex("^\\*\\s+"), "")
+            .replace(Regex("(?<!\\*)\\*([^*\\n]{2,})\\*(?!\\*)"), "$1")
             .trim()
     }
 
