@@ -573,7 +573,7 @@ fun CleanUpdateDialog(
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
-                                text = "डाउनलोड्स खोलें व इंस्टॉल करें ✓",
+                                text = "अभी अपडेट / इंस्टॉल करें ✓",
                                 style = MaterialTheme.typography.labelLarge,
                                 fontWeight = FontWeight.Bold,
                                 maxLines = 1,
@@ -582,7 +582,7 @@ fun CleanUpdateDialog(
                         }
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
-                            text = "फ़ाइल सेव हो गई (${downloadState.fileName}) — ऊपर बटन दबाकर डाउनलोड्स में फ़ाइल पर टैप करें और 'Update' चुनें।",
+                            text = "डाउनलोड पूरा हो गया — ऊपर बटन दबाते ही सीधे 'Update / Install' स्क्रीन खुल जाएगी।",
                             style = MaterialTheme.typography.labelSmall,
                             color = palette.textSecondary
                         )

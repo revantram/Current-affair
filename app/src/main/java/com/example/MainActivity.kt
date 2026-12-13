@@ -1,12 +1,13 @@
 package com.example
 
-import android.app.DownloadManager
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -27,6 +28,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -137,6 +141,8 @@ private fun CurrentAffairShell(
     val pinnedItemsState by viewModel.pinnedItemsState.collectAsStateWithLifecycle()
     val copyHistoryState by viewModel.copyHistoryState.collectAsStateWithLifecycle()
 
+    var pendingInstallUri by remember { mutableStateOf<Uri?>(null) }
+
     LaunchedEffect(incomingSharedText) {
         if (!incomingSharedText.isNullOrBlank()) {
             onConsumeSharedText()
@@ -145,6 +151,19 @@ private fun CurrentAffairShell(
     }
 
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        val pending = pendingInstallUri
+        if (pending != null) {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || context.packageManager.canRequestPackageInstalls()) {
+                pendingInstallUri = null
+                launchDirectApkInstall(
+                    context = context,
+                    apkUri = pending,
+                    fallbackUrl = availableUpdateConfig.downloadUrl,
+                    onNeedPermission = { pendingInstallUri = it },
+                    onFeedback = viewModel::showToast
+                )
+            }
+        }
         viewModel.checkForAppUpdates(manual = false)
         viewModel.runAutomaticScheduleSync()
     }
@@ -192,21 +211,22 @@ private fun CurrentAffairShell(
                         onOpenUpdateModal = viewModel::openUpdateModal,
                         onStartDirectUpdateDownload = {
                             viewModel.startInAppUpdateDownload { uri ->
-                                val readyName = (viewModel.updateDownloadState.value as? UpdateDownloadState.ReadyToInstall)?.fileName
-                                openDownloadedUpdateLocation(
+                                launchDirectApkInstall(
                                     context = context,
-                                    fileName = readyName,
+                                    apkUri = uri,
                                     fallbackUrl = availableUpdateConfig.downloadUrl,
+                                    onNeedPermission = { pendingInstallUri = it },
                                     onFeedback = viewModel::showToast
                                 )
                             }
                         },
                         onOpenDownloadedUpdate = {
-                            val readyName = (updateDownloadState as? UpdateDownloadState.ReadyToInstall)?.fileName
-                            openDownloadedUpdateLocation(
+                            val readyUri = (updateDownloadState as? UpdateDownloadState.ReadyToInstall)?.fileUri
+                            launchDirectApkInstall(
                                 context = context,
-                                fileName = readyName,
+                                apkUri = readyUri,
                                 fallbackUrl = availableUpdateConfig.downloadUrl,
+                                onNeedPermission = { pendingInstallUri = it },
                                 onFeedback = viewModel::showToast
                             )
                         },
@@ -368,22 +388,23 @@ private fun CurrentAffairShell(
                     versionConfig = availableUpdateConfig,
                     downloadState = updateDownloadState,
                     onDownloadClick = {
-                        viewModel.startInAppUpdateDownload { _ ->
-                            val readyName = (viewModel.updateDownloadState.value as? UpdateDownloadState.ReadyToInstall)?.fileName
-                            openDownloadedUpdateLocation(
+                        viewModel.startInAppUpdateDownload { uri ->
+                            launchDirectApkInstall(
                                 context = context,
-                                fileName = readyName,
+                                apkUri = uri,
                                 fallbackUrl = availableUpdateConfig.downloadUrl,
+                                onNeedPermission = { pendingInstallUri = it },
                                 onFeedback = viewModel::showToast
                             )
                         }
                     },
                     onOpenDownloadedClick = {
-                        val readyName = (updateDownloadState as? UpdateDownloadState.ReadyToInstall)?.fileName
-                        openDownloadedUpdateLocation(
+                        val readyUri = (updateDownloadState as? UpdateDownloadState.ReadyToInstall)?.fileUri
+                        launchDirectApkInstall(
                             context = context,
-                            fileName = readyName,
+                            apkUri = readyUri,
                             fallbackUrl = availableUpdateConfig.downloadUrl,
+                            onNeedPermission = { pendingInstallUri = it },
                             onFeedback = viewModel::showToast
                         )
                     },
@@ -406,46 +427,55 @@ private fun CurrentAffairShell(
 }
 
 /**
- * Hands off the completed APK update to the system Downloads / Files screen (or browser fallback)
- * without using the restricted REQUEST_INSTALL_PACKAGES permission, so tapping the downloaded APK
- * in Downloads launches Android's Package Installer cleanly on every Android version.
+ * Launches Android's native "Update / Install" PackageInstaller dialog directly over the app
+ * right after the APK finishes downloading. On Android 8+ first-time use, prompts the user
+ * once to toggle "Allow from this source" and automatically resumes installation on return.
  */
-private fun openDownloadedUpdateLocation(
+private fun launchDirectApkInstall(
     context: Context,
-    fileName: String?,
+    apkUri: Uri?,
     fallbackUrl: String,
+    onNeedPermission: (Uri) -> Unit,
     onFeedback: (String) -> Unit
 ) {
-    val label = fileName?.takeIf { it.isNotBlank() } ?: "करंट अफेयर APK"
-
-    // 1. Open system Downloads screen where the freshly downloaded APK appears at the very top
-    val downloadsIntent = Intent(DownloadManager.ACTION_VIEW_DOWNLOADS).apply {
-        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-    }
-    if (runCatching { context.startActivity(downloadsIntent) }.isSuccess) {
-        onFeedback("डाउनलोड्स खुला — ऊपर वाली $label फ़ाइल पर टैप कर Update दबाएं")
+    if (apkUri == null) {
+        if (fallbackUrl.isNotBlank()) {
+            openExternalUrl(context, fallbackUrl)
+            onFeedback("ब्राउज़र में अपडेट खोला गया है")
+        } else {
+            onFeedback("अपडेट फ़ाइल तैयार नहीं है, कृपया फिर से डाउनलोड करें")
+        }
         return
     }
 
-    // 2. Fallback: Open Downloads folder directly in system Files / DocumentsUI
-    val docsDownloadIntent = Intent(Intent.ACTION_VIEW).apply {
-        setDataAndType(
-            Uri.parse("content://com.android.externalstorage.documents/document/primary:Download"),
-            "vnd.android.document/directory"
-        )
-        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+        !context.packageManager.canRequestPackageInstalls()
+    ) {
+        onNeedPermission(apkUri)
+        onFeedback("सीधे अपडेट के लिए बस एक बार 'Allow from this source' चालू करें")
+        val settingsIntent = Intent(
+            Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+            Uri.parse("package:${context.packageName}")
+        ).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        if (runCatching { context.startActivity(settingsIntent) }.isSuccess) return
     }
-    if (runCatching { context.startActivity(docsDownloadIntent) }.isSuccess) {
-        onFeedback("Download फ़ोल्डर खुला — $label पर टैप कर Update दबाएं")
+
+    val installIntent = Intent(Intent.ACTION_VIEW).apply {
+        setDataAndType(apkUri, "application/vnd.android.package-archive")
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+    if (runCatching { context.startActivity(installIntent) }.isSuccess) {
         return
     }
 
-    // 3. Universal fallback: Open the direct release APK URL in the system browser (Chrome)
+    // Fallback: open direct APK URL in system browser
     if (fallbackUrl.isNotBlank()) {
         openExternalUrl(context, fallbackUrl)
         onFeedback("ब्राउज़र में अपडेट खोला गया है")
     } else {
-        onFeedback("फ़ोन के Files/Downloads फ़ोल्डर में $label खोलकर अपडेट करें")
+        onFeedback("इंस्टॉलर खुल नहीं सका, कृपया फिर से प्रयास करें")
     }
 }
 

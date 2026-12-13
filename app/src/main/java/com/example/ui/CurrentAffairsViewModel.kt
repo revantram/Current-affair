@@ -1,10 +1,9 @@
 package com.example.ui
 
-import android.app.DownloadManager
 import android.content.Context
 import android.net.Uri
-import android.os.Environment
 import android.util.Log
+import androidx.core.content.FileProvider
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.AppBackgroundTheme
@@ -37,9 +36,14 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import java.io.File
+import java.io.FileOutputStream
 import java.util.Calendar
 import java.util.Locale
 import java.util.TimeZone
+import java.util.concurrent.TimeUnit
 
 private const val TAG = "CurrentAffairsVM"
 private const val DEFAULT_GITHUB_REPO = "revantram/Current-affair"
@@ -400,10 +404,19 @@ class CurrentAffairsViewModel(
         }
     }
 
+    private val updateDownloadClient: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .followRedirects(true)
+            .followSslRedirects(true)
+            .connectTimeout(20, TimeUnit.SECONDS)
+            .readTimeout(60, TimeUnit.SECONDS)
+            .build()
+    }
+
     /**
-     * Downloads the latest Release APK right inside the app via Android DownloadManager,
-     * streaming live download progress (%) for the in-app progress bar and handing off
-     * to the system Downloads / APK viewer once 100% complete (zero restricted permissions).
+     * Streams the latest Release APK directly into app-private cache via OkHttp with live
+     * byte-level progress (%) and generates a secure FileProvider URI so Android's native
+     * "Update / Install" popup opens immediately when download reaches 100%.
      */
     fun startInAppUpdateDownload(onDownloadCompleteOpen: (Uri?) -> Unit) {
         val cfg = _availableUpdateConfig.value
@@ -414,102 +427,111 @@ class CurrentAffairsViewModel(
         }
         if (_updateDownloadState.value is UpdateDownloadState.Downloading) return
 
-        val dm = appContext.getSystemService(Context.DOWNLOAD_SERVICE) as? DownloadManager
-        if (dm == null) {
-            _updateDownloadState.value = UpdateDownloadState.Failed("डाउनलोड मैनेजर उपलब्ध नहीं है।")
-            onDownloadCompleteOpen(null)
-            return
-        }
-
         val safeTag = cfg.releaseTag.replace(Regex("[^A-Za-z0-9._-]"), "_")
         val fileName = "CurrentAffair-$safeTag.apk"
-
-        val downloadId = try {
-            val req = DownloadManager.Request(Uri.parse(downloadUrl))
-                .setTitle("करंट अफेयर अपडेट v${cfg.latestVersion}")
-                .setDescription("नया अपडेट डाउनलोड हो रहा है...")
-                .setMimeType("application/vnd.android.package-archive")
-                .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-                .setAllowedOverMetered(true)
-                .setAllowedOverRoaming(true)
-
-            runCatching {
-                req.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, fileName)
-            }.onFailure {
-                req.setDestinationInExternalFilesDir(appContext, Environment.DIRECTORY_DOWNLOADS, fileName)
-            }
-
-            dm.enqueue(req)
-        } catch (e: Exception) {
-            Log.w(TAG, "DownloadManager enqueue failed", e)
-            _updateDownloadState.value = UpdateDownloadState.Failed("सीधा डाउनलोड शुरू नहीं हुआ, ब्राउज़र से खोलें।")
-            onDownloadCompleteOpen(null)
-            return
-        }
 
         _updateDownloadState.value = UpdateDownloadState.Downloading(
             progress = 0f,
             percent = 0,
             sizeLabel = "डाउनलोड शुरू हो रहा है..."
         )
-        showToast("नया अपडेट v${cfg.latestVersion} डाउनलोड शुरू हो गया है...")
+        showToast("नया अपडेट v${cfg.latestVersion} डाउनलोड हो रहा है...")
 
         activeDownloadJob?.cancel()
         activeDownloadJob = viewModelScope.launch {
             try {
-                while (isActive) {
-                    val snapshot = withContext(Dispatchers.IO) {
-                        val query = DownloadManager.Query().setFilterById(downloadId)
-                        dm.query(query)?.use { cursor ->
-                            if (!cursor.moveToFirst()) return@use null
-                            val status = cursor.getInt(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS))
-                            val bytesSoFar = cursor.getLong(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR))
-                            val bytesTotal = cursor.getLong(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_TOTAL_SIZE_BYTES))
-                            Triple(status, bytesSoFar, bytesTotal)
+                val apkFile = withContext(Dispatchers.IO) {
+                    val updatesDir = File(appContext.cacheDir, "updates").apply { mkdirs() }
+                    updatesDir.listFiles()?.forEach { old ->
+                        if (old.isFile && old.name != fileName) {
+                            runCatching { old.delete() }
                         }
                     }
+                    val targetFile = File(updatesDir, fileName)
+                    val tempFile = File(updatesDir, "$fileName.part")
+                    if (tempFile.exists()) tempFile.delete()
 
-                    if (snapshot == null) {
-                        _updateDownloadState.value = UpdateDownloadState.Failed("डाउनलोड रद्द हो गया।")
-                        break
-                    }
+                    val request = Request.Builder()
+                        .url(downloadUrl)
+                        .header("User-Agent", "CurrentAffairApp-Android/2.0")
+                        .build()
 
-                    val (status, soFar, total) = snapshot
-                    when (status) {
-                        DownloadManager.STATUS_SUCCESSFUL -> {
-                            val uri = runCatching { dm.getUriForDownloadedFile(downloadId) }.getOrNull()
-                            _updateDownloadState.value = UpdateDownloadState.ReadyToInstall(uri, fileName)
-                            showToast("डाउनलोड पूरा हुआ! अब टैप करके इंस्टॉल करें")
-                            onDownloadCompleteOpen(uri)
-                            break
+                    updateDownloadClient.newCall(request).execute().use { response ->
+                        if (!response.isSuccessful) {
+                            throw IllegalStateException("HTTP ${response.code}")
                         }
-                        DownloadManager.STATUS_FAILED -> {
-                            _updateDownloadState.value = UpdateDownloadState.Failed("डाउनलोड विफल हुआ। इंटरनेट जांचकर फिर प्रयास करें।")
-                            break
-                        }
-                        else -> {
-                            val pct = if (total > 0L) ((soFar * 100L) / total).toInt().coerceIn(0, 99) else 0
-                            val prog = if (total > 0L) (soFar.toFloat() / total.toFloat()).coerceIn(0f, 0.99f) else 0f
-                            val soFarMb = String.format(Locale.US, "%.1f", soFar / (1024f * 1024f))
-                            val totalMb = if (total > 0L) {
-                                String.format(Locale.US, "%.1f", total / (1024f * 1024f))
-                            } else {
-                                "..."
+                        val body = response.body ?: throw IllegalStateException("Empty response")
+                        val totalBytes = body.contentLength()
+                        var downloadedBytes = 0L
+                        var lastUiEmit = 0L
+
+                        body.byteStream().use { input ->
+                            FileOutputStream(tempFile).use { output ->
+                                val buffer = ByteArray(16 * 1024)
+                                while (isActive) {
+                                    val read = input.read(buffer)
+                                    if (read == -1) break
+                                    output.write(buffer, 0, read)
+                                    downloadedBytes += read
+
+                                    val now = System.currentTimeMillis()
+                                    if (now - lastUiEmit >= 120L) {
+                                        lastUiEmit = now
+                                        val pct = if (totalBytes > 0L) {
+                                            ((downloadedBytes * 100L) / totalBytes).toInt().coerceIn(0, 99)
+                                        } else {
+                                            0
+                                        }
+                                        val prog = if (totalBytes > 0L) {
+                                            (downloadedBytes.toFloat() / totalBytes.toFloat()).coerceIn(0f, 0.99f)
+                                        } else {
+                                            0f
+                                        }
+                                        val soFarMb = String.format(Locale.US, "%.1f", downloadedBytes / (1024f * 1024f))
+                                        val totalMb = if (totalBytes > 0L) {
+                                            String.format(Locale.US, "%.1f", totalBytes / (1024f * 1024f))
+                                        } else {
+                                            "..."
+                                        }
+                                        _updateDownloadState.value = UpdateDownloadState.Downloading(
+                                            progress = prog,
+                                            percent = pct,
+                                            sizeLabel = "$soFarMb MB / $totalMb MB ($pct%)"
+                                        )
+                                    }
+                                }
+                                output.flush()
                             }
-                            _updateDownloadState.value = UpdateDownloadState.Downloading(
-                                progress = prog,
-                                percent = pct,
-                                sizeLabel = "$soFarMb MB / $totalMb MB ($pct%)"
-                            )
                         }
                     }
-                    delay(350L)
+
+                    if (!tempFile.exists() || tempFile.length() < 500_000L) {
+                        tempFile.delete()
+                        throw IllegalStateException("APK फ़ाइल अधूरी है")
+                    }
+                    if (targetFile.exists()) targetFile.delete()
+                    if (!tempFile.renameTo(targetFile)) {
+                        tempFile.copyTo(targetFile, overwrite = true)
+                        tempFile.delete()
+                    }
+                    targetFile
                 }
+
+                val apkUri = FileProvider.getUriForFile(
+                    appContext,
+                    "${appContext.packageName}.fileprovider",
+                    apkFile
+                )
+                _updateDownloadState.value = UpdateDownloadState.ReadyToInstall(apkUri, fileName)
+                showToast("डाउनलोड पूरा ✓ — अपडेट इंस्टॉलर खुल रहा है...")
+                onDownloadCompleteOpen(apkUri)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                Log.w(TAG, "Download progress poll error", e)
-                _updateDownloadState.value = UpdateDownloadState.Failed("डाउनलोड स्थिति जांचने में समस्या आई।")
+                Log.w(TAG, "Direct APK download error", e)
+                _updateDownloadState.value = UpdateDownloadState.Failed(
+                    "डाउनलोड विफल हुआ (${e.message ?: "नेटवर्क त्रुटि"})। फिर से प्रयास करें या ब्राउज़र से डाउनलोड करें।"
+                )
             }
         }
     }
