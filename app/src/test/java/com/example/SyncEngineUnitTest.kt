@@ -357,5 +357,74 @@ class SyncEngineUnitTest {
         val after20Min = SyncAndVersionEngine.parseJson3Captions(sampleJson3, minStartMs = 20L * 60L * 1000L)
         assertFalse("Intro before 20 min must be excluded", after20Min.contains("मोटिवेशन"))
         assertTrue("Post-20-min Q&A must be kept", after20Min.contains("रक्षा समझौता"))
+
+        // Revision / Maha-Revision classes MUST be eligible and start at 00:00 (not 20 min),
+        // whereas regular National & International classes start at 20 min (1_200_000 ms).
+        val sundayRevisionTitle = "13 December 2026 Sunday Weekly Current Affairs महारिवीजन | Kumar Gaurav Sir"
+        val regularNationalTitle = "12 December 2026 Daily Current Affairs | फूल पत्ती वाली क्लास | Kumar Gaurav Sir"
+        assertTrue(SyncAndVersionEngine.isRevisionOrMahaRevisionClass(sundayRevisionTitle))
+        assertFalse(SyncAndVersionEngine.isRevisionOrMahaRevisionClass(regularNationalTitle))
+        assertTrue(
+            SyncAndVersionEngine.isEligibleDailyClass(
+                com.example.data.VideoFeedCandidate("rev1", sundayRevisionTitle, "https://www.youtube.com/watch?v=rev1", "2026-12-13"),
+                CurrentAffairCategory.NATIONAL_INTERNATIONAL
+            )
+        )
+        assertEquals(
+            0L,
+            CurrentAffairsAiEngine.resolveTranscriptStartOffsetMs(
+                CurrentAffairCategory.NATIONAL_INTERNATIONAL,
+                sundayRevisionTitle
+            )
+        )
+        assertEquals(
+            20L * 60L * 1000L,
+            CurrentAffairsAiEngine.resolveTranscriptStartOffsetMs(
+                CurrentAffairCategory.NATIONAL_INTERNATIONAL,
+                regularNationalTitle
+            )
+        )
+        assertTrue(
+            CurrentAffairsAiEngine.promptInstructionForCategory(
+                CurrentAffairCategory.NATIONAL_INTERNATIONAL,
+                isRevisionClass = true
+            ).contains("रिवीजन / महारिवीजन")
+        )
+
+        // Sunday (2026-12-13) has NO Rajasthan CA class, while National & International runs normally
+        assertTrue(SyncAndVersionEngine.isSundayDate("2026-12-13"))
+        assertFalse(SyncAndVersionEngine.isSundayDate("2026-12-12"))
+        assertFalse(
+            SyncAndVersionEngine.isCategoryScheduledOnDate(CurrentAffairCategory.RAJASTHAN, "2026-12-13")
+        )
+        assertTrue(
+            SyncAndVersionEngine.isCategoryScheduledOnDate(CurrentAffairCategory.NATIONAL_INTERNATIONAL, "2026-12-13")
+        )
+        assertTrue(
+            SyncAndVersionEngine.isCategoryScheduledOnDate(CurrentAffairCategory.RAJASTHAN, "2026-12-12")
+        )
+
+        // Multi-date / Sunday Weekly Revision range titles MUST resolve to the end (broadcast) date
+        assertEquals(
+            "2026-12-13",
+            SyncAndVersionEngine.extractDateFromTitle("Weekly Current Affairs Revision | 7 Dec to 13 Dec 2026 | Kumar Gaurav Sir", 2026)
+        )
+        assertEquals(
+            "2026-12-13",
+            SyncAndVersionEngine.extractDateFromTitle("07-13 दिसंबर 2026 साप्ताहिक महारिवीजन | करंट अफेयर्स", 2026)
+        )
+        assertTrue(
+            SyncAndVersionEngine.extractAllDatesFromTitle("7 से 13 दिसंबर 2026 महारिवीजन", 2026)
+                .containsAll(listOf("2026-12-07", "2026-12-13"))
+        )
+        assertEquals(
+            "2026-12-13",
+            SyncAndVersionEngine.resolveBestClassDate(
+                title = "Sunday Weekly Current Affairs Revision | 7 Dec to 13 Dec",
+                watchBroadcastDateIst = "2026-12-13",
+                rssPublishedDateIst = "2026-12-13",
+                allowedDates = setOf("2026-12-13")
+            )
+        )
     }
 }

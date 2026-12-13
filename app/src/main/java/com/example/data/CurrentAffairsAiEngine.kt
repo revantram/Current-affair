@@ -24,6 +24,8 @@ import kotlinx.coroutines.withTimeout
 private const val AI_TAG = "CurrentAffairsAI"
 private const val PRIMARY_TIMEOUT_MS = 25_000L
 private const val FALLBACK_TIMEOUT_MS = 35_000L
+private const val VIDEO_PRIMARY_TIMEOUT_MS = 45_000L
+private const val VIDEO_FALLBACK_TIMEOUT_MS = 55_000L
 
 private val TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:429|503|504)\\b")
 private val NON_TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:400|401|403)\\b")
@@ -100,7 +102,7 @@ object CurrentAffairsAiEngine {
         properties = mapOf(
             "items" to Schema.array(
                 items = qaItemSchema,
-                description = "क्लास में पढ़ाए गए 5 से 10 प्रमुख करंट अफेयर प्रश्न-उत्तर"
+                description = "क्लास में पढ़ाए गए सभी प्रमुख करंट अफेयर प्रश्न-उत्तर (रिवीजन/महारिवीजन क्लास में एक भी प्रश्न न छोड़ें)"
             )
         )
     )
@@ -110,8 +112,8 @@ object CurrentAffairsAiEngine {
             """
             आप राजस्थान (RPSC/RAS/REET/Patwar) और राष्ट्रीय-अंतर्राष्ट्रीय (SSC/UPSC/Railway) प्रतियोगी परीक्षाओं के विशेषज्ञ हिंदी करंट अफेयर शिक्षक हैं।
             कठोर नियम (तथ्य-आधारित):
-            1. केवल नीचे दिए गए क्लास ट्रांसक्रिप्ट में वास्तव में पढ़ाए गए करंट अफेयर प्रश्नों और तथ्यों से ही प्रश्न-उत्तर तैयार करें।
-            2. अपनी कल्पना या अनुमान से कोई भी तारीख, नाम, पुरस्कार, योजना या आंकड़ा बिल्कुल न बनाएं। यदि ट्रांसक्रिप्ट में कोई तथ्य स्पष्ट न हो तो उसे छोड़ दें।
+            1. केवल दिए गए क्लास ट्रांसक्रिप्ट या यूट्यूब क्लास वीडियो में वास्तव में पढ़ाए गए करंट अफेयर प्रश्नों और तथ्यों से ही प्रश्न-उत्तर तैयार करें।
+            2. अपनी कल्पना या अनुमान से कोई भी तारीख, नाम, पुरस्कार, योजना या आंकड़ा बिल्कुल न बनाएं। यदि वीडियो/ट्रांसक्रिप्ट में कोई तथ्य स्पष्ट न हो तो उसे छोड़ दें।
             3. प्रत्येक प्रश्न के लिए संक्षिप्त हिंदी शीर्षक, स्पष्ट परीक्षा-स्तरीय प्रश्न, सटीक उत्तर, और 2 से 4 परीक्षा-उपयोगी बुलेट मुख्य बिंदु (keyPoints) लिखें।
             4. मुख्य बिंदुओं में प्रमुख नाम, स्थान, तारीख, योजना या पुरस्कार को **डबल स्टार बोल्ड** (जैसे **जयपुर**, **13 दिसंबर 2026**) में उभारें।
             5. कोई भी YouTube लिंक, चैनल प्रमोशन, कोर्स/बैच विज्ञापन, या तकनीकी/कोडिंग शब्द शामिल न करें। केवल शुद्ध देवनागरी हिंदी का प्रयोग करें।
@@ -122,8 +124,8 @@ object CurrentAffairsAiEngine {
     private fun buildConfig(level: ThinkingLevel) = generationConfig {
         responseMimeType = "application/json"
         responseSchema = qaBatchSchema
-        maxOutputTokens = 8192
-        temperature = 0.25f
+        maxOutputTokens = 12288
+        temperature = 0.2f
         thinkingConfig = thinkingConfig {
             thinkingLevel = level
         }
@@ -162,13 +164,15 @@ object CurrentAffairsAiEngine {
     }
 
     private suspend fun <T> runWithFallback(
+        primaryTimeoutMs: Long = PRIMARY_TIMEOUT_MS,
+        fallbackTimeoutMs: Long = FALLBACK_TIMEOUT_MS,
         block: suspend (GenerativeModel) -> T
     ): T {
         try {
-            return withTimeout(PRIMARY_TIMEOUT_MS) { block(primaryModel) }
+            return withTimeout(primaryTimeoutMs) { block(primaryModel) }
         } catch (e: TimeoutCancellationException) {
             currentCoroutineContext().ensureActive()
-            Log.w(AI_TAG, "Primary model timed out after ${PRIMARY_TIMEOUT_MS}ms; falling back", e)
+            Log.w(AI_TAG, "Primary model timed out after ${primaryTimeoutMs}ms; falling back", e)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -177,7 +181,7 @@ object CurrentAffairsAiEngine {
             }
             Log.w(AI_TAG, "Primary model hit transient error; falling back", e)
         }
-        return withTimeout(FALLBACK_TIMEOUT_MS) { block(fallbackModel) }
+        return withTimeout(fallbackTimeoutMs) { block(fallbackModel) }
     }
 
     private val moshi: Moshi by lazy {
@@ -229,12 +233,32 @@ object CurrentAffairsAiEngine {
 
     private const val NATIONAL_START_OFFSET_MS = 20L * 60L * 1000L
 
-    internal fun promptInstructionForCategory(category: CurrentAffairCategory): String {
+    internal fun promptInstructionForCategory(
+        category: CurrentAffairCategory,
+        isRevisionClass: Boolean = false
+    ): String {
+        if (isRevisionClass) {
+            return "यह एक रिवीजन / महारिवीजन क्लास है। इस पूरी क्लास में शुरुआत से अंत तक जितने भी करंट अफेयर्स प्रश्न बताए गए हैं, उन सभी प्रश्नों को बिना एक भी प्रश्न छोड़े सटीक उत्तर और संक्षिप्त मुख्य बिंदुओं (डिटेल) के साथ क्रमवार सूची बनाकर दो।"
+        }
         return when (category) {
             CurrentAffairCategory.NATIONAL_INTERNATIONAL ->
                 "इस वीडियो में 20 मिनट के बाद चर्चा किए गए प्रमुख करंट अफेयर्स प्रश्नों को पूरी डिटेल के साथ बना कर दो।"
             CurrentAffairCategory.RAJASTHAN ->
                 "इस क्लास में दिए गए सभी करंट अफेयर्स प्रश्नों की सूची दो थोड़ी डिटेल में।"
+        }
+    }
+
+    internal fun resolveTranscriptStartOffsetMs(
+        category: CurrentAffairCategory,
+        classTitle: String
+    ): Long {
+        if (SyncAndVersionEngine.isRevisionOrMahaRevisionClass(classTitle)) {
+            return 0L
+        }
+        return if (category == CurrentAffairCategory.NATIONAL_INTERNATIONAL) {
+            NATIONAL_START_OFFSET_MS
+        } else {
+            0L
         }
     }
 
@@ -244,18 +268,24 @@ object CurrentAffairsAiEngine {
     suspend fun generateStructuredNotesFromVideo(
         videoContext: YouTubeVideoContext,
         date: String,
-        category: CurrentAffairCategory
+        category: CurrentAffairCategory,
+        isRevisionClass: Boolean = SyncAndVersionEngine.isRevisionOrMahaRevisionClass(videoContext.title)
     ): List<QaItem> {
-        val categoryScope = when (category) {
-            CurrentAffairCategory.RAJASTHAN ->
+        val categoryScope = when {
+            isRevisionClass && category == CurrentAffairCategory.RAJASTHAN ->
+                "राजस्थान करंट अफेयर (रिवीजन / महारिवीजन क्लास — सभी पढ़ाए गए प्रश्न शामिल करें)"
+            isRevisionClass && category == CurrentAffairCategory.NATIONAL_INTERNATIONAL ->
+                "राष्ट्रीय एवं अंतर्राष्ट्रीय करंट अफेयर (रिवीजन / महारिवीजन क्लास — शुरुआत से अंत तक सभी पढ़ाए गए प्रश्न शामिल करें)"
+            category == CurrentAffairCategory.RAJASTHAN ->
                 "राजस्थान करंट अफेयर (केवल राजस्थान राज्य से संबंधित प्रमुख घटनाएं, योजनाएं, नियुक्तियां, पुरस्कार, खेल और समाचार)"
-            CurrentAffairCategory.NATIONAL_INTERNATIONAL ->
+            else ->
                 "राष्ट्रीय एवं अंतर्राष्ट्रीय करंट अफेयर (20 मिनट के बाद पढ़ाए गए भारत व विश्व के प्रमुख करंट अफेयर प्रश्न)"
         }
 
+        val transcriptLimit = if (isRevisionClass) 52_000 else 28_000
         val transcriptBlock = videoContext.transcriptText
             .trim()
-            .take(28_000)
+            .take(transcriptLimit)
 
         val userPrompt = buildString {
             appendLine("तारीख: $date")
@@ -266,12 +296,16 @@ object CurrentAffairsAiEngine {
             }
             appendLine()
             appendLine("मुख्य कार्य:")
-            appendLine(promptInstructionForCategory(category))
+            appendLine(promptInstructionForCategory(category, isRevisionClass = isRevisionClass))
             appendLine()
             appendLine("--- क्लास हिंदी ट्रांसक्रिप्ट (केवल इसी से तथ्य लें) ---")
             appendLine(transcriptBlock)
             appendLine()
-            appendLine("महत्वपूर्ण: केवल ऊपर दिए गए ट्रांसक्रिप्ट में पढ़ाए गए वास्तविक करंट अफेयर प्रश्न-उत्तर और बोल्ड मुख्य बिंदु ही बनाएं। कोई अनुमानित या काल्पनिक तथ्य न जोड़ें।")
+            if (isRevisionClass) {
+                appendLine("महत्वपूर्ण: चूंकि यह रिवीजन/महारिवीजन क्लास है, इसलिए ट्रांसक्रिप्ट में पढ़ाए गए प्रत्येक प्रश्न को शामिल करें (चाहे संख्या 15, 25 या उससे अधिक हो)। कोई अनुमानित या काल्पनिक तथ्य न जोड़ें।")
+            } else {
+                appendLine("महत्वपूर्ण: केवल ऊपर दिए गए ट्रांसक्रिप्ट में पढ़ाए गए वास्तविक करंट अफेयर प्रश्न-उत्तर और बोल्ड मुख्य बिंदु ही बनाएं। कोई अनुमानित या काल्पनिक तथ्य न जोड़ें।")
+            }
         }
 
         val jsonString = runWithFallback { model ->
@@ -290,62 +324,167 @@ object CurrentAffairsAiEngine {
     }
 
     /**
-     * End-to-end 100% automatic discovery + timestamped transcript extraction + Firebase AI Q&A generation
-     * for a single category and target date (defaults to today IST).
+     * Direct YouTube Video Understanding fallback via Firebase AI Logic `fileData` (`video/mp4`).
+     * Used automatically whenever YouTube blocks unauthenticated timedtext captions so Gemini
+     * directly reads the public Utkarsh YouTube class video with the user's exact Hindi prompt.
+     */
+    suspend fun generateStructuredNotesFromYouTubeUrl(
+        videoContext: YouTubeVideoContext,
+        date: String,
+        category: CurrentAffairCategory,
+        isRevisionClass: Boolean = SyncAndVersionEngine.isRevisionOrMahaRevisionClass(videoContext.title)
+    ): List<QaItem> {
+        val watchUrl = SyncAndVersionEngine.normalizeYouTubeWatchUrl(
+            videoContext.watchUrl.ifBlank { videoContext.originalUrl }
+        )
+        if (!SyncAndVersionEngine.isYouTubeUrl(watchUrl)) return emptyList()
+
+        val categoryScope = when {
+            isRevisionClass && category == CurrentAffairCategory.RAJASTHAN ->
+                "राजस्थान करंट अफेयर (रिवीजन / महारिवीजन क्लास — शुरुआत से अंत तक सभी प्रश्न शामिल करें)"
+            isRevisionClass && category == CurrentAffairCategory.NATIONAL_INTERNATIONAL ->
+                "राष्ट्रीय एवं अंतर्राष्ट्रीय करंट अफेयर (रिवीजन / महारिवीजन क्लास — शुरुआत से अंत तक सभी प्रश्न शामिल करें)"
+            category == CurrentAffairCategory.RAJASTHAN ->
+                "राजस्थान करंट अफेयर (क्लास में पढ़ाए गए राजस्थान के सभी प्रमुख करंट अफेयर प्रश्न)"
+            else ->
+                "राष्ट्रीय एवं अंतर्राष्ट्रीय करंट अफेयर (वीडियो में ठीक 20 मिनट के बाद चर्चा किए गए प्रमुख प्रश्न)"
+        }
+
+        val directVideoPrompt = buildString {
+            appendLine("तारीख: $date")
+            appendLine("श्रेणी: $categoryScope")
+            if (videoContext.title.isNotBlank()) {
+                appendLine("क्लास शीर्षक: ${videoContext.title}")
+            }
+            if (videoContext.authorName.isNotBlank()) {
+                appendLine("चैनल: ${videoContext.authorName}")
+            }
+            appendLine()
+            appendLine("मुख्य कार्य:")
+            appendLine(promptInstructionForCategory(category, isRevisionClass = isRevisionClass))
+            appendLine()
+            when {
+                isRevisionClass -> appendLine(
+                    "महत्वपूर्ण: यह रिवीजन / महारिवीजन क्लास है। वीडियो में 00:00 से अंत तक पढ़ाए गए सभी करंट अफेयर्स प्रश्नों को बिना एक भी प्रश्न छोड़े शामिल करें। केवल वीडियो में वास्तव में पढ़ाए गए तथ्य ही लिखें।"
+                )
+                category == CurrentAffairCategory.NATIONAL_INTERNATIONAL -> appendLine(
+                    "महत्वपूर्ण: वीडियो के शुरुआती 20 मिनट (00:00 से 20:00) का परिचय व पुराना रिवीजन छोड़कर, ठीक 20:00 के बाद पढ़ाए गए आज के सभी प्रमुख करंट अफेयर्स प्रश्नों को पूरी डिटेल के साथ बना कर दो। केवल वीडियो में पढ़ाए गए वास्तविक तथ्य ही लिखें।"
+                )
+                else -> appendLine(
+                    "महत्वपूर्ण: इस राजस्थान करंट अफेयर क्लास वीडियो में शुरुआत से अंत तक पढ़ाए गए सभी प्रमुख प्रश्नों की सूची थोड़ी डिटेल में बना कर दो। केवल वीडियो में पढ़ाए गए वास्तविक तथ्य ही लिखें।"
+                )
+            }
+        }
+
+        val requestContent = content {
+            fileData(uri = watchUrl, mimeType = "video/mp4")
+            text(directVideoPrompt)
+        }
+
+        val jsonString = runWithFallback(
+            primaryTimeoutMs = VIDEO_PRIMARY_TIMEOUT_MS,
+            fallbackTimeoutMs = VIDEO_FALLBACK_TIMEOUT_MS
+        ) { model ->
+            val buffer = StringBuilder()
+            model.generateContentStream(requestContent).collect { chunk ->
+                val delta = chunk.text
+                if (!delta.isNullOrEmpty()) {
+                    buffer.append(delta)
+                }
+            }
+            buffer.toString()
+        }
+
+        return parseStructuredQaJson(jsonString, date, category)
+            .filterNot { SyncAndVersionEngine.isCorruptedNonCurrentAffairsItem(it) }
+    }
+
+    /**
+     * End-to-end 100% automatic discovery + timestamped transcript extraction + direct YouTube video
+     * understanding fallback + Firebase AI Q&A generation for a single category and target date.
      */
     suspend fun syncDailyClassAutomatically(
         targetDate: String,
         category: CurrentAffairCategory
     ): AutoSyncCategoryResult {
+        if (!SyncAndVersionEngine.isCategoryScheduledOnDate(category, targetDate)) {
+            return AutoSyncCategoryResult.NoClassFound(
+                date = targetDate,
+                category = category,
+                messageHi = "रविवार ($targetDate) को राजस्थान करंट अफेयर की क्लास नहीं होती है।"
+            )
+        }
         return try {
             val (matched, _) = SyncAndVersionEngine.discoverCompletedDailyClasses(
                 category = category,
                 allowedDates = setOf(targetDate),
-                maxWatchChecks = 10
+                maxWatchChecks = 14
             )
             val candidate = matched.firstOrNull { it.publishedDateIst == targetDate }
                 ?: matched.firstOrNull()
                 ?: return AutoSyncCategoryResult.NoClassFound(
                     date = targetDate,
                     category = category,
-                    messageHi = "$targetDate को ${category.labelHi} की कोई पूर्ण दैनिक क्लास अभी YouTube पर उपलब्ध नहीं मिली।"
+                    messageHi = "$targetDate को ${category.labelHi} की कोई पूर्ण क्लास अभी YouTube पर उपलब्ध नहीं मिली।"
                 )
 
-            // National & International daily Phool Patti class starts today's new Q&As after 20 minutes
-            val minStartMs = if (category == CurrentAffairCategory.NATIONAL_INTERNATIONAL) {
-                NATIONAL_START_OFFSET_MS
-            } else {
-                0L
-            }
+            // Regular National & International class starts today's new Q&As after 20 minutes;
+            // Revision / Maha-Revision classes and Rajasthan classes start from 00:00 so ALL questions are included.
+            val isRevisionClass = SyncAndVersionEngine.isRevisionOrMahaRevisionClass(candidate.title)
+            val minStartMs = resolveTranscriptStartOffsetMs(category, candidate.title)
 
             val videoContext = SyncAndVersionEngine.fetchYouTubeVideoContext(
                 videoUrl = candidate.videoUrl,
                 includeTranscript = true,
                 minStartMs = minStartMs
             )
-            val effectiveContext = videoContext.copy(
+            var effectiveContext = videoContext.copy(
                 title = videoContext.title.ifBlank { candidate.title }
             )
-
-            // Strict zero-hallucination gate: NEVER generate Q&As from only a video title without real class transcript!
-            if (effectiveContext.transcriptText.length < 250) {
-                return AutoSyncCategoryResult.Failure(
-                    date = targetDate,
-                    category = category,
-                    errorMessageHi = "${category.labelHi}: आज की क्लास (${effectiveContext.title.take(60)}) का हिंदी ट्रांसक्रिप्ट अभी YouTube पर उपलब्ध नहीं हुआ है। बिना सटीक तथ्य के प्रश्न नहीं बनाए गए — थोड़ी देर बाद पुनः प्रयास करें।"
+            val finalIsRevision = isRevisionClass ||
+                SyncAndVersionEngine.isRevisionOrMahaRevisionClass(effectiveContext.title)
+            if (finalIsRevision && minStartMs > 0L) {
+                val fullContext = SyncAndVersionEngine.fetchYouTubeVideoContext(
+                    videoUrl = candidate.videoUrl,
+                    includeTranscript = true,
+                    minStartMs = 0L
+                )
+                effectiveContext = fullContext.copy(
+                    title = fullContext.title.ifBlank { effectiveContext.title }
                 )
             }
 
-            val items = generateStructuredNotesFromVideo(
-                videoContext = effectiveContext,
-                date = targetDate,
-                category = category
-            )
+            // Path A (Fast): Use extracted Hindi transcript when YouTube captions are available.
+            // Path B (Direct Video): When YouTube blocks unauthenticated captions (common on mobile IPs),
+            // send the public YouTube watch URL directly to Firebase AI Logic (`fileData`) so Gemini
+            // watches and extracts factual Q&As directly from the class video.
+            var items: List<QaItem> = emptyList()
+            if (effectiveContext.transcriptText.length >= 250) {
+                items = generateStructuredNotesFromVideo(
+                    videoContext = effectiveContext,
+                    date = targetDate,
+                    category = category,
+                    isRevisionClass = finalIsRevision
+                )
+            }
+            if (!SyncAndVersionEngine.isValidCurrentAffairsItems(items)) {
+                Log.i(
+                    AI_TAG,
+                    "Transcript unavailable/insufficient (${effectiveContext.transcriptText.length} chars) for ${effectiveContext.videoId}; using direct YouTube video AI understanding"
+                )
+                items = generateStructuredNotesFromYouTubeUrl(
+                    videoContext = effectiveContext,
+                    date = targetDate,
+                    category = category,
+                    isRevisionClass = finalIsRevision
+                )
+            }
+
             if (!SyncAndVersionEngine.isValidCurrentAffairsItems(items)) {
                 AutoSyncCategoryResult.Failure(
                     date = targetDate,
                     category = category,
-                    errorMessageHi = "${category.labelHi}: आज की क्लास के ट्रांसक्रिप्ट से सत्यापित हिंदी प्रश्न-उत्तर नहीं बन सके, कृपया थोड़ी देर में पुनः प्रयास करें।"
+                    errorMessageHi = "${category.labelHi}: आज की क्लास (${effectiveContext.title.take(60)}) से सत्यापित हिंदी प्रश्न-उत्तर अभी प्राप्त नहीं हो सके — कृपया थोड़ी देर बाद पुनः प्रयास करें।"
                 )
             } else {
                 AutoSyncCategoryResult.Synced(

@@ -55,17 +55,17 @@ class ExampleRobolectricTest {
                 CurrentAffairCategory.RAJASTHAN
             )
         )
-        // Marathon class strictly skipped
-        assertFalse(
+        // Maha-Revision / Marathon Current Affairs class is now included automatically
+        assertTrue(
             SyncAndVersionEngine.isEligibleDailyClass(
-                VideoFeedCandidate("v3", "Current Affairs महामैराथन 2026 | Kumar Gaurav Sir", "url", "2026-12-10"),
+                VideoFeedCandidate("v3", "Current Affairs महारिवीजन 2026 | Kumar Gaurav Sir", "url", "2026-12-13"),
                 CurrentAffairCategory.NATIONAL_INTERNATIONAL
             )
         )
-        // Sunday/weekly revision strictly skipped
-        assertFalse(
+        // Sunday/weekly revision class is now included automatically
+        assertTrue(
             SyncAndVersionEngine.isEligibleDailyClass(
-                VideoFeedCandidate("v4", "रविवार साप्ताहिक करंट अफेयर रिवीजन", "url", "2026-12-10"),
+                VideoFeedCandidate("v4", "रविवार साप्ताहिक करंट अफेयर रिवीजन", "url", "2026-12-13"),
                 CurrentAffairCategory.RAJASTHAN
             )
         )
@@ -131,8 +131,8 @@ class ExampleRobolectricTest {
     fun repositorySeeds10Dec2026Successfully() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val versionCfg = SyncAndVersionEngine.loadBundledVersionConfig(context)
-        assertEquals("2.1.1", versionCfg.currentVersion)
-        assertEquals("2.1.1", versionCfg.latestVersion)
+        assertEquals("2.1.2", versionCfg.currentVersion)
+        assertEquals("2.1.2", versionCfg.latestVersion)
 
         val repo = CurrentAffairsRepository(context)
         val seedResult = repo.seedInitial10DecIfMissing()

@@ -52,10 +52,12 @@ class DailyGeminiSyncJobService : JobService() {
                     .map { it.categoryEnum() }
                     .toMutableSet()
 
-                val missingCategories = listOf(
+                val scheduledCategories = listOf(
                     CurrentAffairCategory.RAJASTHAN,
                     CurrentAffairCategory.NATIONAL_INTERNATIONAL
-                ).filter { it !in existingToday }
+                ).filter { SyncAndVersionEngine.isCategoryScheduledOnDate(it, today) }
+
+                val missingCategories = scheduledCategories.filter { it !in existingToday }
 
                 for (category in missingCategories) {
                     val result = CurrentAffairsAiEngine.syncDailyClassAutomatically(
@@ -94,8 +96,7 @@ class DailyGeminiSyncJobService : JobService() {
                     }
                 }
 
-                bothCategoriesSavedToday = CurrentAffairCategory.RAJASTHAN in existingToday &&
-                    CurrentAffairCategory.NATIONAL_INTERNATIONAL in existingToday
+                bothCategoriesSavedToday = scheduledCategories.all { it in existingToday }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

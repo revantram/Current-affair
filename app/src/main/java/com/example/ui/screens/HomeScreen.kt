@@ -42,6 +42,7 @@ import com.example.data.CurrentAffairCategory
 import com.example.data.DailyRecord
 import com.example.data.PinnedItem
 import com.example.data.QaItem
+import com.example.data.SyncAndVersionEngine
 import com.example.ui.DataUiState
 import com.example.ui.UpdateDownloadState
 import com.example.ui.components.CategorySwitcherBar
@@ -539,21 +540,32 @@ fun HomeScreen(
                                         modifier = Modifier.size(34.dp)
                                     )
                                     Spacer(modifier = Modifier.height(10.dp))
+                                    val isSundayRajasthanHoliday =
+                                        selectedCategory == CurrentAffairCategory.RAJASTHAN &&
+                                            SyncAndVersionEngine.isSundayDate(selectedDate)
+                                    val isStaleSnapshotForSelected = !staleSnapshotLatestDate.isNullOrBlank() &&
+                                        selectedDate > staleSnapshotLatestDate
+
                                     Text(
-                                        text = "$selectedDate — अभी कोई प्रश्न-उत्तर सेव नहीं हैं",
+                                        text = if (isSundayRajasthanHoliday) {
+                                            "रविवार ($selectedDate) — राजस्थान करंट अफेयर क्लास नहीं होती"
+                                        } else {
+                                            "$selectedDate — अभी कोई प्रश्न-उत्तर सेव नहीं हैं"
+                                        },
                                         style = MaterialTheme.typography.titleSmall,
                                         color = palette.textPrimary,
                                         fontWeight = FontWeight.Bold,
                                         textAlign = TextAlign.Center
                                     )
                                     Spacer(modifier = Modifier.height(6.dp))
-                                    val isStaleSnapshotForSelected = !staleSnapshotLatestDate.isNullOrBlank() &&
-                                        selectedDate > staleSnapshotLatestDate
                                     Text(
-                                        text = if (isStaleSnapshotForSelected) {
-                                            "जुड़ा हुआ पुराना Gemini शेयर लिंक केवल $staleSnapshotLatestDate तक का था। अब नीचे 'अभी ऑटो-सिंक करें' दबाएं या रोज़ शाम 7:00 बजे यह ऐप अपने-आप आज की क्लास से प्रश्न तैयार कर देगा।"
-                                        } else {
-                                            "रोज़ शाम 7:00 बजे यह ऐप अपने-आप Utkarsh के दोनों आधिकारिक चैनलों से आज की क्लास खोजकर Gemini AI द्वारा राजस्थान और राष्ट्रीय करंट अफेयर के प्रश्न-उत्तर यहाँ तैयार कर देता है।"
+                                        text = when {
+                                            isSundayRajasthanHoliday ->
+                                                "रविवार के दिन राजस्थान करंट अफेयर की क्लास का अवकाश रहता है। आप 'राष्ट्रीय एवं अंतर्राष्ट्रीय' टैब में रविवार की रिवीजन / महारिवीजन क्लास देख सकते हैं।"
+                                            isStaleSnapshotForSelected ->
+                                                "जुड़ा हुआ पुराना Gemini शेयर लिंक केवल $staleSnapshotLatestDate तक का था। अब नीचे 'अभी ऑटो-सिंक करें' दबाएं या रोज़ शाम 7:00 बजे यह ऐप अपने-आप आज की क्लास से प्रश्न तैयार कर देगा।"
+                                            else ->
+                                                "रोज़ शाम 7:00 बजे यह ऐप अपने-आप Utkarsh के आधिकारिक चैनलों से आज की क्लास खोजकर Gemini AI द्वारा करंट अफेयर के प्रश्न-उत्तर यहाँ तैयार कर देता है।"
                                         },
                                         style = MaterialTheme.typography.bodySmall,
                                         color = palette.textSecondary,
@@ -577,14 +589,27 @@ fun HomeScreen(
                                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                                         verticalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
-                                        GlassChipButton(
-                                            label = if (isSyncing) "ऑटो-सिंक हो रहा..." else "अभी ऑटो-सिंक करें",
-                                            icon = AppIcons.AutoAwesome,
-                                            highlighted = true,
-                                            accentOverride = palette.accentPrimary,
-                                            testTag = "manual_sync_gemini_button",
-                                            onClick = onSyncGeminiChat
-                                        )
+                                        if (isSundayRajasthanHoliday) {
+                                            GlassChipButton(
+                                                label = "राष्ट्रीय एवं अंतर्राष्ट्रीय देखें",
+                                                icon = AppIcons.AutoAwesome,
+                                                highlighted = true,
+                                                accentOverride = palette.accentNational,
+                                                testTag = "sunday_switch_national_button",
+                                                onClick = {
+                                                    onSelectCategory(CurrentAffairCategory.NATIONAL_INTERNATIONAL)
+                                                }
+                                            )
+                                        } else {
+                                            GlassChipButton(
+                                                label = if (isSyncing) "ऑटो-सिंक हो रहा..." else "अभी ऑटो-सिंक करें",
+                                                icon = AppIcons.AutoAwesome,
+                                                highlighted = true,
+                                                accentOverride = palette.accentPrimary,
+                                                testTag = "manual_sync_gemini_button",
+                                                onClick = onSyncGeminiChat
+                                            )
+                                        }
                                         GlassChipButton(
                                             label = "नोट्स पेस्ट करें",
                                             icon = AppIcons.ContentCopy,

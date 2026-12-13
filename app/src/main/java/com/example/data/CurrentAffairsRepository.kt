@@ -26,7 +26,7 @@ class CurrentAffairsRepository(
     private val qaListAdapter = moshi.adapter<List<QaItem>>(qaListType)
 
     private fun serializeItems(items: List<QaItem>): String {
-        val bounded = items.take(50).map {
+        val bounded = items.take(120).map {
             QaItem(
                 id = it.id.take(128),
                 title = it.title.take(300),

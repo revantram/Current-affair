@@ -213,6 +213,7 @@ class CurrentAffairsViewModel(
     private var lastAutoSyncAttemptMillis: Long = 0L
     private var lastKnownTodayIst: String = initialTodayIst
     private var activeSyncJob: Job? = null
+    private var autoScheduleCheckJob: Job? = null
     private var activeDownloadJob: Job? = null
     private var lastAutoUpdateCheckMillis: Long = 0L
 
@@ -276,8 +277,11 @@ class CurrentAffairsViewModel(
             .filter { it.date == today && SyncAndVersionEngine.isValidCurrentAffairsItems(it.items) }
             .map { it.categoryEnum() }
             .toSet()
-        return CurrentAffairCategory.RAJASTHAN in catsForToday &&
-            CurrentAffairCategory.NATIONAL_INTERNATIONAL in catsForToday
+        val requiredCats = listOf(
+            CurrentAffairCategory.RAJASTHAN,
+            CurrentAffairCategory.NATIONAL_INTERNATIONAL
+        ).filter { SyncAndVersionEngine.isCategoryScheduledOnDate(it, today) }
+        return requiredCats.all { it in catsForToday }
     }
 
     private fun millisUntilNextSevenPmIst(): Long {
@@ -600,8 +604,7 @@ class CurrentAffairsViewModel(
     }
 
     private suspend fun getMissingCategoriesForDate(date: String): List<CurrentAffairCategory> {
-        val currentRecords = (dailyRecordsState.value as? DataUiState.Success)?.data
-            ?: repository.observeDailyRecords().first()
+        val currentRecords = repository.observeDailyRecords().first()
         val existingCats = currentRecords
             .filter { it.date == date && SyncAndVersionEngine.isValidCurrentAffairsItems(it.items) }
             .map { it.categoryEnum() }
@@ -609,13 +612,13 @@ class CurrentAffairsViewModel(
         return listOf(
             CurrentAffairCategory.RAJASTHAN,
             CurrentAffairCategory.NATIONAL_INTERNATIONAL
-        ).filter { it !in existingCats }
+        ).filter { SyncAndVersionEngine.isCategoryScheduledOnDate(it, date) && it !in existingCats }
     }
 
     /**
      * 100% automatic 7:00 PM IST sync via Utkarsh YouTube channels + Firebase AI Logic (`Firebase.ai`).
-     * Automatically rolls over across midnight and syncs any missing Rajasthan or National category
-     * as soon as it is 7:00 PM IST or later.
+     * Automatically rolls over across midnight, cleans corrupted records first, checks Room directly
+     * (eliminating startup race conditions), and syncs any missing scheduled category at/after 7:00 PM IST.
      */
     fun runAutomaticScheduleSync() {
         val today = SyncAndVersionEngine.todayDateIst()
@@ -626,26 +629,26 @@ class CurrentAffairsViewModel(
             selectDateAndFocusMonth(today)
         }
 
-        if (activeSyncJob?.isActive == true) return
+        if (activeSyncJob?.isActive == true || autoScheduleCheckJob?.isActive == true) return
         if (!SyncAndVersionEngine.isAfterSevenPmIst()) {
             DailyGeminiSyncJobService.scheduleNextSync(appContext, retrySoonIfTodayMissing = false)
             return
         }
 
-        // If BOTH categories for today are already saved, no redundant fetch needed.
-        if (hasTodayBothCategoriesSaved(today)) {
-            _staleSnapshotLatestDate.value = null
-            _syncErrorMessage.value = null
-            return
-        }
-
-        // Throttle automatic background retries to once per 60 seconds so quick resumes stay snappy.
-        val now = System.currentTimeMillis()
-        if (now - lastAutoSyncAttemptMillis < 60_000L) return
-        lastAutoSyncAttemptMillis = now
-
-        viewModelScope.launch {
+        autoScheduleCheckJob = viewModelScope.launch {
             repository.purgeCorruptedRecords()
+            val missing = getMissingCategoriesForDate(today)
+            if (missing.isEmpty()) {
+                _staleSnapshotLatestDate.value = null
+                _syncErrorMessage.value = null
+                return@launch
+            }
+
+            // Throttle automatic retries to once per 60 seconds ONLY after confirming data is genuinely missing.
+            val now = System.currentTimeMillis()
+            if (now - lastAutoSyncAttemptMillis < 60_000L) return@launch
+            lastAutoSyncAttemptMillis = now
+
             syncTodayAutomatically(manual = false, targetDate = today)
         }
     }
@@ -671,10 +674,16 @@ class CurrentAffairsViewModel(
             _staleSnapshotLatestDate.value = null
             try {
                 val missing = getMissingCategoriesForDate(targetDate)
+                val selectedScheduled = SyncAndVersionEngine.isCategoryScheduledOnDate(_selectedCategory.value, targetDate)
+                if (manual && !selectedScheduled) {
+                    showToast("रविवार ($targetDate) को राजस्थान करंट अफेयर की क्लास नहीं होती है")
+                }
                 val categoriesToRun = if (manual) {
-                    // On manual tap, always ensure selected category + any missing second category run
+                    // On manual tap, run selected category (if scheduled on that day) + any missing scheduled category
                     val ordered = linkedSetOf<CurrentAffairCategory>()
-                    ordered.add(_selectedCategory.value)
+                    if (selectedScheduled) {
+                        ordered.add(_selectedCategory.value)
+                    }
                     missing.forEach { ordered.add(it) }
                     ordered.toList()
                 } else {
@@ -682,13 +691,14 @@ class CurrentAffairsViewModel(
                 }
 
                 if (categoriesToRun.isEmpty()) {
-                    if (manual) {
-                        showToast("$targetDate के दोनों श्रेणियों के प्रश्न पहले से सेव हैं ✓")
+                    if (manual && selectedScheduled) {
+                        showToast("$targetDate के प्रश्न पहले से सेव हैं ✓")
                     }
                     return@launch
                 }
 
                 var totalSyncedQuestions = 0
+                val syncedCategories = mutableListOf<CurrentAffairCategory>()
                 val syncedCategoryLabels = mutableListOf<String>()
                 val errorMessages = mutableListOf<String>()
                 val notFoundMessages = mutableListOf<String>()
@@ -713,6 +723,7 @@ class CurrentAffairsViewModel(
                             )
                             if (saveRes.isSuccess) {
                                 totalSyncedQuestions += result.items.size
+                                syncedCategories.add(result.category)
                                 syncedCategoryLabels.add(result.category.labelHi)
                                 repository.addCopyHistory(
                                     date = result.date,
@@ -740,6 +751,10 @@ class CurrentAffairsViewModel(
 
                 if (totalSyncedQuestions > 0) {
                     selectDateAndFocusMonth(targetDate)
+                    // On Sundays (when Rajasthan class does not run), focus the synced National tab automatically
+                    if (!selectedScheduled && syncedCategories.isNotEmpty()) {
+                        _selectedCategory.value = syncedCategories.first()
+                    }
                     showToast(
                         "$targetDate के $totalSyncedQuestions प्रश्न (${syncedCategoryLabels.joinToString(" + ")}) ऑटो-अपडेट हो गए ✓"
                     )

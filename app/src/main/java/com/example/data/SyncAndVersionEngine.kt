@@ -58,18 +58,29 @@ object SyncAndVersionEngine {
     private const val DESKTOP_USER_AGENT =
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36"
 
-    // Strictly skip marathons, Sunday/weekly/monthly/yearly compilations, and Shorts —
-    // without falsely blocking regular daily classes labeled "SSC Special" or "with Revision".
+    // Strictly skip Shorts and non-class promotional videos while ALLOWING regular daily classes
+    // as well as Sunday / Weekly / Revision / Maha-Revision Current Affairs classes.
     private val BLOCKED_KEYWORDS = listOf(
-        "मैराथन", "महामैराथन", "marathon", "maha marathon",
-        "sunday", "रविवार", "साप्ताहिक", "weekly",
-        "monthly", "मासिक", "अर्धवार्षिक", "half yearly",
-        "वार्षिक", "yearly", "yearly revision", "monthly revision", "weekly revision",
-        "साप्ताहिक रिवीजन", "मासिक रिवीजन", "वार्षिक रिवीजन",
-        "महामुकाबला", "top 100", "top 200", "ब्रह्मास्त्र", "brahmastra",
-        "संपूर्ण माह", "संपूर्ण वर्ष", "complete month", "full month",
-        "6 month", "6 महीने", "12 महीने", "one shot", "वन शॉट", "#shorts", "shorts"
+        "#shorts", "shorts", "short video", "promo", "trailer", "teaser",
+        "batch launch", "new batch announcement", "course launch", "offer alert"
     )
+
+    private val REVISION_CLASS_KEYWORDS = listOf(
+        "रिवीजन", "महारिवीजन", "महा रिवीजन", "रिवीज़न", "महारिवीज़न",
+        "revision", "maharevision", "maha revision",
+        "साप्ताहिक", "weekly", "रविवार", "sunday",
+        "मैराथन", "महामैराथन", "marathon", "maha marathon",
+        "मासिक", "monthly", "अर्धवार्षिक", "half yearly",
+        "वार्षिक", "yearly", "महामुकाबला", "ब्रह्मास्त्र", "brahmastra",
+        "top 50", "top 100", "top 200", "one shot", "वन शॉट",
+        "संपूर्ण माह", "संपूर्ण सप्ताह", "complete week", "complete month"
+    )
+
+    fun isRevisionOrMahaRevisionClass(title: String): Boolean {
+        if (title.isBlank()) return false
+        val lower = title.lowercase(Locale.ROOT)
+        return REVISION_CLASS_KEYWORDS.any { keyword -> keyword in lower }
+    }
 
     private val NATIONAL_CA_KEYWORDS = listOf(
         "current affairs", "current affair", "करंट अफेयर", "करेंट अफेयर",
@@ -220,6 +231,35 @@ object SyncAndVersionEngine {
         return sdf.format(Date(nowMillis))
     }
 
+    fun isSundayDate(dateStr: String): Boolean {
+        val parts = dateStr.trim().split("-")
+        if (parts.size != 3) return false
+        val y = parts[0].toIntOrNull() ?: return false
+        val m = parts[1].toIntOrNull() ?: return false
+        val d = parts[2].toIntOrNull() ?: return false
+        if (m !in 1..12 || d !in 1..31) return false
+        val cal = Calendar.getInstance(TimeZone.getTimeZone("Asia/Kolkata")).apply {
+            set(Calendar.YEAR, y)
+            set(Calendar.MONTH, m - 1)
+            set(Calendar.DAY_OF_MONTH, d)
+            set(Calendar.HOUR_OF_DAY, 12)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        return cal.get(Calendar.DAY_OF_WEEK) == Calendar.SUNDAY
+    }
+
+    fun isCategoryScheduledOnDate(
+        category: CurrentAffairCategory,
+        dateStr: String
+    ): Boolean {
+        if (category == CurrentAffairCategory.RAJASTHAN && isSundayDate(dateStr)) {
+            return false
+        }
+        return true
+    }
+
     fun recentDatesIst(days: Int = 5, nowMillis: Long = System.currentTimeMillis()): List<String> {
         val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply {
             timeZone = TimeZone.getTimeZone("Asia/Kolkata")
@@ -280,54 +320,82 @@ object SyncAndVersionEngine {
     }
 
     /**
-     * Parses an explicit class date from a YouTube title like:
-     * "10 Dec 2026 Current Affairs", "10 December Daily Current Affairs", "10 दिसंबर 2026", "10/12/2026".
+     * Extracts ALL explicit dates mentioned in a YouTube title, including date ranges such as:
+     * "Weekly Current Affairs | 7 Dec to 13 Dec 2026", "07-13 दिसंबर 2026 महारिवीजन",
+     * "10 Dec 2026 Current Affairs", "10/12/2026".
      */
-    fun extractDateFromTitle(
+    fun extractAllDatesFromTitle(
         title: String,
         fallbackYear: Int = todayYearMonthIst().first
-    ): String? {
-        if (title.isBlank()) return null
+    ): Set<String> {
+        if (title.isBlank()) return emptySet()
         val lower = title.lowercase(Locale.ROOT)
+        val dates = linkedSetOf<String>()
+
+        fun addIfValid(y: Int, mo: Int, d: Int) {
+            if (y in 2020..2099 && mo in 1..12 && d in 1..31) {
+                dates.add(String.format(Locale.US, "%04d-%02d-%02d", y, mo, d))
+            }
+        }
 
         Regex("\\b(20\\d{2})[-/](0?[1-9]|1[0-2])[-/](0?[1-9]|[12]\\d|3[01])\\b")
-            .find(lower)?.let { m ->
-                val y = m.groupValues[1].toInt()
-                val mo = m.groupValues[2].toInt()
-                val d = m.groupValues[3].toInt()
-                return String.format(Locale.US, "%04d-%02d-%02d", y, mo, d)
+            .findAll(lower).forEach { m ->
+                addIfValid(m.groupValues[1].toInt(), m.groupValues[2].toInt(), m.groupValues[3].toInt())
             }
 
         Regex("\\b(0?[1-9]|[12]\\d|3[01])[-/.](0?[1-9]|1[0-2])[-/.](20\\d{2})\\b")
-            .find(lower)?.let { m ->
-                val d = m.groupValues[1].toInt()
-                val mo = m.groupValues[2].toInt()
-                val y = m.groupValues[3].toInt()
-                return String.format(Locale.US, "%04d-%02d-%02d", y, mo, d)
+            .findAll(lower).forEach { m ->
+                addIfValid(m.groupValues[3].toInt(), m.groupValues[2].toInt(), m.groupValues[1].toInt())
             }
 
         val monthPattern = MONTH_MAP.keys.sortedByDescending { it.length }.joinToString("|") { Regex.escape(it) }
+
+        // Range pattern: "7-13 Dec 2026", "07 to 13 December 2026", "7 से 13 दिसंबर 2026"
+        val dayRangeMonthRegex = Regex(
+            "(?:^|[^\\d])(0?[1-9]|[12]\\d|3[01])(?:st|nd|rd|th)?\\s*(?:-|–|—|to|से)\\s*(0?[1-9]|[12]\\d|3[01])(?:st|nd|rd|th)?\\s*[-,./]?\\s*($monthPattern)(?:\\s*[-,./]?\\s*(20\\d{2}))?"
+        )
+        dayRangeMonthRegex.findAll(lower).forEach { m ->
+            val d1 = m.groupValues[1].toInt()
+            val d2 = m.groupValues[2].toInt()
+            val mo = MONTH_MAP[m.groupValues[3]] ?: return@forEach
+            val y = m.groupValues[4].toIntOrNull() ?: fallbackYear
+            addIfValid(y, mo, d1)
+            addIfValid(y, mo, d2)
+        }
+
         val dayMonthRegex = Regex(
             "(?:^|[^\\d])(0?[1-9]|[12]\\d|3[01])(?:st|nd|rd|th)?\\s*[-,./]?\\s*($monthPattern)(?:\\s*[-,./]?\\s*(20\\d{2}))?"
         )
-        dayMonthRegex.find(lower)?.let { m ->
+        dayMonthRegex.findAll(lower).forEach { m ->
             val d = m.groupValues[1].toInt()
-            val mo = MONTH_MAP[m.groupValues[2]] ?: return@let
+            val mo = MONTH_MAP[m.groupValues[2]] ?: return@forEach
             val y = m.groupValues[3].toIntOrNull() ?: fallbackYear
-            return String.format(Locale.US, "%04d-%02d-%02d", y, mo, d)
+            addIfValid(y, mo, d)
         }
 
         val monthDayRegex = Regex(
             "($monthPattern)\\s+(0?[1-9]|[12]\\d|3[01])(?:st|nd|rd|th)?(?:\\s*,?\\s*(20\\d{2}))?"
         )
-        monthDayRegex.find(lower)?.let { m ->
-            val mo = MONTH_MAP[m.groupValues[1]] ?: return@let
+        monthDayRegex.findAll(lower).forEach { m ->
+            val mo = MONTH_MAP[m.groupValues[1]] ?: return@forEach
             val d = m.groupValues[2].toInt()
             val y = m.groupValues[3].toIntOrNull() ?: fallbackYear
-            return String.format(Locale.US, "%04d-%02d-%02d", y, mo, d)
+            addIfValid(y, mo, d)
         }
 
-        return null
+        return dates
+    }
+
+    /**
+     * Parses an explicit class date from a YouTube title like:
+     * "10 Dec 2026 Current Affairs", "7-13 Dec 2026 Weekly Revision", "10 दिसंबर 2026", "10/12/2026".
+     * For date ranges, returns the latest date (the actual broadcast/revision date).
+     */
+    fun extractDateFromTitle(
+        title: String,
+        fallbackYear: Int = todayYearMonthIst().first
+    ): String? {
+        return extractAllDatesFromTitle(title, fallbackYear).maxOrNull()
     }
 
     fun getRemainingDaysLabel(createdAtMillis: Long?, nowMillis: Long = System.currentTimeMillis()): String {
@@ -708,9 +776,10 @@ object SyncAndVersionEngine {
                 }
             }
 
-            // 3. Download & clean transcript (respecting optional minStartMs, e.g. 20 min for National CA)
+            // 3. Download & clean transcript (respecting optional minStartMs, e.g. 20 min for regular National CA;
+            // allow up to 55k chars so full Revision / Maha-Revision classes capture every question)
             if (includeTranscript && captionUrl.isNotBlank()) {
-                transcript = fetchAndCleanCaptionText(captionUrl, minStartMs = minStartMs).take(32000)
+                transcript = fetchAndCleanCaptionText(captionUrl, minStartMs = minStartMs).take(55000)
             }
 
             // 4. Lightweight oEmbed fallback only if title is still blank
@@ -1037,10 +1106,10 @@ object SyncAndVersionEngine {
                 }
                 if (html.isBlank()) continue
 
-                val chunks = html.split("\"videoRenderer\":{")
+                val chunks = html.split(Regex("\"(?:videoRenderer|gridVideoRenderer)\":\\{"))
                 var addedFromTab = 0
                 for (i in 1 until chunks.size) {
-                    val block = chunks[i].take(4000)
+                    val block = chunks[i].take(4500)
                     val vid = vidRegex.find(block)?.groupValues?.get(1).orEmpty()
                     if (vid.isBlank() || vid in seenIds) continue
                     val rawTitle = titleRunsRegex.find(block)?.groupValues?.get(1)
@@ -1078,17 +1147,25 @@ object SyncAndVersionEngine {
         return found
     }
 
-    private fun resolveBestClassDate(
+    internal fun resolveBestClassDate(
         title: String,
         watchBroadcastDateIst: String,
-        rssPublishedDateIst: String
+        rssPublishedDateIst: String,
+        allowedDates: Set<String>? = null
     ): String {
         val fallbackYear = watchBroadcastDateIst.take(4).toIntOrNull()
             ?: rssPublishedDateIst.take(4).toIntOrNull()
             ?: todayYearMonthIst().first
-        val titleDate = extractDateFromTitle(title, fallbackYear)
+        val titleDates = extractAllDatesFromTitle(title, fallbackYear)
+        if (!allowedDates.isNullOrEmpty()) {
+            val matchingTitleDate = titleDates.filter { it in allowedDates }.maxOrNull()
+            if (!matchingTitleDate.isNullOrBlank()) return matchingTitleDate
+            if (watchBroadcastDateIst in allowedDates) return watchBroadcastDateIst
+            if (rssPublishedDateIst in allowedDates) return rssPublishedDateIst
+        }
+        val bestTitleDate = titleDates.maxOrNull()
         return when {
-            !titleDate.isNullOrBlank() -> titleDate
+            !bestTitleDate.isNullOrBlank() -> bestTitleDate
             watchBroadcastDateIst.isNotBlank() -> watchBroadcastDateIst
             else -> rssPublishedDateIst
         }
@@ -1097,7 +1174,7 @@ object SyncAndVersionEngine {
     suspend fun discoverCompletedDailyClasses(
         category: CurrentAffairCategory,
         allowedDates: Set<String>? = null,
-        maxWatchChecks: Int = 10
+        maxWatchChecks: Int = 14
     ): Pair<List<VideoFeedCandidate>, Int> = withContext(Dispatchers.IO) {
         var skipped = 0
         val matched = mutableListOf<VideoFeedCandidate>()
@@ -1135,10 +1212,11 @@ object SyncAndVersionEngine {
 
         val prioritized = if (!allowedDates.isNullOrEmpty()) {
             rawPool.sortedByDescending { cand ->
-                val tDate = extractDateFromTitle(cand.title)
+                val titleDates = extractAllDatesFromTitle(cand.title)
                 when {
-                    tDate != null && tDate in allowedDates -> 3
-                    cand.publishedDateIst in allowedDates -> 2
+                    titleDates.any { it in allowedDates } -> 4
+                    cand.publishedDateIst in allowedDates -> 3
+                    isRevisionOrMahaRevisionClass(cand.title) -> 2
                     else -> 1
                 }
             }
@@ -1152,8 +1230,14 @@ object SyncAndVersionEngine {
             currentCoroutineContext().ensureActive()
             if (checked >= maxWatchChecks) break
 
-            val titleDateHint = extractDateFromTitle(candidate.title)
-            if (!allowedDates.isNullOrEmpty() && titleDateHint != null && titleDateHint !in allowedDates) {
+            val titleDateHints = extractAllDatesFromTitle(candidate.title)
+            val isRevisionCandidate = isRevisionOrMahaRevisionClass(candidate.title)
+            if (!allowedDates.isNullOrEmpty() &&
+                titleDateHints.isNotEmpty() &&
+                titleDateHints.none { it in allowedDates } &&
+                candidate.publishedDateIst !in allowedDates &&
+                !isRevisionCandidate
+            ) {
                 continue
             }
 
@@ -1173,7 +1257,8 @@ object SyncAndVersionEngine {
             val exactDate = resolveBestClassDate(
                 title = resolvedTitle,
                 watchBroadcastDateIst = ctx.broadcastDateIst,
-                rssPublishedDateIst = candidate.publishedDateIst
+                rssPublishedDateIst = candidate.publishedDateIst,
+                allowedDates = allowedDates
             )
             if (exactDate.isBlank()) continue
             if (!allowedDates.isNullOrEmpty() && exactDate !in allowedDates) continue

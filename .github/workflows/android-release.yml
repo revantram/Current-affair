@@ -161,8 +161,8 @@ jobs:
           mkdir -p release-output
 
           APP_VERSION=$(grep -E 'versionName\s*=' app/build.gradle.kts | head -n 1 | sed -E 's/.*"([^"]+)".*/\1/')
-          APP_VERSION="${APP_VERSION:-2.1.1}"
-          APP_VERSION_CODE=$((19 + GITHUB_RUN_NUM))
+          APP_VERSION="${APP_VERSION:-2.1.2}"
+          APP_VERSION_CODE=$((20 + GITHUB_RUN_NUM))
 
           if [[ "${{ github.ref }}" == refs/tags/* ]]; then
             RELEASE_TAG="${{ github.ref_name }}"
