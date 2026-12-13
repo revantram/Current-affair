@@ -136,6 +136,7 @@ private fun CurrentAffairShell(
     val toastMessage by viewModel.toastMessage.collectAsStateWithLifecycle()
     val isSyncing by viewModel.isSyncing.collectAsStateWithLifecycle()
     val syncProgressLabel by viewModel.syncProgressLabel.collectAsStateWithLifecycle()
+    val staleSnapshotLatestDate by viewModel.staleSnapshotLatestDate.collectAsStateWithLifecycle()
 
     val recordsState by viewModel.dailyRecordsState.collectAsStateWithLifecycle()
     val pinnedItemsState by viewModel.pinnedItemsState.collectAsStateWithLifecycle()
@@ -201,12 +202,14 @@ private fun CurrentAffairShell(
                         isSyncing = isSyncing,
                         syncProgressLabel = syncProgressLabel,
                         interactiveImportHint = interactiveImportHint,
+                        staleSnapshotLatestDate = staleSnapshotLatestDate,
                         isUpdateAvailable = isUpdateAvailable,
                         availableUpdateVersion = availableUpdateConfig.latestVersion,
                         updateDownloadState = updateDownloadState,
                         onSelectCategory = viewModel::selectCategory,
                         onSyncGeminiChat = { viewModel.syncFromGeminiShareLink(manual = true) },
                         onOpenLiveGeminiBrowser = viewModel::openLiveGeminiBrowser,
+                        onOpenPasteModal = viewModel::openPasteModal,
                         onCancelSync = { viewModel.cancelActiveSync(showFeedback = true) },
                         onOpenUpdateModal = viewModel::openUpdateModal,
                         onStartDirectUpdateDownload = {

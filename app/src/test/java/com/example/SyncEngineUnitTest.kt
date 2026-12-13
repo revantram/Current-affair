@@ -1,12 +1,15 @@
 package com.example
 
 import com.example.data.CurrentAffairCategory
+import com.example.data.DailyGeminiSyncJobService
 import com.example.data.GeminiShareSyncEngine
 import com.example.data.SyncAndVersionEngine
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.Calendar
+import java.util.TimeZone
 
 class SyncEngineUnitTest {
 
@@ -229,5 +232,48 @@ class SyncEngineUnitTest {
         assertFalse("UI preview must hide class link", preview.contains("http"))
         assertFalse("UI preview must hide youtube link", preview.contains("youtube.com"))
         assertTrue(preview.contains("तारीख: 2026-12-12"))
+    }
+
+    @Test
+    fun hindiDandaDateIntroAndSevenPmSchedulerWorkAccurately() {
+        val multiDayTranscript = """
+            आज 12 दिसंबर 2026 के करंट अफेयर्स के प्रश्न-उत्तर तैयार हैं।
+            राजस्थान करंट अफेयर्स
+            1. पुराना प्रश्न
+            प्रश्न: 12 दिसंबर का राजस्थान प्रश्न क्या है?
+            उत्तर: जयपुर
+            विवरण: यह 12 दिसंबर का विवरण है।
+
+            आज 13 दिसंबर 2026 के करंट अफेयर्स के प्रमुख प्रश्न-उत्तर नीचे दिए गए हैं।
+            राजस्थान करंट अफेयर्स
+            1. नया राजस्थान सम्मेलन
+            प्रश्न: 13 दिसंबर 2026 को राजस्थान में कौन-सा नया अभियान शुरू हुआ?
+            उत्तर: हरित राजस्थान मिशन
+            विवरण: राज्य सरकार ने 13 दिसंबर को वृक्षारोपण अभियान की शुरुआत की।
+        """.trimIndent()
+
+        val batches = GeminiShareSyncEngine.parseGeminiChatIntoCategoryRecords(
+            rawText = multiDayTranscript,
+            fallbackDate = "2026-12-13"
+        )
+        val dec13 = batches.firstOrNull { it.date == "2026-12-13" && it.category == CurrentAffairCategory.RAJASTHAN }
+        assertTrue("Expected 2026-12-13 batch parsed from danda intro line", dec13 != null)
+        assertEquals("हरित राजस्थान मिशन", dec13!!.items.first().answer)
+
+        // Verify 7:00 PM IST scheduler computes ~1 hour delay at 6:00 PM IST and ~23 hours at 8:00 PM IST
+        val tz = TimeZone.getTimeZone("Asia/Kolkata")
+        val sixPm = Calendar.getInstance(tz).apply {
+            set(2026, Calendar.DECEMBER, 13, 18, 0, 0)
+            set(Calendar.MILLISECOND, 0)
+        }.timeInMillis
+        val delayAt6Pm = DailyGeminiSyncJobService.computeMillisUntilNextSevenPmIst(sixPm)
+        assertTrue("Expected ~1 hour delay at 6 PM IST, got $delayAt6Pm", delayAt6Pm in 3_550_000L..3_700_000L)
+
+        val eightPm = Calendar.getInstance(tz).apply {
+            set(2026, Calendar.DECEMBER, 13, 20, 0, 0)
+            set(Calendar.MILLISECOND, 0)
+        }.timeInMillis
+        val delayAt8Pm = DailyGeminiSyncJobService.computeMillisUntilNextSevenPmIst(eightPm)
+        assertTrue("Expected ~23 hours delay at 8 PM IST, got $delayAt8Pm", delayAt8Pm in 82_000_000L..83_500_000L)
     }
 }

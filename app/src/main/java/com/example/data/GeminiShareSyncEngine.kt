@@ -525,6 +525,8 @@ object GeminiShareSyncEngine {
             .header("Accept-Language", "hi-IN,hi;q=0.9,en-US;q=0.8,en;q=0.7")
             .header("Origin", "https://gemini.google.com")
             .header("Referer", resolvedUrl)
+            .header("Cache-Control", "no-cache, no-store, max-age=0")
+            .header("Pragma", "no-cache")
             .header("Cookie", "CONSENT=YES+cb; SOCS=CAESEwgDEgk0ODE3Nzk3MjQaAmhpIAEaBgiA_LyaBg")
             .post(FormBody.Builder().add("f.req", fReq).build())
             .build()
@@ -538,13 +540,11 @@ object GeminiShareSyncEngine {
             val allTurns = extractAssistantTurnsFromBatchExecute(rpcBody)
             if (allTurns.isEmpty()) return@use ""
 
-            // Conversation turns are chronological (oldest -> newest); take the latest 20 turns
-            // which comfortably cover the last 5-10 days of daily 7:00 PM IST Current Affairs.
-            val recentQaTurns = allTurns
-                .takeLast(20)
-                .filter { hasMeaningfulCurrentAffairsText(it) }
+            // Keep ALL meaningful turns regardless of whether Google orders turns oldest-first
+            // or newest-first; date window filtering (last 5 days) happens cleanly during parsing.
+            val qaTurns = allTurns.filter { hasMeaningfulCurrentAffairsText(it) }
 
-            if (recentQaTurns.isEmpty()) "" else recentQaTurns.joinToString("\n\n")
+            if (qaTurns.isEmpty()) "" else qaTurns.joinToString("\n\n")
         }
     }
 
@@ -556,6 +556,8 @@ object GeminiShareSyncEngine {
                     .header("User-Agent", MOBILE_CHROME_UA)
                     .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
                     .header("Accept-Language", "hi-IN,hi;q=0.9,en-US;q=0.8,en;q=0.7")
+                    .header("Cache-Control", "no-cache, no-store, max-age=0")
+                    .header("Pragma", "no-cache")
                     .header("Cookie", "CONSENT=YES+cb; SOCS=CAESEwgDEgk0ODE3Nzk3MjQaAmhpIAEaBgiA_LyaBg")
                     .build()
                 shareHttpClient.newCall(req).execute().use { resp ->
@@ -987,7 +989,7 @@ object GeminiShareSyncEngine {
         if (clean.startsWith("प्रश्न") || clean.startsWith("उत्तर") || clean.startsWith("विवरण") || clean.startsWith("व्याख्या")) {
             return false
         }
-        if (clean.endsWith("?") || clean.contains("।")) return false
+        if (clean.endsWith("?")) return false
         val hasCaKeyword = clean.contains("करंट") ||
             clean.contains("करेंट") ||
             clean.contains("अफेयर") ||
@@ -997,7 +999,15 @@ object GeminiShareSyncEngine {
             clean.contains("Current Affairs", ignoreCase = true) ||
             clean.startsWith("तारीख") ||
             clean.startsWith("दिनांक")
-        if (hasCaKeyword) return true
+        // Allow intro sentences ending with Devanagari danda (।) when they explicitly announce
+        // a dated Current Affairs class/batch (e.g. "आज 13 दिसंबर 2026 के करंट अफेयर्स के प्रश्न-उत्तर तैयार हैं।")
+        if (hasCaKeyword) {
+            val isNumberedQuestionItem = Regex("^\\d{1,2}[.)]\\s+").containsMatchIn(clean) &&
+                !RAJASTHAN_SECTION_REGEX.containsMatchIn(clean) &&
+                !NATIONAL_SECTION_REGEX.containsMatchIn(clean)
+            return !isNumberedQuestionItem
+        }
+        if (clean.contains("।")) return false
         // Bare date heading like `12 दिसंबर 2026` or `12 Dec 2026`
         return clean.length <= 32 && !Regex("^\\d{1,2}[.)]\\s+").containsMatchIn(clean)
     }

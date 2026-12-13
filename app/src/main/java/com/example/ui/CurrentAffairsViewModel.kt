@@ -11,6 +11,7 @@ import com.example.data.AppFontSize
 import com.example.data.CopyHistoryEntry
 import com.example.data.CurrentAffairCategory
 import com.example.data.CurrentAffairsRepository
+import com.example.data.DailyGeminiSyncJobService
 import com.example.data.DailyRecord
 import com.example.data.FIVE_DAYS_MILLIS
 import com.example.data.GeminiFetchResult
@@ -148,6 +149,13 @@ class CurrentAffairsViewModel(
     private val _syncProgressLabel = MutableStateFlow<String?>(null)
     val syncProgressLabel: StateFlow<String?> = _syncProgressLabel.asStateFlow()
 
+    /**
+     * Non-null when the connected Gemini share link only contains older dates (e.g. "2026-12-12")
+     * and does NOT yet have today's date (because Google Gemini share links are static snapshots).
+     */
+    private val _staleSnapshotLatestDate = MutableStateFlow<String?>(null)
+    val staleSnapshotLatestDate: StateFlow<String?> = _staleSnapshotLatestDate.asStateFlow()
+
     val dailyRecordsState: StateFlow<DataUiState<List<DailyRecord>>> =
         repository.observeDailyRecords()
             .map<List<DailyRecord>, DataUiState<List<DailyRecord>>> { records ->
@@ -197,12 +205,14 @@ class CurrentAffairsViewModel(
             )
 
     private val cleanedIds = mutableSetOf<String>()
-    private var lastAutoGeminiShareSyncKey: String? = null
+    private var lastAutoSyncAttemptMillis: Long = 0L
+    private var lastKnownTodayIst: String = initialTodayIst
     private var activeSyncJob: Job? = null
     private var activeDownloadJob: Job? = null
     private var lastAutoUpdateCheckMillis: Long = 0L
 
     init {
+        DailyGeminiSyncJobService.scheduleNextSync(appContext)
         viewModelScope.launch {
             localPrefs.backgroundTheme.collect { _backgroundTheme.value = it }
         }
@@ -235,14 +245,18 @@ class CurrentAffairsViewModel(
     }
 
     /**
-     * Watches for 7:00 PM IST while the app is open so the daily Gemini Share batch
-     * syncs automatically right at 7:00 PM IST without user intervention.
+     * Watches for 7:00 PM IST while the app is open, and after 7:00 PM retries every 10 minutes
+     * automatically until today's Current Affairs batch arrives.
      */
     private fun startSevenPmIstWatcher() {
         viewModelScope.launch {
             while (isActive) {
-                val delayMs = millisUntilNextSevenPmIst()
-                delay(delayMs.coerceIn(30_000L, 60L * 60L * 1000L))
+                val delayMs = if (SyncAndVersionEngine.isAfterSevenPmIst() && !hasTodayBothCategoriesSaved()) {
+                    10L * 60L * 1000L
+                } else {
+                    millisUntilNextSevenPmIst().coerceIn(30_000L, 60L * 60L * 1000L)
+                }
+                delay(delayMs)
                 if (SyncAndVersionEngine.isAfterSevenPmIst()) {
                     runAutomaticScheduleSync()
                 }
@@ -250,19 +264,18 @@ class CurrentAffairsViewModel(
         }
     }
 
+    private fun hasTodayBothCategoriesSaved(today: String = SyncAndVersionEngine.todayDateIst()): Boolean {
+        val records = (dailyRecordsState.value as? DataUiState.Success)?.data.orEmpty()
+        val catsForToday = records
+            .filter { it.date == today && it.items.isNotEmpty() }
+            .map { it.categoryEnum() }
+            .toSet()
+        return CurrentAffairCategory.RAJASTHAN in catsForToday &&
+            CurrentAffairCategory.NATIONAL_INTERNATIONAL in catsForToday
+    }
+
     private fun millisUntilNextSevenPmIst(): Long {
-        val tz = TimeZone.getTimeZone("Asia/Kolkata")
-        val now = Calendar.getInstance(tz)
-        val target = Calendar.getInstance(tz).apply {
-            set(Calendar.HOUR_OF_DAY, 19)
-            set(Calendar.MINUTE, 0)
-            set(Calendar.SECOND, 15)
-            set(Calendar.MILLISECOND, 0)
-            if (timeInMillis <= now.timeInMillis) {
-                add(Calendar.DAY_OF_YEAR, 1)
-            }
-        }
-        return (target.timeInMillis - now.timeInMillis).coerceAtLeast(30_000L)
+        return DailyGeminiSyncJobService.computeMillisUntilNextSevenPmIst()
     }
 
     private fun cleanupExpiredRecordsAsync(records: List<DailyRecord>) {
@@ -564,9 +577,11 @@ class CurrentAffairsViewModel(
         _geminiShareUrl.value = cleaned.ifBlank { GeminiShareSyncEngine.DEFAULT_GEMINI_SHARE_URL }
         viewModelScope.launch {
             localPrefs.saveGeminiShareUrl(cleaned)
-            lastAutoGeminiShareSyncKey = null
+            lastAutoSyncAttemptMillis = 0L
+            _staleSnapshotLatestDate.value = null
+            DailyGeminiSyncJobService.scheduleNextSync(appContext)
             if (GeminiShareSyncEngine.isGeminiShareUrl(_geminiShareUrl.value)) {
-                showToast("Gemini चैट लिंक सेव हुआ — राजस्थान व राष्ट्रीय प्रश्न लाए जा रहे हैं...")
+                showToast("नया Gemini चैट लिंक जुड़ गया — आज के प्रश्न लाए जा रहे हैं...")
                 syncFromGeminiShareLink(manual = true)
             } else {
                 showToast("कृपया मान्य https://share.gemini.google/... लिंक डालें")
@@ -576,30 +591,47 @@ class CurrentAffairsViewModel(
 
     /**
      * Single-system automatic 7:00 PM IST sync strictly from the connected Google Gemini Share Chat.
-     * No YouTube scraping, no Firebase AI calls, no API keys.
+     * Automatically rolls over to the new IST date across midnight and retries cleanly whenever
+     * today's Rajasthan or National Current Affairs batch is still missing.
      */
     fun runAutomaticScheduleSync() {
+        val today = SyncAndVersionEngine.todayDateIst()
+        if (today != lastKnownTodayIst) {
+            lastKnownTodayIst = today
+            _staleSnapshotLatestDate.value = null
+            selectDateAndFocusMonth(today)
+        }
+
         if (activeSyncJob?.isActive == true) return
         val shareUrl = _geminiShareUrl.value.trim()
         if (!GeminiShareSyncEngine.isGeminiShareUrl(shareUrl)) return
 
-        val today = SyncAndVersionEngine.todayDateIst()
-        val after7Pm = SyncAndVersionEngine.isAfterSevenPmIst()
-        val syncKey = "${today}_${if (after7Pm) "after7pm" else "before7pm"}_$shareUrl"
-        if (lastAutoGeminiShareSyncKey == syncKey) return
+        // If BOTH categories for today are already saved, no redundant fetch needed.
+        if (hasTodayBothCategoriesSaved(today)) {
+            _staleSnapshotLatestDate.value = null
+            return
+        }
+
+        // Throttle automatic background retries to once per 60 seconds so quick resumes stay snappy.
+        val now = System.currentTimeMillis()
+        if (now - lastAutoSyncAttemptMillis < 60_000L) return
+        lastAutoSyncAttemptMillis = now
 
         activeSyncJob = viewModelScope.launch {
             _isSyncing.value = true
-            _syncProgressLabel.value = "Google Gemini चैट से राजस्थान व राष्ट्रीय प्रश्न लाए जा रहे हैं..."
+            _syncProgressLabel.value = "Google Gemini चैट से आज के प्रश्न-उत्तर जांचे जा रहे हैं..."
             try {
                 val imported = syncFromGeminiShareInternal(
                     shareUrl = shareUrl,
                     manual = false
                 )
-                lastAutoGeminiShareSyncKey = syncKey
-                if (imported > 0) {
-                    showToast("Gemini चैट से $imported करंट अफेयर प्रश्न ऑटो-अपडेट हो गए")
+                if (imported > 0 && _staleSnapshotLatestDate.value == null) {
+                    showToast("आज ($today) के $imported करंट अफेयर प्रश्न ऑटो-अपडेट हो गए ✓")
                 }
+                DailyGeminiSyncJobService.scheduleNextSync(
+                    context = appContext,
+                    retrySoonIfTodayMissing = !hasTodayBothCategoriesSaved(today) && SyncAndVersionEngine.isAfterSevenPmIst()
+                )
             } catch (e: CancellationException) {
                 throw e
             } finally {
@@ -613,26 +645,27 @@ class CurrentAffairsViewModel(
         val shareUrl = _geminiShareUrl.value.trim()
         if (!GeminiShareSyncEngine.isGeminiShareUrl(shareUrl)) {
             if (manual) {
-                showToast("सेटिंग्स में मान्य Gemini शेयर लिंक सेव करें")
+                showToast("कृपया मान्य Google Gemini शेयर लिंक जोड़ें")
             }
             return
         }
         if (manual) {
             cancelActiveSync(showFeedback = false)
+            lastAutoSyncAttemptMillis = System.currentTimeMillis()
         }
         activeSyncJob = viewModelScope.launch {
             _isSyncing.value = true
             _syncProgressLabel.value = "Google Gemini चैट से राजस्थान व राष्ट्रीय प्रश्न लाए जा रहे हैं..."
             try {
-                val importedCount = syncFromGeminiShareInternal(
+                syncFromGeminiShareInternal(
                     shareUrl = shareUrl,
                     manual = manual
                 )
-                if (importedCount > 0) {
-                    val today = SyncAndVersionEngine.todayDateIst()
-                    val after7Pm = SyncAndVersionEngine.isAfterSevenPmIst()
-                    lastAutoGeminiShareSyncKey = "${today}_${if (after7Pm) "after7pm" else "before7pm"}_$shareUrl"
-                }
+                val today = SyncAndVersionEngine.todayDateIst()
+                DailyGeminiSyncJobService.scheduleNextSync(
+                    context = appContext,
+                    retrySoonIfTodayMissing = !hasTodayBothCategoriesSaved(today) && SyncAndVersionEngine.isAfterSevenPmIst()
+                )
             } catch (e: CancellationException) {
                 throw e
             } finally {
@@ -715,9 +748,6 @@ class CurrentAffairsViewModel(
             if (count > 0) {
                 _interactiveImportHint.value = null
                 _showLiveGeminiBrowser.value = false
-                val today = SyncAndVersionEngine.todayDateIst()
-                val after7Pm = SyncAndVersionEngine.isAfterSevenPmIst()
-                lastAutoGeminiShareSyncKey = "${today}_${if (after7Pm) "after7pm" else "before7pm"}_${_geminiShareUrl.value}"
             }
         }
     }
@@ -740,7 +770,9 @@ class CurrentAffairsViewModel(
         }
 
         var totalQuestions = 0
+        var todayQuestions = 0
         var latestForActiveCategory: String? = null
+        var latestOverallDate: String? = null
         val savedCategoryLabels = mutableSetOf<String>()
 
         for (batch in batches) {
@@ -755,6 +787,12 @@ class CurrentAffairsViewModel(
             )
             if (saveRes.isSuccess) {
                 totalQuestions += batch.items.size
+                if (batch.date == today) {
+                    todayQuestions += batch.items.size
+                }
+                if (latestOverallDate == null || batch.date > latestOverallDate) {
+                    latestOverallDate = batch.date
+                }
                 savedCategoryLabels.add(batch.category.labelHi)
                 if (batch.category == _selectedCategory.value) {
                     if (latestForActiveCategory == null || batch.date > latestForActiveCategory) {
@@ -771,26 +809,48 @@ class CurrentAffairsViewModel(
         }
 
         if (totalQuestions > 0) {
-            val targetDate = latestForActiveCategory ?: batches.first().date
-            selectDateAndFocusMonth(targetDate)
+            val hasTodayBatch = todayQuestions > 0
+            if (hasTodayBatch) {
+                _staleSnapshotLatestDate.value = null
+                selectDateAndFocusMonth(today)
+            } else {
+                // Linked Gemini share URL is a frozen snapshot from an older date (e.g. yesterday).
+                // Keep user on today if they are already viewing today so they see the clear guidance.
+                _staleSnapshotLatestDate.value = latestOverallDate
+                if (_selectedDate.value != today) {
+                    val targetDate = latestForActiveCategory ?: batches.first().date
+                    selectDateAndFocusMonth(targetDate)
+                }
+            }
+
             _lastSyncSummary.value = SyncCheckSummary(
                 category = _selectedCategory.value,
-                targetDate = targetDate,
+                targetDate = latestOverallDate ?: today,
                 checkedAtIstLabel = SyncAndVersionEngine.currentIstTimeLabel(),
                 isAfterScheduledTimeIst = SyncAndVersionEngine.isAfterSevenPmIst(),
                 skippedCount = 0,
                 matchedCandidates = emptyList(),
-                statusMessageHi = "Gemini चैट सिंक सफल: ${savedCategoryLabels.joinToString(" + ")} ($totalQuestions प्रश्न)"
+                statusMessageHi = if (hasTodayBatch) {
+                    "Gemini चैट सिंक सफल: आज ($today) के $todayQuestions प्रश्न (${savedCategoryLabels.joinToString(" + ")})"
+                } else {
+                    "जुड़ा हुआ पुराना Gemini शेयर लिंक केवल ${latestOverallDate ?: "पुरानी तारीख"} तक का स्नैपशॉट है"
+                }
             )
+
             if (showFeedback) {
-                showToast("Gemini चैट से $totalQuestions प्रश्न (${savedCategoryLabels.joinToString(" + ")}) कॉपी के लिए तैयार हैं")
+                if (hasTodayBatch) {
+                    showToast("आज ($today) के $todayQuestions प्रश्न (${savedCategoryLabels.joinToString(" + ")}) कॉपी के लिए तैयार हैं ✓")
+                } else {
+                    showToast("पुराने Gemini लिंक में केवल ${latestOverallDate ?: "पुरानी तारीख"} तक के प्रश्न हैं — नया शेयर लिंक या टेक्स्ट जोड़ें")
+                }
             }
         }
-        return totalQuestions
+        return if (todayQuestions > 0) todayQuestions else totalQuestions
     }
 
     /**
      * Handles Android Share (`ACTION_SEND` text/plain) directly from the Google Gemini app.
+     * Supports BOTH sharing a freshly generated Gemini Share link AND sharing Q&A text directly.
      */
     fun handleSharedIncomingText(sharedText: String) {
         val trimmed = sharedText.trim()
@@ -798,7 +858,8 @@ class CurrentAffairsViewModel(
         _activeTab.value = BottomNavTab.HOME
 
         val geminiUrl = GeminiShareSyncEngine.extractGeminiShareUrl(trimmed)
-        if (geminiUrl != null && trimmed.length <= 260) {
+        val hasQaContent = GeminiShareSyncEngine.hasMeaningfulCurrentAffairsText(trimmed)
+        if (geminiUrl != null && !hasQaContent) {
             saveGeminiShareUrl(geminiUrl)
             return
         }
@@ -808,9 +869,13 @@ class CurrentAffairsViewModel(
             _isSyncing.value = true
             _syncProgressLabel.value = "शेयर किए गए Gemini नोट्स सेव किए जा रहे हैं..."
             try {
+                if (geminiUrl != null) {
+                    _geminiShareUrl.value = geminiUrl
+                    localPrefs.saveGeminiShareUrl(geminiUrl)
+                }
                 val count = saveParsedGeminiChatText(
                     rawText = trimmed,
-                    sourceUrl = _geminiShareUrl.value.ifBlank { GeminiShareSyncEngine.DEFAULT_GEMINI_SHARE_URL },
+                    sourceUrl = geminiUrl ?: _geminiShareUrl.value.ifBlank { GeminiShareSyncEngine.DEFAULT_GEMINI_SHARE_URL },
                     showFeedback = true
                 )
                 if (count == 0) {
@@ -824,23 +889,25 @@ class CurrentAffairsViewModel(
     }
 
     /**
-     * Saves pasted Gemini chat text or a pasted Gemini Share URL cleanly (zero API keys needed).
+     * Saves pasted Gemini chat text OR updates the connected Gemini Share URL cleanly (zero API keys needed).
      */
     fun saveManualEntry(sourceUrlInput: String, rawNotesText: String) {
         val trimmedUrl = sourceUrlInput.trim()
         val trimmedNotes = rawNotesText.trim()
 
-        // If user only pasted a Gemini Share URL, save & sync it directly
-        val detectedUrl = GeminiShareSyncEngine.extractGeminiShareUrl(trimmedUrl)
-            ?: GeminiShareSyncEngine.extractGeminiShareUrl(trimmedNotes).takeIf { trimmedNotes.length <= 260 }
-        if (detectedUrl != null && trimmedNotes.isBlank()) {
+        // If user pasted a Gemini Share URL into either field without Q&A body text, save & sync immediately
+        val detectedUrlFromInput = GeminiShareSyncEngine.extractGeminiShareUrl(trimmedUrl)
+        val detectedUrlFromNotes = GeminiShareSyncEngine.extractGeminiShareUrl(trimmedNotes)
+            ?.takeIf { !GeminiShareSyncEngine.hasMeaningfulCurrentAffairsText(trimmedNotes) }
+        val newShareUrl = detectedUrlFromNotes ?: detectedUrlFromInput
+        if (newShareUrl != null && (trimmedNotes.isBlank() || detectedUrlFromNotes != null)) {
             _showPasteModal.value = false
-            saveGeminiShareUrl(detectedUrl)
+            saveGeminiShareUrl(newShareUrl)
             return
         }
 
         if (trimmedNotes.isBlank()) {
-            showToast("कृपया Gemini के प्रश्न-उत्तर या शेयर लिंक पेस्ट करें")
+            showToast("कृपया नया Gemini शेयर लिंक या प्रश्न-उत्तर पेस्ट करें")
             return
         }
 
@@ -856,6 +923,7 @@ class CurrentAffairsViewModel(
             )
             if (smartBatches.isNotEmpty()) {
                 var total = 0
+                val today = SyncAndVersionEngine.todayDateIst()
                 for (batch in smartBatches) {
                     val classUrl = batch.classVideoUrl.ifBlank { manualClassLink }
                     val res = repository.saveDailyRecord(
@@ -868,6 +936,9 @@ class CurrentAffairsViewModel(
                     )
                     if (res.isSuccess) {
                         total += batch.items.size
+                        if (batch.date == today) {
+                            _staleSnapshotLatestDate.value = null
+                        }
                         repository.addCopyHistory(
                             date = batch.date,
                             category = batch.category,
@@ -877,7 +948,7 @@ class CurrentAffairsViewModel(
                 }
                 if (total > 0) {
                     _showPasteModal.value = false
-                    showToast("$total प्रश्न कॉपी के लिए सेव हो गए")
+                    showToast("$total प्रश्न कॉपी के लिए सेव हो गए ✓")
                     return@launch
                 }
             }
@@ -897,13 +968,16 @@ class CurrentAffairsViewModel(
                 items = items
             )
             if (res.isSuccess) {
+                if (selectedDateNow == SyncAndVersionEngine.todayDateIst()) {
+                    _staleSnapshotLatestDate.value = null
+                }
                 repository.addCopyHistory(
                     date = selectedDateNow,
                     category = selectedCatNow,
                     fullText = SyncAndVersionEngine.formatFullExport(selectedDateNow, manualClassLink, items)
                 )
                 _showPasteModal.value = false
-                showToast("${items.size} प्रश्न कॉपी करके तारीख में सेव किए गए")
+                showToast("${items.size} प्रश्न कॉपी करके तारीख में सेव किए गए ✓")
             } else {
                 showToast("सेव करने में त्रुटि हुई, पुनः प्रयास करें")
             }

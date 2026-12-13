@@ -62,12 +62,14 @@ fun HomeScreen(
     isSyncing: Boolean,
     syncProgressLabel: String?,
     interactiveImportHint: String?,
+    staleSnapshotLatestDate: String?,
     isUpdateAvailable: Boolean,
     availableUpdateVersion: String,
     updateDownloadState: UpdateDownloadState,
     onSelectCategory: (CurrentAffairCategory) -> Unit,
     onSyncGeminiChat: () -> Unit,
     onOpenLiveGeminiBrowser: () -> Unit,
+    onOpenPasteModal: () -> Unit,
     onCancelSync: () -> Unit,
     onOpenUpdateModal: () -> Unit,
     onStartDirectUpdateDownload: () -> Unit,
@@ -464,19 +466,35 @@ fun HomeScreen(
                                         textAlign = TextAlign.Center
                                     )
                                     Spacer(modifier = Modifier.height(6.dp))
+                                    val isStaleSnapshotForSelected = !staleSnapshotLatestDate.isNullOrBlank() &&
+                                        selectedDate > staleSnapshotLatestDate
                                     Text(
-                                        text = "रोज़ शाम 7:00 बजे जुड़े हुए Google Gemini शेयर चैट से राजस्थान और राष्ट्रीय करंट अफेयर के प्रश्न-उत्तर अपने आप यहाँ आ जाते हैं।",
+                                        text = if (isStaleSnapshotForSelected) {
+                                            "जुड़ा हुआ Gemini शेयर लिंक केवल $staleSnapshotLatestDate तक का स्नैपशॉट है (Google पुराने शेयर लिंक में आज के नए प्रश्न अपने-आप नहीं जोड़ता)।"
+                                        } else {
+                                            "रोज़ शाम 7:00 बजे जुड़े हुए Google Gemini शेयर चैट से राजस्थान और राष्ट्रीय करंट अफेयर के प्रश्न-उत्तर अपने आप यहाँ आ जाते हैं।"
+                                        },
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = palette.textSecondary,
+                                        color = if (isStaleSnapshotForSelected) palette.accentRajasthan else palette.textSecondary,
+                                        fontWeight = if (isStaleSnapshotForSelected) FontWeight.SemiBold else FontWeight.Normal,
                                         textAlign = TextAlign.Center
                                     )
+                                    if (isStaleSnapshotForSelected) {
+                                        Spacer(modifier = Modifier.height(4.dp))
+                                        Text(
+                                            text = "तुरंत लाने के लिए: Gemini ऐप में Share → 'करंट अफेयर' चुनें, या नया शेयर लिंक / प्रश्न-उत्तर नीचे पेस्ट करें।",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = palette.textSecondary,
+                                            textAlign = TextAlign.Center
+                                        )
+                                    }
 
                                     if (latestSyncedForCategory != null) {
                                         Spacer(modifier = Modifier.height(12.dp))
                                         GlassChipButton(
                                             label = "नवीनतम सेव तारीख देखें: ${latestSyncedForCategory.date}",
                                             icon = AppIcons.CalendarMonth,
-                                            highlighted = true,
+                                            highlighted = !isStaleSnapshotForSelected,
                                             testTag = "jump_latest_synced_date_button",
                                             onClick = { onJumpToSyncedDate(latestSyncedForCategory.date) }
                                         )
@@ -489,10 +507,19 @@ fun HomeScreen(
                                         verticalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
                                         GlassChipButton(
+                                            label = "नया लिंक / टेक्स्ट पेस्ट करें",
+                                            icon = AppIcons.ContentCopy,
+                                            highlighted = isStaleSnapshotForSelected,
+                                            accentOverride = palette.accentPrimary,
+                                            testTag = "open_paste_gemini_button",
+                                            onClick = onOpenPasteModal
+                                        )
+                                        GlassChipButton(
                                             label = if (isSyncing) "सिंक हो रहा..." else "अभी सिंक करें",
                                             icon = AppIcons.Sync,
-                                            highlighted = true,
+                                            highlighted = !isStaleSnapshotForSelected,
                                             accentOverride = palette.accentNational,
+                                            testTag = "manual_sync_gemini_button",
                                             onClick = onSyncGeminiChat
                                         )
                                         GlassChipButton(

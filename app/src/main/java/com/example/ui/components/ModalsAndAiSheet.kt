@@ -52,6 +52,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -77,7 +78,8 @@ fun ManualPasteDialog(
     onSave: (sourceUrl: String, notesText: String) -> Unit
 ) {
     val palette = LocalAppPalette.current
-    var sourceUrl by rememberSaveable(defaultGeminiShareUrl) { mutableStateOf(defaultGeminiShareUrl) }
+    val clipboardManager = LocalClipboardManager.current
+    var sourceUrl by rememberSaveable { mutableStateOf("") }
     var notesText by rememberSaveable { mutableStateOf("") }
 
     Dialog(
@@ -105,13 +107,13 @@ fun ManualPasteDialog(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Gemini प्रश्न-उत्तर पेस्ट करें ($selectedDate)",
+                            text = "नया Gemini लिंक या प्रश्न पेस्ट करें",
                             style = MaterialTheme.typography.titleMedium,
                             color = palette.textPrimary,
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = "राजस्थान व राष्ट्रीय प्रश्न अपने आप अलग-अलग श्रेणियों में सेव हो जाएंगे",
+                            text = "नया शेयर लिंक डालते ही या प्रश्न पेस्ट करते ही आज ($selectedDate) का डेटा सेव हो जाएगा",
                             style = MaterialTheme.typography.labelSmall,
                             color = if (selectedCategory == CurrentAffairCategory.RAJASTHAN) {
                                 palette.accentRajasthan
@@ -129,6 +131,26 @@ fun ManualPasteDialog(
                     }
                 }
 
+                // 1-Tap Clipboard Paste helper so users never have to long-press fields
+                GlassChipButton(
+                    label = "क्लिपबोर्ड से तुरंत पेस्ट करें",
+                    icon = AppIcons.ContentCopy,
+                    highlighted = true,
+                    accentOverride = palette.accentNational,
+                    testTag = "paste_from_clipboard_button",
+                    onClick = {
+                        val clipText = clipboardManager.getText()?.text?.trim().orEmpty()
+                        if (clipText.isNotBlank()) {
+                            val detectedLink = GeminiShareSyncEngine.extractGeminiShareUrl(clipText)
+                            if (detectedLink != null && !GeminiShareSyncEngine.hasMeaningfulCurrentAffairsText(clipText)) {
+                                sourceUrl = detectedLink
+                            } else {
+                                notesText = clipText
+                            }
+                        }
+                    }
+                )
+
                 val fieldColors = OutlinedTextFieldDefaults.colors(
                     focusedTextColor = palette.textPrimary,
                     unfocusedTextColor = palette.textPrimary,
@@ -143,7 +165,7 @@ fun ManualPasteDialog(
                 OutlinedTextField(
                     value = sourceUrl,
                     onValueChange = { sourceUrl = it },
-                    placeholder = { Text("https://share.gemini.google/...") },
+                    placeholder = { Text("नया Gemini शेयर लिंक (https://share.gemini.google/...)") },
                     singleLine = true,
                     shape = RoundedCornerShape(14.dp),
                     colors = fieldColors,
@@ -156,9 +178,9 @@ fun ManualPasteDialog(
                     value = notesText,
                     onValueChange = { notesText = it },
                     placeholder = {
-                        Text("Google Gemini से कॉपी किए गए राजस्थान और राष्ट्रीय करंट अफेयर के प्रश्न-उत्तर यहाँ पेस्ट करें...")
+                        Text("या Google Gemini से कॉपी किए गए आज के राजस्थान व राष्ट्रीय करंट अफेयर प्रश्न-उत्तर यहाँ पेस्ट करें...")
                     },
-                    minLines = 7,
+                    minLines = 6,
                     maxLines = 12,
                     shape = RoundedCornerShape(14.dp),
                     colors = fieldColors,
