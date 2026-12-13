@@ -966,14 +966,22 @@ object SyncAndVersionEngine {
             rawPool.add(candidate)
         }
 
-        for (candidate in fetchRecentStreamCandidates(category.channelHandle)) {
-            if (candidate.videoId in seenVideoIds) continue
-            seenVideoIds.add(candidate.videoId)
-            if (!isEligibleDailyClass(candidate, category)) {
-                skipped++
-                continue
+        val handlesToScan = buildList {
+            add(category.channelHandle)
+            if (category == CurrentAffairCategory.RAJASTHAN && !category.channelHandle.equals("@RajasthanUtkarsh", ignoreCase = true)) {
+                add("@RajasthanUtkarsh")
             }
-            rawPool.add(candidate)
+        }
+        for (handle in handlesToScan) {
+            for (candidate in fetchRecentStreamCandidates(handle)) {
+                if (candidate.videoId in seenVideoIds) continue
+                seenVideoIds.add(candidate.videoId)
+                if (!isEligibleDailyClass(candidate, category)) {
+                    skipped++
+                    continue
+                }
+                rawPool.add(candidate)
+            }
         }
 
         val prioritized = if (!allowedDates.isNullOrEmpty()) {

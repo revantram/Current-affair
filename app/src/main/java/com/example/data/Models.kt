@@ -15,20 +15,20 @@ enum class CurrentAffairCategory(
     RAJASTHAN(
         wireValue = "rajasthan",
         labelHi = "राजस्थान करंट अफेयर",
-        sourceHintHi = "स्रोत: Google Gemini शेयर चैट (रोज़ शाम 7:00 PM ऑटो-सिंक)",
-        sourceUrl = GeminiShareSyncEngine.DEFAULT_GEMINI_SHARE_URL,
-        channelId = "gemini_share_rajasthan",
-        channelHandle = "Google Gemini चैट",
+        sourceHintHi = "स्रोत: Utkarsh Rajasthan Exams (रोज़ शाम 7:00 PM ऑटो Gemini AI)",
+        sourceUrl = "https://www.youtube.com/@UtkarshRajasthanExams",
+        channelId = "UCxqCowPF4OO0AN17m12Nr0g",
+        channelHandle = "@UtkarshRajasthanExams",
         syncHourIst = 19,
         syncTimeLabelHi = "शाम 7:00 PM IST"
     ),
     NATIONAL_INTERNATIONAL(
         wireValue = "national_international",
         labelHi = "राष्ट्रीय एवं अंतर्राष्ट्रीय",
-        sourceHintHi = "स्रोत: Google Gemini शेयर चैट (रोज़ शाम 7:00 PM ऑटो-सिंक)",
-        sourceUrl = GeminiShareSyncEngine.DEFAULT_GEMINI_SHARE_URL,
-        channelId = "gemini_share_national",
-        channelHandle = "Google Gemini चैट",
+        sourceHintHi = "स्रोत: Utkarsh Classes (रोज़ शाम 7:00 PM ऑटो Gemini AI)",
+        sourceUrl = "https://www.youtube.com/@UTKARSHCLASSES13",
+        channelId = "UC_yuiK5r5fo4i2orrgvub5A",
+        channelHandle = "@UTKARSHCLASSES13",
         syncHourIst = 19,
         syncTimeLabelHi = "शाम 7:00 PM IST"
     );

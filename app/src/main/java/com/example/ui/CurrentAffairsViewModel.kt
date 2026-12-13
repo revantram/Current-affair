@@ -8,8 +8,10 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.AppBackgroundTheme
 import com.example.data.AppFontSize
+import com.example.data.AutoSyncCategoryResult
 import com.example.data.CopyHistoryEntry
 import com.example.data.CurrentAffairCategory
+import com.example.data.CurrentAffairsAiEngine
 import com.example.data.CurrentAffairsRepository
 import com.example.data.DailyGeminiSyncJobService
 import com.example.data.DailyRecord
@@ -149,9 +151,12 @@ class CurrentAffairsViewModel(
     private val _syncProgressLabel = MutableStateFlow<String?>(null)
     val syncProgressLabel: StateFlow<String?> = _syncProgressLabel.asStateFlow()
 
+    private val _syncErrorMessage = MutableStateFlow<String?>(null)
+    val syncErrorMessage: StateFlow<String?> = _syncErrorMessage.asStateFlow()
+
     /**
-     * Non-null when the connected Gemini share link only contains older dates (e.g. "2026-12-12")
-     * and does NOT yet have today's date (because Google Gemini share links are static snapshots).
+     * Non-null when an imported Gemini share link only contained older dates (e.g. "2026-12-12")
+     * and did NOT yet have today's date.
      */
     private val _staleSnapshotLatestDate = MutableStateFlow<String?>(null)
     val staleSnapshotLatestDate: StateFlow<String?> = _staleSnapshotLatestDate.asStateFlow()
@@ -589,26 +594,47 @@ class CurrentAffairsViewModel(
         }
     }
 
+    fun clearSyncError() {
+        _syncErrorMessage.value = null
+    }
+
+    private suspend fun getMissingCategoriesForDate(date: String): List<CurrentAffairCategory> {
+        val currentRecords = (dailyRecordsState.value as? DataUiState.Success)?.data
+            ?: repository.observeDailyRecords().first()
+        val existingCats = currentRecords
+            .filter { it.date == date && it.items.isNotEmpty() }
+            .map { it.categoryEnum() }
+            .toSet()
+        return listOf(
+            CurrentAffairCategory.RAJASTHAN,
+            CurrentAffairCategory.NATIONAL_INTERNATIONAL
+        ).filter { it !in existingCats }
+    }
+
     /**
-     * Single-system automatic 7:00 PM IST sync strictly from the connected Google Gemini Share Chat.
-     * Automatically rolls over to the new IST date across midnight and retries cleanly whenever
-     * today's Rajasthan or National Current Affairs batch is still missing.
+     * 100% automatic 7:00 PM IST sync via Utkarsh YouTube channels + Firebase AI Logic (`Firebase.ai`).
+     * Automatically rolls over across midnight and syncs any missing Rajasthan or National category
+     * as soon as it is 7:00 PM IST or later.
      */
     fun runAutomaticScheduleSync() {
         val today = SyncAndVersionEngine.todayDateIst()
         if (today != lastKnownTodayIst) {
             lastKnownTodayIst = today
             _staleSnapshotLatestDate.value = null
+            _syncErrorMessage.value = null
             selectDateAndFocusMonth(today)
         }
 
         if (activeSyncJob?.isActive == true) return
-        val shareUrl = _geminiShareUrl.value.trim()
-        if (!GeminiShareSyncEngine.isGeminiShareUrl(shareUrl)) return
+        if (!SyncAndVersionEngine.isAfterSevenPmIst()) {
+            DailyGeminiSyncJobService.scheduleNextSync(appContext, retrySoonIfTodayMissing = false)
+            return
+        }
 
         // If BOTH categories for today are already saved, no redundant fetch needed.
         if (hasTodayBothCategoriesSaved(today)) {
             _staleSnapshotLatestDate.value = null
+            _syncErrorMessage.value = null
             return
         }
 
@@ -617,20 +643,138 @@ class CurrentAffairsViewModel(
         if (now - lastAutoSyncAttemptMillis < 60_000L) return
         lastAutoSyncAttemptMillis = now
 
+        syncTodayAutomatically(manual = false, targetDate = today)
+    }
+
+    /**
+     * Runs automatic YouTube discovery + Firebase AI Logic Q&A generation for [targetDate].
+     * Prioritizes the currently viewed category first, then syncs the second category if missing.
+     */
+    fun syncTodayAutomatically(
+        manual: Boolean = true,
+        targetDate: String = _selectedDate.value
+    ) {
+        if (manual) {
+            cancelActiveSync(showFeedback = false)
+            lastAutoSyncAttemptMillis = System.currentTimeMillis()
+        } else if (activeSyncJob?.isActive == true) {
+            return
+        }
+
         activeSyncJob = viewModelScope.launch {
             _isSyncing.value = true
-            _syncProgressLabel.value = "Google Gemini चैट से आज के प्रश्न-उत्तर जांचे जा रहे हैं..."
+            _syncErrorMessage.value = null
+            _staleSnapshotLatestDate.value = null
             try {
-                val imported = syncFromGeminiShareInternal(
-                    shareUrl = shareUrl,
-                    manual = false
-                )
-                if (imported > 0 && _staleSnapshotLatestDate.value == null) {
-                    showToast("आज ($today) के $imported करंट अफेयर प्रश्न ऑटो-अपडेट हो गए ✓")
+                val missing = getMissingCategoriesForDate(targetDate)
+                val categoriesToRun = if (manual) {
+                    // On manual tap, always ensure selected category + any missing second category run
+                    val ordered = linkedSetOf<CurrentAffairCategory>()
+                    ordered.add(_selectedCategory.value)
+                    missing.forEach { ordered.add(it) }
+                    ordered.toList()
+                } else {
+                    missing
                 }
+
+                if (categoriesToRun.isEmpty()) {
+                    if (manual) {
+                        showToast("$targetDate के दोनों श्रेणियों के प्रश्न पहले से सेव हैं ✓")
+                    }
+                    return@launch
+                }
+
+                var totalSyncedQuestions = 0
+                val syncedCategoryLabels = mutableListOf<String>()
+                val errorMessages = mutableListOf<String>()
+                val notFoundMessages = mutableListOf<String>()
+
+                for (category in categoriesToRun) {
+                    _syncProgressLabel.value =
+                        "Gemini AI से ${category.labelHi} ($targetDate) के प्रश्न तैयार हो रहे हैं..."
+                    when (
+                        val result = CurrentAffairsAiEngine.syncDailyClassAutomatically(
+                            targetDate = targetDate,
+                            category = category
+                        )
+                    ) {
+                        is AutoSyncCategoryResult.Synced -> {
+                            val saveRes = repository.saveDailyRecord(
+                                date = result.date,
+                                category = result.category,
+                                videoId = SyncAndVersionEngine.extractYouTubeVideoId(result.videoUrl)
+                                    .ifBlank { "ai_auto_${result.date}_${result.category.wireValue}" },
+                                videoUrl = result.videoUrl,
+                                items = result.items
+                            )
+                            if (saveRes.isSuccess) {
+                                totalSyncedQuestions += result.items.size
+                                syncedCategoryLabels.add(result.category.labelHi)
+                                repository.addCopyHistory(
+                                    date = result.date,
+                                    category = result.category,
+                                    fullText = SyncAndVersionEngine.formatFullExport(
+                                        result.date,
+                                        result.videoUrl,
+                                        result.items
+                                    )
+                                )
+                            } else {
+                                errorMessages.add(
+                                    "${result.category.labelHi}: डेटाबेस में सेव करने में त्रुटि (${saveRes.exceptionOrNull()?.localizedMessage ?: "अज्ञात"})"
+                                )
+                            }
+                        }
+                        is AutoSyncCategoryResult.NoClassFound -> {
+                            notFoundMessages.add(result.messageHi)
+                        }
+                        is AutoSyncCategoryResult.Failure -> {
+                            errorMessages.add(result.errorMessageHi)
+                        }
+                    }
+                }
+
+                if (totalSyncedQuestions > 0) {
+                    selectDateAndFocusMonth(targetDate)
+                    showToast(
+                        "$targetDate के $totalSyncedQuestions प्रश्न (${syncedCategoryLabels.joinToString(" + ")}) ऑटो-अपडेट हो गए ✓"
+                    )
+                }
+
+                if (errorMessages.isNotEmpty()) {
+                    val combinedError = errorMessages.joinToString("\n")
+                    _syncErrorMessage.value = combinedError
+                    if (manual && totalSyncedQuestions == 0) {
+                        showToast(errorMessages.first())
+                    }
+                } else if (totalSyncedQuestions == 0 && notFoundMessages.isNotEmpty()) {
+                    val combinedNotice = notFoundMessages.joinToString("\n")
+                    if (manual) {
+                        _syncErrorMessage.value = combinedNotice
+                        showToast(notFoundMessages.first())
+                    }
+                }
+
+                val today = SyncAndVersionEngine.todayDateIst()
+                val remainingToday = getMissingCategoriesForDate(today)
+                _lastSyncSummary.value = SyncCheckSummary(
+                    category = _selectedCategory.value,
+                    targetDate = targetDate,
+                    checkedAtIstLabel = SyncAndVersionEngine.currentIstTimeLabel(),
+                    isAfterScheduledTimeIst = SyncAndVersionEngine.isAfterSevenPmIst(),
+                    skippedCount = 0,
+                    matchedCandidates = emptyList(),
+                    statusMessageHi = when {
+                        totalSyncedQuestions > 0 ->
+                            "ऑटो Gemini AI सिंक सफल: $targetDate के $totalSyncedQuestions प्रश्न (${syncedCategoryLabels.joinToString(" + ")})"
+                        errorMessages.isNotEmpty() -> errorMessages.first()
+                        notFoundMessages.isNotEmpty() -> notFoundMessages.first()
+                        else -> "कोई नई क्लास उपलब्ध नहीं थी"
+                    }
+                )
                 DailyGeminiSyncJobService.scheduleNextSync(
                     context = appContext,
-                    retrySoonIfTodayMissing = !hasTodayBothCategoriesSaved(today) && SyncAndVersionEngine.isAfterSevenPmIst()
+                    retrySoonIfTodayMissing = remainingToday.isNotEmpty() && SyncAndVersionEngine.isAfterSevenPmIst()
                 )
             } catch (e: CancellationException) {
                 throw e

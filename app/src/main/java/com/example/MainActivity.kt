@@ -67,6 +67,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        configureAppCheck(this, intent)
 
         captureSharedIntent(intent)
         enableEdgeToEdge()
@@ -136,6 +137,7 @@ private fun CurrentAffairShell(
     val toastMessage by viewModel.toastMessage.collectAsStateWithLifecycle()
     val isSyncing by viewModel.isSyncing.collectAsStateWithLifecycle()
     val syncProgressLabel by viewModel.syncProgressLabel.collectAsStateWithLifecycle()
+    val syncErrorMessage by viewModel.syncErrorMessage.collectAsStateWithLifecycle()
     val staleSnapshotLatestDate by viewModel.staleSnapshotLatestDate.collectAsStateWithLifecycle()
 
     val recordsState by viewModel.dailyRecordsState.collectAsStateWithLifecycle()
@@ -201,13 +203,20 @@ private fun CurrentAffairShell(
                         pinnedItemsState = pinnedItemsState,
                         isSyncing = isSyncing,
                         syncProgressLabel = syncProgressLabel,
+                        syncErrorMessage = syncErrorMessage,
                         interactiveImportHint = interactiveImportHint,
                         staleSnapshotLatestDate = staleSnapshotLatestDate,
                         isUpdateAvailable = isUpdateAvailable,
                         availableUpdateVersion = availableUpdateConfig.latestVersion,
                         updateDownloadState = updateDownloadState,
                         onSelectCategory = viewModel::selectCategory,
-                        onSyncGeminiChat = { viewModel.syncFromGeminiShareLink(manual = true) },
+                        onSyncGeminiChat = {
+                            viewModel.syncTodayAutomatically(
+                                manual = true,
+                                targetDate = selectedDate
+                            )
+                        },
+                        onDismissSyncError = viewModel::clearSyncError,
                         onOpenLiveGeminiBrowser = viewModel::openLiveGeminiBrowser,
                         onOpenPasteModal = viewModel::openPasteModal,
                         onCancelSync = { viewModel.cancelActiveSync(showFeedback = true) },

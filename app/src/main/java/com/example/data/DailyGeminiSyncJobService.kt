@@ -7,6 +7,9 @@ import android.app.job.JobService
 import android.content.ComponentName
 import android.content.Context
 import android.util.Log
+import com.example.configureAppCheck
+import com.google.firebase.FirebaseApp
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -21,9 +24,10 @@ private const val SYNC_JOB_TAG = "DailyGeminiSyncJob"
 private const val DAILY_GEMINI_SYNC_JOB_ID = 7001
 
 /**
- * Background JobScheduler service that automatically syncs the connected Google Gemini Share Chat
- * at 7:00 PM IST even when the app is closed, and retries every 30 minutes during the evening
- * if today's Current Affairs batch has not yet arrived.
+ * Background JobScheduler service that automatically discovers today's completed Utkarsh
+ * Rajasthan & National/International YouTube classes at 7:00 PM IST and generates structured
+ * Hindi Q&As using Firebase AI Logic (`Firebase.ai`), retrying every 30 minutes during the
+ * evening if either category is not yet available.
  */
 class DailyGeminiSyncJobService : JobService() {
 
@@ -34,50 +38,73 @@ class DailyGeminiSyncJobService : JobService() {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         serviceScope = scope
         runningJob = scope.launch {
-            var syncedToday = false
+            var bothCategoriesSavedToday = false
             try {
-                val prefs = LocalPreferencesStore(applicationContext)
-                val shareUrl = prefs.geminiShareUrl.first().trim()
-                if (GeminiShareSyncEngine.isGeminiShareUrl(shareUrl)) {
-                    val result = GeminiShareSyncEngine.fetchFromGeminiShareUrl(
-                        context = applicationContext,
-                        shareUrl = shareUrl,
-                        timeoutMs = 18_000L,
-                        allowWebViewFallback = false
+                if (FirebaseApp.getApps(applicationContext).isEmpty()) {
+                    configureAppCheck(applicationContext, null)
+                }
+
+                val today = SyncAndVersionEngine.todayDateIst()
+                val repo = CurrentAffairsRepository(applicationContext)
+                val existingToday = repo.observeDailyRecords().first()
+                    .filter { it.date == today && it.items.isNotEmpty() }
+                    .map { it.categoryEnum() }
+                    .toMutableSet()
+
+                val missingCategories = listOf(
+                    CurrentAffairCategory.RAJASTHAN,
+                    CurrentAffairCategory.NATIONAL_INTERNATIONAL
+                ).filter { it !in existingToday }
+
+                for (category in missingCategories) {
+                    val result = CurrentAffairsAiEngine.syncDailyClassAutomatically(
+                        targetDate = today,
+                        category = category
                     )
-                    if (result is GeminiFetchResult.Success) {
-                        val today = SyncAndVersionEngine.todayDateIst()
-                        val batches = GeminiShareSyncEngine.parseGeminiChatIntoCategoryRecords(
-                            rawText = result.rawText,
-                            fallbackDate = today
-                        )
-                        if (batches.isNotEmpty()) {
-                            val repo = CurrentAffairsRepository(applicationContext)
-                            for (batch in batches) {
-                                val classUrl = batch.classVideoUrl
-                                val saveRes = repo.saveDailyRecord(
-                                    date = batch.date,
-                                    category = batch.category,
-                                    videoId = SyncAndVersionEngine.extractYouTubeVideoId(classUrl)
-                                        .ifBlank { "gemini_share_${batch.date}_${batch.category.wireValue}" },
-                                    videoUrl = classUrl,
-                                    items = batch.items
+                    when (result) {
+                        is AutoSyncCategoryResult.Synced -> {
+                            val saveRes = repo.saveDailyRecord(
+                                date = result.date,
+                                category = result.category,
+                                videoId = SyncAndVersionEngine.extractYouTubeVideoId(result.videoUrl)
+                                    .ifBlank { "ai_auto_${result.date}_${result.category.wireValue}" },
+                                videoUrl = result.videoUrl,
+                                items = result.items
+                            )
+                            if (saveRes.isSuccess) {
+                                existingToday.add(result.category)
+                                repo.addCopyHistory(
+                                    date = result.date,
+                                    category = result.category,
+                                    fullText = SyncAndVersionEngine.formatFullExport(
+                                        result.date,
+                                        result.videoUrl,
+                                        result.items
+                                    )
                                 )
-                                if (saveRes.isSuccess && batch.date == today) {
-                                    syncedToday = true
-                                }
                             }
+                        }
+                        is AutoSyncCategoryResult.NoClassFound -> {
+                            Log.i(SYNC_JOB_TAG, "Background 7 PM sync: ${result.messageHi}")
+                        }
+                        is AutoSyncCategoryResult.Failure -> {
+                            Log.w(SYNC_JOB_TAG, "Background 7 PM AI sync failed: ${result.errorMessageHi}")
                         }
                     }
                 }
+
+                bothCategoriesSavedToday = CurrentAffairCategory.RAJASTHAN in existingToday &&
+                    CurrentAffairCategory.NATIONAL_INTERNATIONAL in existingToday
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
-                Log.w(SYNC_JOB_TAG, "Background 7 PM Gemini sync skipped: ${e.message}")
+                Log.w(SYNC_JOB_TAG, "Background 7 PM AI sync error: ${e.message}")
             } finally {
-                // Schedule either an evening retry (30m) if after 7 PM and today is still missing,
+                // Schedule either an evening retry (30m) if after 7 PM and today is still incomplete,
                 // or tomorrow's 7:00 PM IST sync.
                 scheduleNextSync(
                     context = applicationContext,
-                    retrySoonIfTodayMissing = !syncedToday && SyncAndVersionEngine.isAfterSevenPmIst()
+                    retrySoonIfTodayMissing = !bothCategoriesSavedToday && SyncAndVersionEngine.isAfterSevenPmIst()
                 )
                 jobFinished(params, false)
             }

@@ -1,6 +1,7 @@
 package com.example
 
 import com.example.data.CurrentAffairCategory
+import com.example.data.CurrentAffairsAiEngine
 import com.example.data.DailyGeminiSyncJobService
 import com.example.data.GeminiShareSyncEngine
 import com.example.data.SyncAndVersionEngine
@@ -275,5 +276,45 @@ class SyncEngineUnitTest {
         }.timeInMillis
         val delayAt8Pm = DailyGeminiSyncJobService.computeMillisUntilNextSevenPmIst(eightPm)
         assertTrue("Expected ~23 hours delay at 8 PM IST, got $delayAt8Pm", delayAt8Pm in 82_000_000L..83_500_000L)
+    }
+
+    @Test
+    fun structuredAiJsonParserAndOfficialChannelsWorkAccurately() {
+        assertEquals("UCxqCowPF4OO0AN17m12Nr0g", CurrentAffairCategory.RAJASTHAN.channelId)
+        assertEquals("UC_yuiK5r5fo4i2orrgvub5A", CurrentAffairCategory.NATIONAL_INTERNATIONAL.channelId)
+
+        val aiJson = """
+            {
+              "items": [
+                {
+                  "title": "1. राजस्थान जल संरक्षण अभियान 2026",
+                  "question": "13 दिसंबर 2026 को राजस्थान सरकार ने किस नए जल संरक्षण अभियान की शुरुआत की?",
+                  "answer": "मुख्यमंत्री जल स्वावलंबन 3.0",
+                  "keyPoints": [
+                    "यह अभियान **जयपुर** से प्रारंभ किया गया।",
+                    "• इसमें राज्य के **50 जिलों** के जल स्रोतों का जीर्णोद्धार होगा।"
+                  ]
+                },
+                {
+                  "title": "अधूरा",
+                  "question": "छोटा?",
+                  "answer": "",
+                  "keyPoints": []
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val parsed = CurrentAffairsAiEngine.parseStructuredQaJson(
+            jsonString = aiJson,
+            date = "2026-12-13",
+            category = CurrentAffairCategory.RAJASTHAN
+        )
+        assertEquals(1, parsed.size)
+        assertEquals("1. राजस्थान जल संरक्षण अभियान 2026", parsed[0].title)
+        assertEquals("मुख्यमंत्री जल स्वावलंबन 3.0", parsed[0].answer)
+        assertTrue(parsed[0].detail.contains("• यह अभियान **जयपुर** से प्रारंभ किया गया।"))
+        assertTrue(parsed[0].detail.contains("• इसमें राज्य के **50 जिलों**"))
+        assertFalse(parsed[0].detail.contains("• •"))
     }
 }

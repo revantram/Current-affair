@@ -61,6 +61,7 @@ fun HomeScreen(
     pinnedItemsState: DataUiState<List<PinnedItem>>,
     isSyncing: Boolean,
     syncProgressLabel: String?,
+    syncErrorMessage: String?,
     interactiveImportHint: String?,
     staleSnapshotLatestDate: String?,
     isUpdateAvailable: Boolean,
@@ -68,6 +69,7 @@ fun HomeScreen(
     updateDownloadState: UpdateDownloadState,
     onSelectCategory: (CurrentAffairCategory) -> Unit,
     onSyncGeminiChat: () -> Unit,
+    onDismissSyncError: () -> Unit,
     onOpenLiveGeminiBrowser: () -> Unit,
     onOpenPasteModal: () -> Unit,
     onCancelSync: () -> Unit,
@@ -138,7 +140,7 @@ fun HomeScreen(
                         border = BorderStroke(1.dp, palette.accentPrimary.copy(alpha = 0.34f))
                     ) {
                         Text(
-                            text = "रोज़ 7:00 PM • Gemini सिंक",
+                            text = "रोज़ 7:00 PM • ऑटो Gemini AI",
                             style = MaterialTheme.typography.labelSmall,
                             color = palette.accentPrimary,
                             fontWeight = FontWeight.Bold,
@@ -350,6 +352,85 @@ fun HomeScreen(
                 }
             }
 
+            // Transparent AI / Network Sync Error Card with 1-tap retry
+            if (!isSyncing && !syncErrorMessage.isNullOrBlank()) {
+                item(key = "sync_error_card") {
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("sync_error_card"),
+                        shape = RoundedCornerShape(18.dp),
+                        color = palette.surfaceCard,
+                        border = BorderStroke(1.2.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.55f))
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = "ऑटो सिंक सूचना",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.error,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Surface(
+                                    onClick = onDismissSyncError,
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = palette.surfaceElevated,
+                                    border = BorderStroke(1.dp, palette.borderSubtle),
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .testTag("dismiss_sync_error_button")
+                                ) {
+                                    Box(
+                                        modifier = Modifier.fillMaxSize(),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Close,
+                                            contentDescription = "बंद करें",
+                                            tint = palette.textPrimary,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+                            }
+                            Text(
+                                text = syncErrorMessage,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = palette.textPrimary
+                            )
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                GlassChipButton(
+                                    label = "पुनः प्रयास करें",
+                                    icon = AppIcons.Sync,
+                                    highlighted = true,
+                                    accentOverride = palette.accentPrimary,
+                                    testTag = "retry_auto_sync_button",
+                                    onClick = onSyncGeminiChat
+                                )
+                                GlassChipButton(
+                                    label = "नोट्स पेस्ट करें",
+                                    icon = AppIcons.ContentCopy,
+                                    highlighted = false,
+                                    onClick = onOpenPasteModal
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
             // Helpful interactive import card if background sync hit a Google consent/login wall
             if (!isSyncing && !interactiveImportHint.isNullOrBlank()) {
                 item(key = "interactive_import_card") {
@@ -470,31 +551,21 @@ fun HomeScreen(
                                         selectedDate > staleSnapshotLatestDate
                                     Text(
                                         text = if (isStaleSnapshotForSelected) {
-                                            "जुड़ा हुआ Gemini शेयर लिंक केवल $staleSnapshotLatestDate तक का स्नैपशॉट है (Google पुराने शेयर लिंक में आज के नए प्रश्न अपने-आप नहीं जोड़ता)।"
+                                            "जुड़ा हुआ पुराना Gemini शेयर लिंक केवल $staleSnapshotLatestDate तक का था। अब नीचे 'अभी ऑटो-सिंक करें' दबाएं या रोज़ शाम 7:00 बजे यह ऐप अपने-आप आज की क्लास से प्रश्न तैयार कर देगा।"
                                         } else {
-                                            "रोज़ शाम 7:00 बजे जुड़े हुए Google Gemini शेयर चैट से राजस्थान और राष्ट्रीय करंट अफेयर के प्रश्न-उत्तर अपने आप यहाँ आ जाते हैं।"
+                                            "रोज़ शाम 7:00 बजे यह ऐप अपने-आप Utkarsh के दोनों आधिकारिक चैनलों से आज की क्लास खोजकर Gemini AI द्वारा राजस्थान और राष्ट्रीय करंट अफेयर के प्रश्न-उत्तर यहाँ तैयार कर देता है।"
                                         },
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = if (isStaleSnapshotForSelected) palette.accentRajasthan else palette.textSecondary,
-                                        fontWeight = if (isStaleSnapshotForSelected) FontWeight.SemiBold else FontWeight.Normal,
+                                        color = palette.textSecondary,
                                         textAlign = TextAlign.Center
                                     )
-                                    if (isStaleSnapshotForSelected) {
-                                        Spacer(modifier = Modifier.height(4.dp))
-                                        Text(
-                                            text = "तुरंत लाने के लिए: Gemini ऐप में Share → 'करंट अफेयर' चुनें, या नया शेयर लिंक / प्रश्न-उत्तर नीचे पेस्ट करें।",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = palette.textSecondary,
-                                            textAlign = TextAlign.Center
-                                        )
-                                    }
 
                                     if (latestSyncedForCategory != null) {
                                         Spacer(modifier = Modifier.height(12.dp))
                                         GlassChipButton(
                                             label = "नवीनतम सेव तारीख देखें: ${latestSyncedForCategory.date}",
                                             icon = AppIcons.CalendarMonth,
-                                            highlighted = !isStaleSnapshotForSelected,
+                                            highlighted = false,
                                             testTag = "jump_latest_synced_date_button",
                                             onClick = { onJumpToSyncedDate(latestSyncedForCategory.date) }
                                         )
@@ -507,26 +578,20 @@ fun HomeScreen(
                                         verticalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
                                         GlassChipButton(
-                                            label = "नया लिंक / टेक्स्ट पेस्ट करें",
-                                            icon = AppIcons.ContentCopy,
-                                            highlighted = isStaleSnapshotForSelected,
+                                            label = if (isSyncing) "ऑटो-सिंक हो रहा..." else "अभी ऑटो-सिंक करें",
+                                            icon = AppIcons.AutoAwesome,
+                                            highlighted = true,
                                             accentOverride = palette.accentPrimary,
-                                            testTag = "open_paste_gemini_button",
-                                            onClick = onOpenPasteModal
-                                        )
-                                        GlassChipButton(
-                                            label = if (isSyncing) "सिंक हो रहा..." else "अभी सिंक करें",
-                                            icon = AppIcons.Sync,
-                                            highlighted = !isStaleSnapshotForSelected,
-                                            accentOverride = palette.accentNational,
                                             testTag = "manual_sync_gemini_button",
                                             onClick = onSyncGeminiChat
                                         )
                                         GlassChipButton(
-                                            label = "चैट खोलकर लाएं",
-                                            icon = AppIcons.AutoAwesome,
+                                            label = "नोट्स पेस्ट करें",
+                                            icon = AppIcons.ContentCopy,
                                             highlighted = false,
-                                            onClick = onOpenLiveGeminiBrowser
+                                            accentOverride = palette.accentNational,
+                                            testTag = "open_paste_gemini_button",
+                                            onClick = onOpenPasteModal
                                         )
                                     }
                                 }
