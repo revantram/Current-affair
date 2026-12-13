@@ -192,12 +192,23 @@ private fun CurrentAffairShell(
                         onOpenUpdateModal = viewModel::openUpdateModal,
                         onStartDirectUpdateDownload = {
                             viewModel.startInAppUpdateDownload { uri ->
-                                openDownloadedApkOrDownloads(context, uri, availableUpdateConfig.downloadUrl)
+                                val readyName = (viewModel.updateDownloadState.value as? UpdateDownloadState.ReadyToInstall)?.fileName
+                                openDownloadedUpdateLocation(
+                                    context = context,
+                                    fileName = readyName,
+                                    fallbackUrl = availableUpdateConfig.downloadUrl,
+                                    onFeedback = viewModel::showToast
+                                )
                             }
                         },
                         onOpenDownloadedUpdate = {
-                            val readyUri = (updateDownloadState as? UpdateDownloadState.ReadyToInstall)?.fileUri
-                            openDownloadedApkOrDownloads(context, readyUri, availableUpdateConfig.downloadUrl)
+                            val readyName = (updateDownloadState as? UpdateDownloadState.ReadyToInstall)?.fileName
+                            openDownloadedUpdateLocation(
+                                context = context,
+                                fileName = readyName,
+                                fallbackUrl = availableUpdateConfig.downloadUrl,
+                                onFeedback = viewModel::showToast
+                            )
                         },
                         onSelectDate = viewModel::selectDateAndFocusMonth,
                         onJumpToSyncedDate = viewModel::selectDateAndFocusMonth,
@@ -357,13 +368,32 @@ private fun CurrentAffairShell(
                     versionConfig = availableUpdateConfig,
                     downloadState = updateDownloadState,
                     onDownloadClick = {
-                        viewModel.startInAppUpdateDownload { uri ->
-                            openDownloadedApkOrDownloads(context, uri, availableUpdateConfig.downloadUrl)
+                        viewModel.startInAppUpdateDownload { _ ->
+                            val readyName = (viewModel.updateDownloadState.value as? UpdateDownloadState.ReadyToInstall)?.fileName
+                            openDownloadedUpdateLocation(
+                                context = context,
+                                fileName = readyName,
+                                fallbackUrl = availableUpdateConfig.downloadUrl,
+                                onFeedback = viewModel::showToast
+                            )
                         }
                     },
                     onOpenDownloadedClick = {
-                        val readyUri = (updateDownloadState as? UpdateDownloadState.ReadyToInstall)?.fileUri
-                        openDownloadedApkOrDownloads(context, readyUri, availableUpdateConfig.downloadUrl)
+                        val readyName = (updateDownloadState as? UpdateDownloadState.ReadyToInstall)?.fileName
+                        openDownloadedUpdateLocation(
+                            context = context,
+                            fileName = readyName,
+                            fallbackUrl = availableUpdateConfig.downloadUrl,
+                            onFeedback = viewModel::showToast
+                        )
+                    },
+                    onOpenInBrowserClick = {
+                        val url = availableUpdateConfig.downloadUrl.trim()
+                        if (url.isNotBlank()) {
+                            openExternalUrl(context, url)
+                        } else {
+                            viewModel.showToast("डाउनलोड लिंक उपलब्ध नहीं है")
+                        }
                     },
                     onLaterClick = {
                         viewModel.closeUpdateModal()
@@ -375,20 +405,47 @@ private fun CurrentAffairShell(
     }
 }
 
-private fun openDownloadedApkOrDownloads(context: Context, downloadedUri: Uri?, fallbackUrl: String) {
-    if (downloadedUri != null) {
-        val viewApkIntent = Intent(Intent.ACTION_VIEW).apply {
-            setDataAndType(downloadedUri, "application/vnd.android.package-archive")
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
-        if (runCatching { context.startActivity(viewApkIntent) }.isSuccess) return
-    }
+/**
+ * Hands off the completed APK update to the system Downloads / Files screen (or browser fallback)
+ * without using the restricted REQUEST_INSTALL_PACKAGES permission, so tapping the downloaded APK
+ * in Downloads launches Android's Package Installer cleanly on every Android version.
+ */
+private fun openDownloadedUpdateLocation(
+    context: Context,
+    fileName: String?,
+    fallbackUrl: String,
+    onFeedback: (String) -> Unit
+) {
+    val label = fileName?.takeIf { it.isNotBlank() } ?: "करंट अफेयर APK"
+
+    // 1. Open system Downloads screen where the freshly downloaded APK appears at the very top
     val downloadsIntent = Intent(DownloadManager.ACTION_VIEW_DOWNLOADS).apply {
         addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     }
-    if (runCatching { context.startActivity(downloadsIntent) }.isSuccess) return
+    if (runCatching { context.startActivity(downloadsIntent) }.isSuccess) {
+        onFeedback("डाउनलोड्स खुला — ऊपर वाली $label फ़ाइल पर टैप कर Update दबाएं")
+        return
+    }
+
+    // 2. Fallback: Open Downloads folder directly in system Files / DocumentsUI
+    val docsDownloadIntent = Intent(Intent.ACTION_VIEW).apply {
+        setDataAndType(
+            Uri.parse("content://com.android.externalstorage.documents/document/primary:Download"),
+            "vnd.android.document/directory"
+        )
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+    if (runCatching { context.startActivity(docsDownloadIntent) }.isSuccess) {
+        onFeedback("Download फ़ोल्डर खुला — $label पर टैप कर Update दबाएं")
+        return
+    }
+
+    // 3. Universal fallback: Open the direct release APK URL in the system browser (Chrome)
     if (fallbackUrl.isNotBlank()) {
         openExternalUrl(context, fallbackUrl)
+        onFeedback("ब्राउज़र में अपडेट खोला गया है")
+    } else {
+        onFeedback("फ़ोन के Files/Downloads फ़ोल्डर में $label खोलकर अपडेट करें")
     }
 }
 

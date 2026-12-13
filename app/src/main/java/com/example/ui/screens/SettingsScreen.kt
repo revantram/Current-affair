@@ -356,7 +356,7 @@ fun SettingsScreen(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "वर्तमान वर्ज़न: v${versionConfig.currentVersion} (${versionConfig.releaseTag})",
+                                text = "वर्तमान वर्ज़न: v${versionConfig.currentVersion}",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = palette.textPrimary,
                                 fontWeight = FontWeight.SemiBold

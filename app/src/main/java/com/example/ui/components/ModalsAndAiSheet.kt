@@ -12,12 +12,14 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -433,6 +435,7 @@ fun CleanUpdateDialog(
     downloadState: UpdateDownloadState,
     onDownloadClick: () -> Unit,
     onOpenDownloadedClick: () -> Unit,
+    onOpenInBrowserClick: () -> Unit,
     onLaterClick: () -> Unit
 ) {
     val palette = LocalAppPalette.current
@@ -554,8 +557,9 @@ fun CleanUpdateDialog(
                             onClick = onOpenDownloadedClick,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(48.dp)
+                                .heightIn(min = 50.dp)
                                 .testTag("update_install_button"),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
                             shape = RoundedCornerShape(14.dp),
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = palette.answerGreen,
@@ -569,11 +573,19 @@ fun CleanUpdateDialog(
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
-                                text = "डाउनलोड पूरा ✓ — इंस्टॉल करने के लिए खोलें",
+                                text = "डाउनलोड्स खोलें व इंस्टॉल करें ✓",
                                 style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.Bold
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = "फ़ाइल सेव हो गई (${downloadState.fileName}) — ऊपर बटन दबाकर डाउनलोड्स में फ़ाइल पर टैप करें और 'Update' चुनें।",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = palette.textSecondary
+                        )
                     }
 
                     is UpdateDownloadState.Failed -> {
@@ -587,8 +599,9 @@ fun CleanUpdateDialog(
                             onClick = onDownloadClick,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(48.dp)
+                                .heightIn(min = 50.dp)
                                 .testTag("update_download_button"),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
                             shape = RoundedCornerShape(14.dp),
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = palette.accentPrimary,
@@ -614,8 +627,9 @@ fun CleanUpdateDialog(
                             onClick = onDownloadClick,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(48.dp)
+                                .heightIn(min = 50.dp)
                                 .testTag("update_download_button"),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
                             shape = RoundedCornerShape(14.dp),
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = palette.accentPrimary,
@@ -631,19 +645,39 @@ fun CleanUpdateDialog(
                             Text(
                                 text = "1-क्लिक डाउनलोड व अपडेट करें",
                                 style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.Bold
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
                 }
 
-                Spacer(modifier = Modifier.height(6.dp))
+                if (versionConfig.downloadUrl.isNotBlank() && downloadState !is UpdateDownloadState.Downloading) {
+                    Spacer(modifier = Modifier.height(4.dp))
+                    TextButton(
+                        onClick = onOpenInBrowserClick,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 44.dp)
+                            .testTag("update_open_browser_button")
+                    ) {
+                        Text(
+                            text = "या ब्राउज़र (Chrome) से डाउनलोड करें",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = palette.accentPrimary,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(2.dp))
 
                 TextButton(
                     onClick = onLaterClick,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(44.dp)
+                        .heightIn(min = 44.dp)
                         .testTag("update_later_button")
                 ) {
                     Text(
