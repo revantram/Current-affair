@@ -58,7 +58,7 @@ private suspend fun fetchAppCheckTokenOnce(forceRefresh: Boolean): Result<String
     val appCheck = runCatching { FirebaseAppCheck.getInstance() }.getOrElse {
         return Result.failure(it)
     }
-    val result = withTimeoutOrNull(12_000L) {
+    val result = withTimeoutOrNull(6_500L) {
         suspendCancellableCoroutine<Result<String>> { cont ->
             appCheck.getAppCheckToken(forceRefresh)
                 .addOnSuccessListener { token ->
@@ -84,8 +84,8 @@ private suspend fun fetchAppCheckTokenOnce(forceRefresh: Boolean): Result<String
 /**
  * Warms up Firebase App Check attestation before Firebase AI calls so reCAPTCHA Enterprise
  * finishes client initialization and caches a valid token. Returns null on success, or the
- * exact underlying exception detail if attestation fails (instead of letting Firebase.ai mask
- * it behind the generic dummy-token error).
+ * exact underlying exception detail immediately if attestation fails (never triggering Firebase's
+ * RetryManager "Too many attempts." backoff that masks the real HTTP/reCAPTCHA cause).
  */
 suspend fun warmUpAppCheckToken(forceRefresh: Boolean = false): String? {
     val first = fetchAppCheckTokenOnce(forceRefresh)
@@ -94,16 +94,23 @@ suspend fun warmUpAppCheckToken(forceRefresh: Boolean = false): String? {
         return null
     }
     val firstErr = first.exceptionOrNull()
-    Log.w(APP_CHECK_TAG, "App Check token attempt 1 failed (force=$forceRefresh): ${firstErr?.message}", firstErr)
+    val firstMsg = firstErr?.message.orEmpty()
+    Log.w(APP_CHECK_TAG, "App Check token attempt 1 failed (force=$forceRefresh): $firstMsg", firstErr)
 
-    // Retry once after a short delay to recover from cold-start reCAPTCHA client init races.
-    delay(1_200L)
-    val second = fetchAppCheckTokenOnce(forceRefresh = true)
-    if (second.isSuccess) {
-        lastAppCheckFailureCause = null
-        return null
+    // Retry ONLY if the first call timed out locally during cold start; HTTP/reCAPTCHA rejections
+    // trigger Firebase RetryManager's exponential backoff and mask the real cause as "Too many attempts."
+    val finalErr = if ("timed out" in firstMsg.lowercase()) {
+        delay(800L)
+        val second = fetchAppCheckTokenOnce(forceRefresh = false)
+        if (second.isSuccess) {
+            lastAppCheckFailureCause = null
+            return null
+        }
+        second.exceptionOrNull() ?: firstErr
+    } else {
+        firstErr
     }
-    val finalErr = second.exceptionOrNull() ?: firstErr
+
     val causeSummary = buildString {
         if (finalErr != null) {
             append(finalErr.javaClass.simpleName)
@@ -117,7 +124,7 @@ suspend fun warmUpAppCheckToken(forceRefresh: Boolean = false): String? {
         }
     }
     lastAppCheckFailureCause = causeSummary
-    Log.e(APP_CHECK_TAG, "App Check attestation failed after retry: $causeSummary", finalErr)
+    Log.e(APP_CHECK_TAG, "App Check attestation failed: $causeSummary", finalErr)
     return causeSummary
 }
 

@@ -5,6 +5,8 @@ import android.util.Log
 import com.squareup.moshi.Moshi
 import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
@@ -172,10 +174,10 @@ object SyncAndVersionEngine {
 
     private val httpClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
-            .connectTimeout(8, TimeUnit.SECONDS)
-            .readTimeout(10, TimeUnit.SECONDS)
-            .writeTimeout(10, TimeUnit.SECONDS)
-            .callTimeout(12, TimeUnit.SECONDS)
+            .connectTimeout(5, TimeUnit.SECONDS)
+            .readTimeout(7, TimeUnit.SECONDS)
+            .writeTimeout(7, TimeUnit.SECONDS)
+            .callTimeout(9, TimeUnit.SECONDS)
             .followRedirects(true)
             .build()
     }
@@ -1102,43 +1104,43 @@ object SyncAndVersionEngine {
     }
 
     /**
-     * Scans the channel's /streams, /videos, and /search?query=Current+Affairs tabs by splitting on
-     * `"videoRenderer":{` so busy channels (like @utkarshclasses13 with 20+ daily streams) never hide
-     * the morning Current Affairs class behind other courses or upcoming live reminders.
+     * Scans the channel's /streams tab supporting both `videoRenderer` and YouTube's newer
+     * `lockupViewModel` schema so live/completed Utkarsh streams are always extracted fast.
      */
     private fun fetchRecentStreamCandidates(channelHandle: String): List<VideoFeedCandidate> {
         val found = mutableListOf<VideoFeedCandidate>()
         val seenIds = mutableSetOf<String>()
-        val urls = listOf(
-            "https://www.youtube.com/$channelHandle/streams" to 45,
-            "https://www.youtube.com/$channelHandle/search?query=Current+Affairs" to 25,
-            "https://www.youtube.com/$channelHandle/videos" to 30
-        )
-        val vidRegex = Regex("\"videoId\":\"([a-zA-Z0-9_-]{11})\"")
+        val url = "https://www.youtube.com/$channelHandle/streams"
+        val vidRegex = Regex("\"(?:videoId|contentId)\":\"([a-zA-Z0-9_-]{11})\"")
+        val thumbVidRegex = Regex("i\\.ytimg\\.com/vi/([a-zA-Z0-9_-]{11})/")
         val titleRunsRegex = Regex("\"title\":\\{\"runs\":\\[\\{\"text\":\"((?:\\\\.|[^\"\\\\])*)\"")
         val titleSimpleRegex = Regex("\"title\":\\{\"simpleText\":\"((?:\\\\.|[^\"\\\\])*)\"")
+        val titleContentRegex = Regex("\"title\":\\{\"content\":\"((?:\\\\.|[^\"\\\\])*)\"")
 
-        for ((url, perTabLimit) in urls) {
-            try {
-                val req = Request.Builder()
-                    .url(url)
-                    .header("User-Agent", DESKTOP_USER_AGENT)
-                    .header("Accept-Language", "hi-IN,hi;q=0.9,en-US;q=0.8,en;q=0.7")
-                    .header("Cookie", "CONSENT=YES+cb")
-                    .build()
-                val html = httpClient.newCall(req).execute().use { resp ->
-                    if (resp.isSuccessful) resp.body?.string().orEmpty() else ""
-                }
-                if (html.isBlank()) continue
-
-                val chunks = html.split(Regex("\"(?:videoRenderer|gridVideoRenderer|videoWithContextRenderer)\":\\{"))
+        try {
+            val req = Request.Builder()
+                .url(url)
+                .header("User-Agent", DESKTOP_USER_AGENT)
+                .header("Accept-Language", "hi-IN,hi;q=0.9,en-US;q=0.8,en;q=0.7")
+                .header("Cookie", "CONSENT=YES+cb")
+                .build()
+            val html = httpClient.newCall(req).execute().use { resp ->
+                if (resp.isSuccessful) resp.body?.string().orEmpty() else ""
+            }
+            if (html.isNotBlank()) {
+                val chunks = html.split(
+                    Regex("\"(?:videoRenderer|gridVideoRenderer|videoWithContextRenderer|lockupViewModel)\":\\{")
+                )
                 var addedFromTab = 0
                 for (i in 1 until chunks.size) {
-                    val block = chunks[i].take(4500)
-                    val vid = vidRegex.find(block)?.groupValues?.get(1).orEmpty()
+                    val block = chunks[i].take(6500)
+                    val vid = vidRegex.find(block)?.groupValues?.get(1)
+                        ?: thumbVidRegex.find(block)?.groupValues?.get(1)
+                        ?: ""
                     if (vid.isBlank() || vid in seenIds) continue
                     val rawTitle = titleRunsRegex.find(block)?.groupValues?.get(1)
                         ?: titleSimpleRegex.find(block)?.groupValues?.get(1)
+                        ?: titleContentRegex.find(block)?.groupValues?.get(1)
                         ?: ""
                     val title = unescapeJsonString(rawTitle).trim()
                     if (title.isBlank()) continue
@@ -1146,8 +1148,11 @@ object SyncAndVersionEngine {
                     val status = when {
                         "\"upcomingEventData\"" in block ||
                             "\"style\":\"UPCOMING\"" in block ||
-                            "BADGE_STYLE_TYPE_UPCOMING" in block -> "upcoming"
+                            "BADGE_STYLE_TYPE_UPCOMING" in block ||
+                            "THUMBNAIL_OVERLAY_BADGE_STYLE_UPCOMING" in block ||
+                            "जल्द ही लाइव होने वाला है" in block -> "upcoming"
                         "BADGE_STYLE_TYPE_LIVE_NOW" in block ||
+                            "THUMBNAIL_OVERLAY_BADGE_STYLE_LIVE" in block ||
                             "\"iconType\":\"LIVE\"" in block -> "live"
                         else -> "completed"
                     }
@@ -1163,11 +1168,11 @@ object SyncAndVersionEngine {
                         )
                     )
                     addedFromTab++
-                    if (addedFromTab >= perTabLimit) break
+                    if (addedFromTab >= 40) break
                 }
-            } catch (e: Exception) {
-                Log.w(TAG, "Channel tab scan skipped for $url: ${e.message}")
             }
+        } catch (e: Exception) {
+            Log.w(TAG, "Channel tab scan skipped for $url: ${e.message}")
         }
         return found
     }
@@ -1315,7 +1320,7 @@ object SyncAndVersionEngine {
     suspend fun discoverCompletedDailyClasses(
         category: CurrentAffairCategory,
         allowedDates: Set<String>? = null,
-        maxWatchChecks: Int = 14
+        maxWatchChecks: Int = 5
     ): Pair<List<VideoFeedCandidate>, Int> = withContext(Dispatchers.IO) {
         var skipped = 0
         val matched = mutableListOf<VideoFeedCandidate>()
@@ -1323,7 +1328,20 @@ object SyncAndVersionEngine {
         val rawPool = mutableListOf<VideoFeedCandidate>()
 
         val rssUrl = "https://www.youtube.com/feeds/videos.xml?channel_id=${category.channelId}"
-        for (candidate in fetchRssFeedEntries(rssUrl)) {
+        val (rssCandidates, streamCandidates, searchCandidates) = coroutineScope {
+            val rssDeferred = async { fetchRssFeedEntries(rssUrl) }
+            val streamsDeferred = async { fetchRecentStreamCandidates(category.channelHandle) }
+            val searchDeferred = async {
+                if (!allowedDates.isNullOrEmpty()) {
+                    fetchInnertubeSearchCandidates(category, allowedDates)
+                } else {
+                    emptyList()
+                }
+            }
+            Triple(rssDeferred.await(), streamsDeferred.await(), searchDeferred.await())
+        }
+
+        for (candidate in rssCandidates + streamCandidates + searchCandidates) {
             if (candidate.videoId in seenVideoIds) continue
             seenVideoIds.add(candidate.videoId)
             if (!isEligibleDailyClass(candidate, category)) {
@@ -1331,36 +1349,6 @@ object SyncAndVersionEngine {
                 continue
             }
             rawPool.add(candidate)
-        }
-
-        val handlesToScan = buildList {
-            add(category.channelHandle)
-            if (category == CurrentAffairCategory.RAJASTHAN && !category.channelHandle.equals("@RajasthanUtkarsh", ignoreCase = true)) {
-                add("@RajasthanUtkarsh")
-            }
-        }
-        for (handle in handlesToScan) {
-            for (candidate in fetchRecentStreamCandidates(handle)) {
-                if (candidate.videoId in seenVideoIds) continue
-                seenVideoIds.add(candidate.videoId)
-                if (!isEligibleDailyClass(candidate, category)) {
-                    skipped++
-                    continue
-                }
-                rawPool.add(candidate)
-            }
-        }
-
-        if (!allowedDates.isNullOrEmpty()) {
-            for (candidate in fetchInnertubeSearchCandidates(category, allowedDates)) {
-                if (candidate.videoId in seenVideoIds) continue
-                seenVideoIds.add(candidate.videoId)
-                if (!isEligibleDailyClass(candidate, category)) {
-                    skipped++
-                    continue
-                }
-                rawPool.add(candidate)
-            }
         }
 
         val prioritized = if (!allowedDates.isNullOrEmpty()) {
@@ -1425,6 +1413,9 @@ object SyncAndVersionEngine {
                     liveStatus = "completed"
                 )
             )
+            if (!allowedDates.isNullOrEmpty() && matchedDates.containsAll(allowedDates)) {
+                break
+            }
         }
 
         matched to skipped

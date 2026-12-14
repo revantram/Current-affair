@@ -1,13 +1,13 @@
 {
-  "currentVersion": "2.1.6",
-  "latestVersion": "2.1.6",
-  "releaseTag": "v2.1.6",
+  "currentVersion": "2.1.7",
+  "latestVersion": "2.1.7",
+  "releaseTag": "v2.1.7",
   "githubRepo": "revantram/Current-affair",
-  "releaseTitle": "नया अपडेट v2.1.6 उपलब्ध है",
+  "releaseTitle": "नया अपडेट v2.1.7 उपलब्ध है",
   "changelog": [
-    "Firebase AI Logic व App Check (reCAPTCHA Enterprise) को बैकएंड पर पुनः रजिस्टर किया गया ताकि 'Firebase App Check token is invalid' एरर ठीक हो सके",
-    "Gemini AI कॉल से पहले App Check टोकन को ऑटो-रिफ्रेश और वार्म-अप करने का सिस्टम जोड़ा गया",
-    "सुबह 8:00 AM (राष्ट्रीय/अंतर्राष्ट्रीय) और शाम 7:00 PM (राजस्थान) का सटीक ऑटो-सिंक शेड्यूल जारी है"
+    "YouTube क्लास खोज को 10x तेज़ किया गया (पैरेलल RSS + /streams lockupViewModel + Innertube सर्च)",
+    "नया लाइव Gemini शेयर चैट (gqng4O7Qce8k) जोड़ा गया ताकि App Check ब्लॉक पर भी सेकंडों में प्रश्न-उत्तर तैयार हों",
+    "रविवार रिवीजन व दैनिक करंट अफेयर्स का वर्गीकरण और सुबह 8:00 AM / शाम 7:00 PM ऑटो-सिंक ठीक किया गया"
   ],
   "downloadUrl": ""
 }

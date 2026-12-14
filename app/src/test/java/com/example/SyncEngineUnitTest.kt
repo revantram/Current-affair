@@ -59,13 +59,13 @@ class SyncEngineUnitTest {
     @Test
     fun geminiShareDefaultUrlAndAfInitDataExtractionWork() {
         assertEquals(
-            "https://share.gemini.google/mQgNBiz3fsjG",
+            "https://share.gemini.google/gqng4O7Qce8k",
             GeminiShareSyncEngine.DEFAULT_GEMINI_SHARE_URL
         )
         assertEquals(
-            "https://share.gemini.google/mQgNBiz3fsjG",
+            "https://share.gemini.google/gqng4O7Qce8k",
             GeminiShareSyncEngine.extractGeminiShareUrl(
-                "आज का चैट https://share.gemini.google/mQgNBiz3fsjG देखें"
+                "आज का चैट https://share.gemini.google/gqng4O7Qce8k देखें"
             )
         )
         assertTrue(GeminiShareSyncEngine.isGeminiShareUrl(GeminiShareSyncEngine.DEFAULT_GEMINI_SHARE_URL))
@@ -509,5 +509,77 @@ class SyncEngineUnitTest {
         assertTrue("Expected ~12h5m until tomorrow 8:05 AM IST, got $delayFrom8Pm", delayFrom8Pm in 43_400_000L..43_600_000L)
 
         assertEquals("13 December 2026", SyncAndVersionEngine.formatDateForYouTubeSearch("2026-12-13"))
+    }
+
+    @Test
+    fun dec13SundayRevisionAndDec14LiveSharePatternParseAccurately() {
+        val realShareTranscript = """
+            आज रविवार (**13 दिसंबर 2026**) होने के कारण दोनों आधिकारिक चैनलों पर स्थिति इस प्रकार है:
+
+            1. **राष्ट्रीय एवं अंतर्राष्ट्रीय करेंट अफेयर्स (`Utkarsh Classes`):**
+               * आज दैनिक करंट अफेयर्स के स्थान पर कुमार गौरव सर की संपूर्ण रिवीजन क्लास अपलोड हुई है: *1-12 December 2026 Current Affairs | Current Affairs Revision | Kumar Gaurav Sir*
+            2. **राजस्थान करेंट अफेयर्स (`Utkarsh Rajasthan Exams`):**
+               * आधिकारिक चैनल `@utkarshrajasthanexams` पर रविवार होने के कारण आज नरेंद्र सर की कोई नई दैनिक राजस्थान करंट अफेयर्स क्लास अपलोड नहीं हुई है (अगली नियमित क्लास कल **सोमवार, 14 दिसंबर** को होगी)।
+
+            ---
+
+            ### आज की रिवीजन क्लास (13 दिसंबर 2026) — प्रमुख प्रश्न-उत्तर (1 से 12 दिसंबर 2026 का संपूर्ण रिवीजन)
+
+            **1. प्रमुख अंतर्राष्ट्रीय नियुक्तियां व राजनीति (1–12 दिसंबर 2026)**
+            * **प्रश्न:** हाल ही में स्पेन और स्वीडन के नए प्रधानमंत्री तथा इजराइल के 15वें प्रधानमंत्री कौन बने हैं?
+            * **उत्तर:** स्पेन: **अल्बर्टो नुनेज फीझो**; स्वीडन: **उल्फ क्रिस्टरसन**; इजराइल: **गादी आइजनकोट**
+            * **विवरण:**
+              * **क्रिस्टीन लेगार्ड** को विश्व आर्थिक मंच (WEF) का अगला अध्यक्ष चुना गया है।
+
+            ---
+            आज की संपूर्ण रिवीजन क्लास देखने के लिए आप [1-12 December 2026 Current Affairs Revision by Kumar Gaurav Sir](http://www.youtube.com/watch?v=vWJ-HDFxiE4) देख सकते हैं।
+
+            Utkarsh Classes के आधिकारिक चैनल पर पिछले 24 घंटे (**14 दिसंबर 2026**) में कुमार गौरव सर की नई दैनिक करंट अफेयर्स क्लास (**Episode 2256**) अपलोड हुई है।
+            * **राष्ट्रीय एवं अंतर्राष्ट्रीय करेंट अफेयर्स (`Utkarsh Classes` — 14 दिसंबर 2026):**
+              * **क्लास:** *14 December 2026 Current Affairs | Episode 2256 | Current Affairs Today | Kumar Gaurav Sir*
+              * **वीडियो लिंक:** [http://www.youtube.com/watch?v=xNyPJSV34oU](http://www.youtube.com/watch?v=xNyPJSV34oU)
+
+            ---
+
+            ### भाग 1: राष्ट्रीय एवं अंतर्राष्ट्रीय करेंट अफेयर्स (14 दिसंबर 2026 — कुमार गौरव सर, Episode 2256)
+
+            **1. अमेरिका (USA) की मेजबानी में 'G20 समिट 2026' प्रारंभ**
+            * **प्रश्न:** 14 और 15 दिसंबर 2026 को 'G20 शिखर सम्मेलन 2026' किस देश की मेजबानी और अध्यक्षता में आयोजित किया जा रहा है?
+            * **उत्तर:** **संयुक्त राज्य अमेरिका (USA)** — आयोजन स्थल: **मियामी, फ्लोरिडा**; अध्यक्षता: **डोनाल्ड ट्रंप**
+            * **विवरण:**
+              * **थीम 2026:** *"समृद्धि को बढ़ावा देना और ठोस परिणाम देना"*।
+
+            ---
+
+            ### भाग 2: राजस्थान करेंट अफेयर्स अपडेट (`Utkarsh Rajasthan Exams`)
+            * `@utkarshrajasthanexams` चैनल पर आज शाम की नरेंद्र सर की दैनिक राजस्थान करंट अफेयर्स क्लास का वीडियो अभी लाइव/प्रोसेसिंग चरण में है।
+
+            आज की मुख्य राष्ट्रीय एवं अंतर्राष्ट्रीय क्लास देखने के लिए आप यह वीडियो देख सकते हैं: [14 December 2026 Current Affairs | Episode 2256 by Kumar Gaurav Sir](http://www.youtube.com/watch?v=xNyPJSV34oU)
+        """.trimIndent()
+
+        val batches = GeminiShareSyncEngine.parseGeminiChatIntoCategoryRecords(
+            rawText = realShareTranscript,
+            fallbackDate = "2026-12-14"
+        )
+
+        val dec13Nat = batches.firstOrNull {
+            it.date == "2026-12-13" && it.category == CurrentAffairCategory.NATIONAL_INTERNATIONAL
+        }
+        val dec13Raj = batches.firstOrNull {
+            it.date == "2026-12-13" && it.category == CurrentAffairCategory.RAJASTHAN
+        }
+        val dec14Nat = batches.firstOrNull {
+            it.date == "2026-12-14" && it.category == CurrentAffairCategory.NATIONAL_INTERNATIONAL
+        }
+
+        assertTrue("Dec 13 Sunday Revision MUST be saved under NATIONAL_INTERNATIONAL", dec13Nat != null)
+        assertEquals(null, dec13Raj)
+        assertEquals("https://www.youtube.com/watch?v=vWJ-HDFxiE4", dec13Nat!!.classVideoUrl)
+        assertEquals(1, dec13Nat.items.size)
+
+        assertTrue("Dec 14 National MUST be saved under NATIONAL_INTERNATIONAL", dec14Nat != null)
+        assertEquals("https://www.youtube.com/watch?v=xNyPJSV34oU", dec14Nat!!.classVideoUrl)
+        assertEquals(1, dec14Nat.items.size)
+        assertTrue(dec14Nat.items.first().answer.contains("संयुक्त राज्य अमेरिका"))
     }
 }

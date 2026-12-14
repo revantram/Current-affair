@@ -57,8 +57,10 @@ class DailyGeminiSyncJobService : JobService() {
                 ).filter { SyncAndVersionEngine.isCategoryEligibleToSyncNow(it, today) }
 
                 val missingEligible = eligibleCategories.filter { it !in existingToday }
+                var hitAppCheckError = false
 
                 for (category in missingEligible) {
+                    if (hitAppCheckError) break
                     val result = CurrentAffairsAiEngine.syncDailyClassAutomatically(
                         targetDate = today,
                         category = category
@@ -90,7 +92,50 @@ class DailyGeminiSyncJobService : JobService() {
                             Log.i(SYNC_JOB_TAG, "Background sync: ${result.messageHi}")
                         }
                         is AutoSyncCategoryResult.Failure -> {
+                            if (result.isAppCheckError) hitAppCheckError = true
                             Log.w(SYNC_JOB_TAG, "Background AI sync failed: ${result.errorMessageHi}")
+                        }
+                    }
+                }
+
+                if (eligibleCategories.any { it !in existingToday }) {
+                    val shareUrl = LocalPreferencesStore(applicationContext).geminiShareUrl.first()
+                    if (GeminiShareSyncEngine.isGeminiShareUrl(shareUrl)) {
+                        val shareRes = GeminiShareSyncEngine.fetchFromGeminiShareUrl(
+                            context = applicationContext,
+                            shareUrl = shareUrl,
+                            timeoutMs = 10_000L,
+                            allowWebViewFallback = false
+                        )
+                        if (shareRes is GeminiFetchResult.Success) {
+                            val batches = GeminiShareSyncEngine.parseGeminiChatIntoCategoryRecords(
+                                rawText = shareRes.rawText,
+                                fallbackDate = today
+                            )
+                            for (batch in batches) {
+                                val saveRes = repo.saveDailyRecord(
+                                    date = batch.date,
+                                    category = batch.category,
+                                    videoId = SyncAndVersionEngine.extractYouTubeVideoId(batch.classVideoUrl)
+                                        .ifBlank { "gemini_share_${batch.date}_${batch.category.wireValue}" },
+                                    videoUrl = batch.classVideoUrl,
+                                    items = batch.items
+                                )
+                                if (saveRes.isSuccess) {
+                                    if (batch.date == today) {
+                                        existingToday.add(batch.category)
+                                    }
+                                    repo.addCopyHistory(
+                                        date = batch.date,
+                                        category = batch.category,
+                                        fullText = SyncAndVersionEngine.formatFullExport(
+                                            batch.date,
+                                            batch.classVideoUrl,
+                                            batch.items
+                                        )
+                                    )
+                                }
+                            }
                         }
                     }
                 }

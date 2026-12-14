@@ -57,8 +57,12 @@ sealed interface GeminiFetchResult {
  */
 object GeminiShareSyncEngine {
 
-    const val DEFAULT_GEMINI_SHARE_URL = "https://share.gemini.google/mQgNBiz3fsjG"
-    const val LEGACY_GEMINI_SHARE_URL = "https://share.gemini.google/ssF5SxSPJXSj"
+    const val DEFAULT_GEMINI_SHARE_URL = "https://share.gemini.google/gqng4O7Qce8k"
+    const val LEGACY_GEMINI_SHARE_URL = "https://share.gemini.google/mQgNBiz3fsjG"
+    val LEGACY_GEMINI_SHARE_URLS = setOf(
+        "https://share.gemini.google/mQgNBiz3fsjG",
+        "https://share.gemini.google/ssF5SxSPJXSj"
+    )
 
     private const val MOBILE_CHROME_UA =
         "Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
@@ -216,9 +220,9 @@ object GeminiShareSyncEngine {
         OkHttpClient.Builder()
             .followRedirects(true)
             .followSslRedirects(true)
-            .connectTimeout(10, TimeUnit.SECONDS)
-            .readTimeout(14, TimeUnit.SECONDS)
-            .callTimeout(18, TimeUnit.SECONDS)
+            .connectTimeout(6, TimeUnit.SECONDS)
+            .readTimeout(9, TimeUnit.SECONDS)
+            .callTimeout(12, TimeUnit.SECONDS)
             .build()
     }
 
@@ -540,11 +544,16 @@ object GeminiShareSyncEngine {
             val allTurns = extractAssistantTurnsFromBatchExecute(rpcBody)
             if (allTurns.isEmpty()) return@use ""
 
-            // Keep ALL meaningful turns regardless of whether Google orders turns oldest-first
-            // or newest-first; date window filtering (last 5 days) happens cleanly during parsing.
+            // Keep recent turns (plus head turns in case an order varies) so multi-month chats
+            // with hundreds of turns parse in milliseconds instead of scanning megabytes of old days.
             val qaTurns = allTurns.filter { hasMeaningfulCurrentAffairsText(it) }
+            val boundedTurns = if (qaTurns.size > 16) {
+                (qaTurns.take(3) + qaTurns.takeLast(13)).distinct()
+            } else {
+                qaTurns
+            }
 
-            if (qaTurns.isEmpty()) "" else qaTurns.joinToString("\n\n")
+            if (boundedTurns.isEmpty()) "" else boundedTurns.joinToString("\n\n")
         }
     }
 
@@ -895,9 +904,20 @@ object GeminiShareSyncEngine {
 
             val plainLine = line.replace("**", "").trim()
             if (isPromptEchoLine(plainLine)) continue
+            if (isNoClassStatusLine(plainLine)) {
+                // Do not let a "no Rajasthan class today / upcoming tomorrow" notice shift dates
+                // or keep Rajasthan sticky for subsequent National Revision Q&As.
+                if (currentCategory == CurrentAffairCategory.RAJASTHAN) {
+                    currentCategory = null
+                }
+                continue
+            }
 
-            // Update date from turn-intro / section / class-metadata lines
-            if (plainLine.length <= 240) {
+            // Update date from turn-intro / section / class-metadata lines (never from embedded link sentences)
+            if (plainLine.length <= 240 &&
+                !plainLine.contains("http://", ignoreCase = true) &&
+                !plainLine.contains("https://", ignoreCase = true)
+            ) {
                 val headingDate = SyncAndVersionEngine.extractDateFromTitle(plainLine, fallbackYear)
                 if (headingDate != null && isLikelyHeaderLine(plainLine)) {
                     currentDate = headingDate
@@ -933,12 +953,19 @@ object GeminiShareSyncEngine {
             // Capture any class video link (YouTube or explicit class link) under the active (date, category)
             val classLink = extractClassLinkFromLine(line)
             if (classLink != null) {
-                val lineDate = SyncAndVersionEngine.extractDateFromTitle(plainLine, fallbackYear) ?: currentDate
+                val plainLower = plainLine.lowercase()
+                val parsedLineDate = SyncAndVersionEngine.extractDateFromTitle(plainLine, fallbackYear)
+                val isRangeRevisionLabel = ("रिवीजन" in plainLower || "revision" in plainLower || "साप्ताहिक" in plainLower) &&
+                    parsedLineDate != null && parsedLineDate < currentDate
+                val lineDate = if (parsedLineDate != null && !isRangeRevisionLabel) parsedLineDate else currentDate
+                val hasRajLinkHint = RAJASTHAN_SECTION_REGEX.containsMatchIn(plainLine) ||
+                    "नरेंद्र सर" in plainLower || "narendra sir" in plainLower || "rajasthan" in plainLower
+                val hasNatLinkHint = NATIONAL_SECTION_REGEX.containsMatchIn(plainLine) ||
+                    "kumar gaurav" in plainLower || "कुमार गौरव" in plainLower ||
+                    "फूल पत्ती" in plainLower || "current affairs revision" in plainLower
                 val inlineCat = when {
-                    RAJASTHAN_SECTION_REGEX.containsMatchIn(plainLine) && !NATIONAL_SECTION_REGEX.containsMatchIn(plainLine) ->
-                        CurrentAffairCategory.RAJASTHAN
-                    NATIONAL_SECTION_REGEX.containsMatchIn(plainLine) && !RAJASTHAN_SECTION_REGEX.containsMatchIn(plainLine) ->
-                        CurrentAffairCategory.NATIONAL_INTERNATIONAL
+                    hasRajLinkHint && !hasNatLinkHint -> CurrentAffairCategory.RAJASTHAN
+                    hasNatLinkHint && !hasRajLinkHint -> CurrentAffairCategory.NATIONAL_INTERNATIONAL
                     else -> currentCategory
                 }
                 if (inlineCat != null) {
@@ -965,7 +992,15 @@ object GeminiShareSyncEngine {
             } else {
                 for (item in items) {
                     val guessed = classifySingleItem(item)
-                    combinedByDateAndCat.getOrPut(date to guessed) { mutableListOf() }.add(item)
+                    val safeGuessed = if (
+                        guessed == CurrentAffairCategory.RAJASTHAN &&
+                        !SyncAndVersionEngine.isCategoryScheduledOnDate(CurrentAffairCategory.RAJASTHAN, date)
+                    ) {
+                        CurrentAffairCategory.NATIONAL_INTERNATIONAL
+                    } else {
+                        guessed
+                    }
+                    combinedByDateAndCat.getOrPut(date to safeGuessed) { mutableListOf() }.add(item)
                 }
             }
         }
@@ -1023,13 +1058,29 @@ object GeminiShareSyncEngine {
             lower.startsWith("आपने कहा")) && !line.startsWith("प्रश्न")
     }
 
+    private fun isNoClassStatusLine(plainLine: String): Boolean {
+        if (plainLine.startsWith("प्रश्न") || plainLine.startsWith("उत्तर") || plainLine.startsWith("विवरण")) {
+            return false
+        }
+        val lower = plainLine.lowercase()
+        val hasNotUploaded = ("अपलोड नहीं हुई" in lower) ||
+            ("कोई नई दैनिक" in lower) ||
+            ("क्लास नहीं होती" in lower) ||
+            ("प्रोसेसिंग चरण में है" in lower) ||
+            ("लाइव/प्रोसेसिंग चरण" in lower) ||
+            ("अभी लाइव/प्रोसेसिंग" in lower) ||
+            ("अगली नियमित क्लास" in lower) ||
+            ("क्लास उपलब्ध होगी, उसके प्रश्न-उत्तर" in lower)
+        return hasNotUploaded
+    }
+
     private fun detectSectionHeading(line: String): CurrentAffairCategory? {
         val trimmed = line.trim()
         val isBulletPrefixed = trimmed.startsWith("*") || trimmed.startsWith("-") || trimmed.startsWith("•")
         val clean = trimmed
             .replace(Regex("^[\\p{So}\\p{Sk}#:*•\\-]+\\s*"), "")
             .trim('#', '*', '-', '•', ':', ' ')
-        if (clean.isEmpty() || clean.length > 130) return null
+        if (clean.isEmpty() || clean.length > 160) return null
         if (clean.startsWith("प्रश्न") || clean.startsWith("उत्तर") || clean.startsWith("विवरण") || clean.startsWith("व्याख्या")) return null
         if (clean.endsWith("?") || clean.contains("।")) return null
 
@@ -1046,9 +1097,18 @@ object GeminiShareSyncEngine {
 
         val hasRaj = RAJASTHAN_SECTION_REGEX.containsMatchIn(clean)
         val hasNat = NATIONAL_SECTION_REGEX.containsMatchIn(clean)
+        val lowerClean = clean.lowercase()
+        val isRevisionHeading = !hasRaj && (
+            "रिवीजन क्लास" in lowerClean ||
+                "महारिवीजन" in lowerClean ||
+                ("रिवीजन" in lowerClean && ("प्रमुख प्रश्न" in lowerClean || "भाग" in lowerClean)) ||
+                "kumar gaurav" in lowerClean ||
+                "कुमार गौरव" in lowerClean ||
+                "फूल पत्ती" in lowerClean
+            )
         return when {
             hasRaj && !hasNat -> CurrentAffairCategory.RAJASTHAN
-            hasNat && !hasRaj -> CurrentAffairCategory.NATIONAL_INTERNATIONAL
+            (hasNat || isRevisionHeading) && !hasRaj -> CurrentAffairCategory.NATIONAL_INTERNATIONAL
             else -> null
         }
     }

@@ -740,10 +740,12 @@ class CurrentAffairsViewModel(
                 var totalSyncedQuestions = 0
                 val syncedCategories = mutableListOf<CurrentAffairCategory>()
                 val syncedCategoryLabels = mutableListOf<String>()
-                val errorMessages = mutableListOf<String>()
-                val notFoundMessages = mutableListOf<String>()
+                val errorMessagesByCat = linkedMapOf<CurrentAffairCategory, String>()
+                val notFoundMessagesByCat = linkedMapOf<CurrentAffairCategory, String>()
+                var hitAppCheckError = false
 
                 for (category in categoriesToRun) {
+                    if (hitAppCheckError) break
                     _syncProgressLabel.value =
                         "YouTube क्लास खोजकर Gemini AI से ${category.labelHi} ($targetDate) के प्रश्न बन रहे हैं..."
                     when (
@@ -778,13 +780,12 @@ class CurrentAffairsViewModel(
                                     )
                                 )
                             } else {
-                                errorMessages.add(
+                                errorMessagesByCat[result.category] =
                                     "${result.category.labelHi}: डेटाबेस में सेव करने में त्रुटि (${saveRes.exceptionOrNull()?.localizedMessage ?: "अज्ञात"})"
-                                )
                             }
                         }
                         is AutoSyncCategoryResult.NoClassFound -> {
-                            notFoundMessages.add(result.messageHi)
+                            notFoundMessagesByCat[result.category] = result.messageHi
                         }
                         is AutoSyncCategoryResult.Failure -> {
                             if (result.discoveredVideoUrl.isNotBlank()) {
@@ -792,15 +793,45 @@ class CurrentAffairsViewModel(
                                 lastFailedCategory = result.category
                                 lastFailedIsRevision = result.isRevisionClass
                             }
-                            errorMessages.add(result.errorMessageHi)
+                            if (result.isAppCheckError) {
+                                hitAppCheckError = true
+                            }
+                            errorMessagesByCat[result.category] = result.errorMessageHi
                         }
+                    }
+                }
+
+                // Fast (< 2s) live Gemini Share RPC fallback whenever any eligible category
+                // couldn't be generated directly via Firebase.ai (e.g. App Check mismatch on release APK).
+                val stillMissingForTarget = categoriesToRun.filter { it !in syncedCategories }
+                if (stillMissingForTarget.isNotEmpty() && GeminiShareSyncEngine.isGeminiShareUrl(_geminiShareUrl.value)) {
+                    _syncProgressLabel.value = "Gemini चैट से $targetDate के प्रश्न लाए जा रहे हैं..."
+                    val fallbackSynced = tryFastGeminiShareFallback(
+                        targetDate = targetDate,
+                        shareUrl = _geminiShareUrl.value
+                    )
+                    for ((cat, count) in fallbackSynced) {
+                        if (count > 0 && cat !in syncedCategories) {
+                            totalSyncedQuestions += count
+                            syncedCategories.add(cat)
+                            syncedCategoryLabels.add(cat.labelHi)
+                            errorMessagesByCat.remove(cat)
+                            notFoundMessagesByCat.remove(cat)
+                        }
+                    }
+                    // If fallback succeeded for National/Revision or any recent batch, clear failed link only when all synced
+                    if (categoriesToRun.all { it in syncedCategories }) {
+                        lastFailedVideoUrl = ""
+                        lastFailedCategory = null
+                        lastFailedIsRevision = false
                     }
                 }
 
                 if (totalSyncedQuestions > 0) {
                     selectDateAndFocusMonth(targetDate)
                     // Focus the synced category automatically if the user's current tab wasn't eligible yet
-                    if ((!selectedScheduled || !selectedEligibleNow) && syncedCategories.isNotEmpty()) {
+                    // or if the active tab didn't sync (e.g. Rajasthan class pending while National synced).
+                    if ((!selectedScheduled || !selectedEligibleNow || activeCat !in syncedCategories) && syncedCategories.isNotEmpty()) {
                         _selectedCategory.value = syncedCategories.first()
                     }
                     showToast(
@@ -808,18 +839,22 @@ class CurrentAffairsViewModel(
                     )
                 }
 
-                if (errorMessages.isNotEmpty()) {
-                    val combinedError = errorMessages.joinToString("\n")
+                val remainingErrors = errorMessagesByCat.values.toList()
+                val remainingNotices = notFoundMessagesByCat.values.toList()
+                if (remainingErrors.isNotEmpty()) {
+                    val combinedError = remainingErrors.joinToString("\n")
                     _syncErrorMessage.value = combinedError
                     if (manual && totalSyncedQuestions == 0) {
-                        showToast(errorMessages.first())
+                        showToast(remainingErrors.first())
                     }
-                } else if (totalSyncedQuestions == 0 && notFoundMessages.isNotEmpty()) {
-                    val combinedNotice = notFoundMessages.joinToString("\n")
+                } else if (totalSyncedQuestions == 0 && remainingNotices.isNotEmpty()) {
+                    val combinedNotice = remainingNotices.joinToString("\n")
                     if (manual) {
                         _syncErrorMessage.value = combinedNotice
-                        showToast(notFoundMessages.first())
+                        showToast(remainingNotices.first())
                     }
+                } else {
+                    _syncErrorMessage.value = null
                 }
 
                 val today = SyncAndVersionEngine.todayDateIst()
@@ -833,9 +868,9 @@ class CurrentAffairsViewModel(
                     matchedCandidates = emptyList(),
                     statusMessageHi = when {
                         totalSyncedQuestions > 0 ->
-                            "ऑटो Gemini AI सिंक सफल: $targetDate के $totalSyncedQuestions प्रश्न (${syncedCategoryLabels.joinToString(" + ")})"
-                        errorMessages.isNotEmpty() -> errorMessages.first()
-                        notFoundMessages.isNotEmpty() -> notFoundMessages.first()
+                            "ऑटो सिंक सफल: $targetDate के $totalSyncedQuestions प्रश्न (${syncedCategoryLabels.joinToString(" + ")})"
+                        remainingErrors.isNotEmpty() -> remainingErrors.first()
+                        remainingNotices.isNotEmpty() -> remainingNotices.first()
                         else -> "कोई नई क्लास उपलब्ध नहीं थी"
                     }
                 )
@@ -850,6 +885,49 @@ class CurrentAffairsViewModel(
                 _syncProgressLabel.value = null
             }
         }
+    }
+
+    private suspend fun tryFastGeminiShareFallback(
+        targetDate: String,
+        shareUrl: String
+    ): Map<CurrentAffairCategory, Int> {
+        val result = GeminiShareSyncEngine.fetchFromGeminiShareUrl(
+            context = appContext,
+            shareUrl = shareUrl,
+            timeoutMs = 10_000L,
+            allowWebViewFallback = false
+        )
+        if (result !is GeminiFetchResult.Success) return emptyMap()
+
+        val batches = GeminiShareSyncEngine.parseGeminiChatIntoCategoryRecords(
+            rawText = result.rawText,
+            fallbackDate = targetDate
+        )
+        if (batches.isEmpty()) return emptyMap()
+
+        val syncedForTargetDate = linkedMapOf<CurrentAffairCategory, Int>()
+        for (batch in batches) {
+            val classUrl = batch.classVideoUrl
+            val saveRes = repository.saveDailyRecord(
+                date = batch.date,
+                category = batch.category,
+                videoId = SyncAndVersionEngine.extractYouTubeVideoId(classUrl)
+                    .ifBlank { "gemini_share_${batch.date}_${batch.category.wireValue}" },
+                videoUrl = classUrl,
+                items = batch.items
+            )
+            if (saveRes.isSuccess) {
+                repository.addCopyHistory(
+                    date = batch.date,
+                    category = batch.category,
+                    fullText = SyncAndVersionEngine.formatFullExport(batch.date, classUrl, batch.items)
+                )
+                if (batch.date == targetDate) {
+                    syncedForTargetDate[batch.category] = batch.items.size
+                }
+            }
+        }
+        return syncedForTargetDate
     }
 
     fun syncFromGeminiShareLink(manual: Boolean = true) {

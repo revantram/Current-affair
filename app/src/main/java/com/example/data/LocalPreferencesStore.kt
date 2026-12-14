@@ -40,7 +40,7 @@ class LocalPreferencesStore(private val context: Context) {
         val saved = prefs[keyGeminiShareUrl]?.trim().orEmpty()
         when {
             saved.isBlank() -> GeminiShareSyncEngine.DEFAULT_GEMINI_SHARE_URL
-            saved.equals(GeminiShareSyncEngine.LEGACY_GEMINI_SHARE_URL, ignoreCase = true) ->
+            GeminiShareSyncEngine.LEGACY_GEMINI_SHARE_URLS.any { it.equals(saved, ignoreCase = true) } ->
                 GeminiShareSyncEngine.DEFAULT_GEMINI_SHARE_URL
             else -> saved
         }

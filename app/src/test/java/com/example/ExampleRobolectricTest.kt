@@ -131,8 +131,8 @@ class ExampleRobolectricTest {
     fun repositorySeeds10Dec2026Successfully() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val versionCfg = SyncAndVersionEngine.loadBundledVersionConfig(context)
-        assertEquals("2.1.5", versionCfg.currentVersion)
-        assertEquals("2.1.5", versionCfg.latestVersion)
+        assertEquals("2.1.7", versionCfg.currentVersion)
+        assertEquals("2.1.7", versionCfg.latestVersion)
 
         val repo = CurrentAffairsRepository(context)
         val seedResult = repo.seedInitial10DecIfMissing()

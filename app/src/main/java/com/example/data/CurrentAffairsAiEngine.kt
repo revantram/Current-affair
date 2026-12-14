@@ -67,7 +67,8 @@ sealed interface AutoSyncCategoryResult {
         val errorMessageHi: String,
         val discoveredVideoUrl: String = "",
         val discoveredVideoTitle: String = "",
-        val isRevisionClass: Boolean = false
+        val isRevisionClass: Boolean = false,
+        val isAppCheckError: Boolean = false
     ) : AutoSyncCategoryResult
 }
 
@@ -119,12 +120,12 @@ object CurrentAffairsAiEngine {
         text(
             """
             आप राजस्थान (RPSC/RAS/REET/Patwar) और राष्ट्रीय-अंतर्राष्ट्रीय (SSC/UPSC/Railway) प्रतियोगी परीक्षाओं के विशेषज्ञ हिंदी करंट अफेयर शिक्षक हैं।
-            कठोर नियम (तथ्य-आधारित):
+            कठोर नियम (तथ्य-आधारित एवं परीक्षा-उपयोगी पैटर्न):
             1. केवल दिए गए क्लास ट्रांसक्रिप्ट या यूट्यूब क्लास वीडियो में वास्तव में पढ़ाए गए करंट अफेयर प्रश्नों और तथ्यों से ही प्रश्न-उत्तर तैयार करें।
             2. अपनी कल्पना या अनुमान से कोई भी तारीख, नाम, पुरस्कार, योजना या आंकड़ा बिल्कुल न बनाएं। यदि वीडियो/ट्रांसक्रिप्ट में कोई तथ्य स्पष्ट न हो तो उसे छोड़ दें।
-            3. प्रत्येक प्रश्न के लिए संक्षिप्त हिंदी शीर्षक, स्पष्ट परीक्षा-स्तरीय प्रश्न, सटीक उत्तर, और 2 से 4 परीक्षा-उपयोगी बुलेट मुख्य बिंदु (keyPoints) लिखें।
-            4. मुख्य बिंदुओं में प्रमुख नाम, स्थान, तारीख, योजना या पुरस्कार को **डबल स्टार बोल्ड** (जैसे **जयपुर**, **13 दिसंबर 2026**) में उभारें।
-            5. कोई भी YouTube लिंक, चैनल प्रमोशन, कोर्स/बैच विज्ञापन, या तकनीकी/कोडिंग शब्द शामिल न करें। केवल शुद्ध देवनागरी हिंदी का प्रयोग करें।
+            3. प्रत्येक प्रश्न का आउटपुट सटीक पैटर्न में रखें: संक्षिप्त शीर्षक, स्पष्ट प्रश्न, संक्षिप्त उत्तर (स्थान/भूमिका सहित), और 2 से 3 संक्षिप्त मुख्य बिंदु (keyPoints — जैसे **थीम 2026**, **मुख्य तथ्य**, **अतिरिक्त परीक्षा तथ्य**)।
+            4. मुख्य बिंदुओं में प्रमुख नाम, स्थान, तारीख, पुरस्कार व आंकड़ों को **डबल स्टार बोल्ड** (जैसे **जयपुर**, **14 दिसंबर 2026**) में उभारें।
+            5. कोई भी टाइमस्टैम्प (00:00), YouTube लिंक, चैनल प्रमोशन, कोर्स/बैच विज्ञापन, या तकनीकी शब्द शामिल न करें। केवल शुद्ध देवनागरी हिंदी का प्रयोग करें।
             """.trimIndent()
         )
     }
@@ -214,8 +215,11 @@ object CurrentAffairsAiEngine {
         block: suspend (GenerativeModel) -> T
     ): T {
         // Ensure reCAPTCHA / Debug App Check finishes initializing and caches a real token
-        // before Firebase AI Logic issues the HTTP request.
-        warmUpAppCheckToken(forceRefresh = false)
+        // before Firebase AI Logic issues the HTTP request; fail fast if attestation itself fails.
+        val appCheckErr = warmUpAppCheckToken(forceRefresh = false)
+        if (appCheckErr != null) {
+            throw IllegalStateException("Firebase App Check token is invalid ($appCheckErr)")
+        }
         try {
             return withTimeout(primaryTimeoutMs) { block(primary) }
         } catch (e: TimeoutCancellationException) {
@@ -224,15 +228,7 @@ object CurrentAffairsAiEngine {
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            if (isAppCheckFailure(e)) {
-                val refreshErr = warmUpAppCheckToken(forceRefresh = true)
-                if (refreshErr == null) {
-                    Log.i(AI_TAG, "Refreshed App Check token cleanly; retrying primary model once")
-                    return withTimeout(primaryTimeoutMs) { block(primary) }
-                }
-                throw e
-            }
-            if (!isTransientAiFailure(e)) {
+            if (isAppCheckFailure(e) || !isTransientAiFailure(e)) {
                 throw e
             }
             Log.w(AI_TAG, "Primary model hit transient error; falling back", e)
@@ -674,7 +670,7 @@ object CurrentAffairsAiEngine {
             val (matched, _) = SyncAndVersionEngine.discoverCompletedDailyClasses(
                 category = category,
                 allowedDates = setOf(targetDate),
-                maxWatchChecks = 14
+                maxWatchChecks = 5
             )
             val candidate = matched.firstOrNull { it.publishedDateIst == targetDate }
                 ?: matched.firstOrNull()
@@ -805,7 +801,8 @@ object CurrentAffairsAiEngine {
                 errorMessageHi = "${category.labelHi}: $rawMsg$diag",
                 discoveredVideoUrl = discoveredUrl,
                 discoveredVideoTitle = discoveredTitle,
-                isRevisionClass = discoveredRevision
+                isRevisionClass = discoveredRevision,
+                isAppCheckError = isAppCheckFailure(e) || "app check" in rawMsg.lowercase()
             )
         }
     }
@@ -925,7 +922,8 @@ object CurrentAffairsAiEngine {
                 date = fallbackDate,
                 category = fallbackCategory,
                 errorMessageHi = "YouTube लिंक से Gemini AI सिंक में त्रुटि: $rawMsg$diag",
-                discoveredVideoUrl = watchUrl
+                discoveredVideoUrl = watchUrl,
+                isAppCheckError = isAppCheckFailure(e) || "app check" in rawMsg.lowercase()
             )
         }
     }
