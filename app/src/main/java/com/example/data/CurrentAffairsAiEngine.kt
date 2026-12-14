@@ -721,7 +721,7 @@ object CurrentAffairsAiEngine {
             append(draftJson)
         }
         return try {
-            val response = callWithFallback(
+            val response = runWithFallback(
                 primary = primarySearchModel,
                 fallback = fallbackSearchModel,
                 primaryTimeoutMs = 45_000L,
@@ -730,9 +730,9 @@ object CurrentAffairsAiEngine {
                 model.generateContent(verifyPrompt)
             }
             val verified = parseStructuredQaJson(
-                rawText = response.text.orEmpty(),
-                category = category,
-                defaultDate = date
+                jsonString = response.text.orEmpty(),
+                date = date,
+                category = category
             )
             if (verified.isNotEmpty()) verified else items
         } catch (e: CancellationException) {
