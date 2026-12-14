@@ -1012,8 +1012,84 @@ class CurrentAffairsViewModel(
     }
 
     /**
-     * Handles Android Share (`ACTION_SEND` text/plain) directly from the Google Gemini app.
-     * Supports BOTH sharing a freshly generated Gemini Share link AND sharing Q&A text directly.
+     * Generates structured bold Hindi Current Affairs Q&As directly from ANY pasted or shared
+     * YouTube class URL via Firebase AI Logic (`Firebase.ai`), auto-detecting date & category.
+     */
+    fun syncFromDirectYouTubeLink(youtubeUrl: String) {
+        val watchUrl = SyncAndVersionEngine.extractYouTubeWatchUrl(youtubeUrl)
+        if (watchUrl == null) {
+            showToast("कृपया मान्य YouTube क्लास लिंक डालें")
+            return
+        }
+        cancelActiveSync(showFeedback = false)
+        _activeTab.value = BottomNavTab.HOME
+        activeSyncJob = viewModelScope.launch {
+            _isSyncing.value = true
+            _syncErrorMessage.value = null
+            _staleSnapshotLatestDate.value = null
+            _syncProgressLabel.value = "YouTube लिंक से Gemini AI प्रश्न तैयार कर रहा है..."
+            try {
+                when (
+                    val result = CurrentAffairsAiEngine.syncFromYouTubeLink(
+                        youtubeUrl = watchUrl,
+                        fallbackDate = _selectedDate.value,
+                        fallbackCategory = _selectedCategory.value
+                    )
+                ) {
+                    is AutoSyncCategoryResult.Synced -> {
+                        val saveRes = repository.saveDailyRecord(
+                            date = result.date,
+                            category = result.category,
+                            videoId = SyncAndVersionEngine.extractYouTubeVideoId(result.videoUrl)
+                                .ifBlank { "yt_ai_${result.date}_${result.category.wireValue}" },
+                            videoUrl = result.videoUrl,
+                            items = result.items
+                        )
+                        if (saveRes.isSuccess) {
+                            repository.addCopyHistory(
+                                date = result.date,
+                                category = result.category,
+                                fullText = SyncAndVersionEngine.formatFullExport(
+                                    result.date,
+                                    result.videoUrl,
+                                    result.items
+                                )
+                            )
+                            _selectedCategory.value = result.category
+                            selectDateAndFocusMonth(result.date)
+                            showToast(
+                                "${result.category.labelHi} (${result.date}) के ${result.items.size} प्रश्न YouTube लिंक से तैयार हो गए ✓"
+                            )
+                        } else {
+                            val err = "डेटाबेस में सेव करने में त्रुटि (${saveRes.exceptionOrNull()?.localizedMessage ?: "अज्ञात"})"
+                            _syncErrorMessage.value = err
+                            showToast(err)
+                        }
+                    }
+                    is AutoSyncCategoryResult.NoClassFound -> {
+                        _syncErrorMessage.value = result.messageHi
+                        showToast(result.messageHi)
+                    }
+                    is AutoSyncCategoryResult.Failure -> {
+                        _syncErrorMessage.value = result.errorMessageHi
+                        showToast(result.errorMessageHi)
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } finally {
+                _isSyncing.value = false
+                _syncProgressLabel.value = null
+            }
+        }
+    }
+
+    /**
+     * Handles Android Share (`ACTION_SEND` text/plain) directly from YouTube OR Google Gemini app.
+     * Supports:
+     * 1) Sharing a YouTube class URL -> Gemini AI reads the video directly & saves Q&As
+     * 2) Sharing a Gemini Share link
+     * 3) Sharing copied Q&A text directly
      */
     fun handleSharedIncomingText(sharedText: String) {
         val trimmed = sharedText.trim()
@@ -1021,7 +1097,13 @@ class CurrentAffairsViewModel(
         _activeTab.value = BottomNavTab.HOME
 
         val geminiUrl = GeminiShareSyncEngine.extractGeminiShareUrl(trimmed)
+        val youtubeUrl = SyncAndVersionEngine.extractYouTubeWatchUrl(trimmed)
         val hasQaContent = GeminiShareSyncEngine.hasMeaningfulCurrentAffairsText(trimmed)
+
+        if (youtubeUrl != null && !hasQaContent && geminiUrl == null) {
+            syncFromDirectYouTubeLink(youtubeUrl)
+            return
+        }
         if (geminiUrl != null && !hasQaContent) {
             saveGeminiShareUrl(geminiUrl)
             return
@@ -1052,13 +1134,25 @@ class CurrentAffairsViewModel(
     }
 
     /**
-     * Saves pasted Gemini chat text OR updates the connected Gemini Share URL cleanly (zero API keys needed).
+     * Saves pasted Gemini chat text, generates Q&As from a pasted YouTube class URL via Gemini AI,
+     * OR updates the connected Gemini Share URL cleanly.
      */
     fun saveManualEntry(sourceUrlInput: String, rawNotesText: String) {
         val trimmedUrl = sourceUrlInput.trim()
         val trimmedNotes = rawNotesText.trim()
 
-        // If user pasted a Gemini Share URL into either field without Q&A body text, save & sync immediately
+        // 1. If user pasted a YouTube video link without Q&A notes, send it straight to Gemini AI!
+        val detectedYtFromUrl = SyncAndVersionEngine.extractYouTubeWatchUrl(trimmedUrl)
+        val detectedYtFromNotes = SyncAndVersionEngine.extractYouTubeWatchUrl(trimmedNotes)
+            ?.takeIf { !GeminiShareSyncEngine.hasMeaningfulCurrentAffairsText(trimmedNotes) }
+        val directYouTubeUrl = detectedYtFromNotes ?: detectedYtFromUrl
+        if (directYouTubeUrl != null && (trimmedNotes.isBlank() || detectedYtFromNotes != null)) {
+            _showPasteModal.value = false
+            syncFromDirectYouTubeLink(directYouTubeUrl)
+            return
+        }
+
+        // 2. If user pasted a Gemini Share URL into either field without Q&A body text, save & sync immediately
         val detectedUrlFromInput = GeminiShareSyncEngine.extractGeminiShareUrl(trimmedUrl)
         val detectedUrlFromNotes = GeminiShareSyncEngine.extractGeminiShareUrl(trimmedNotes)
             ?.takeIf { !GeminiShareSyncEngine.hasMeaningfulCurrentAffairsText(trimmedNotes) }
@@ -1070,7 +1164,7 @@ class CurrentAffairsViewModel(
         }
 
         if (trimmedNotes.isBlank()) {
-            showToast("कृपया नया Gemini शेयर लिंक या प्रश्न-उत्तर पेस्ट करें")
+            showToast("कृपया YouTube क्लास लिंक, Gemini शेयर लिंक या प्रश्न-उत्तर पेस्ट करें")
             return
         }
 

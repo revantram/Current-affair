@@ -7,8 +7,7 @@ import android.app.job.JobService
 import android.content.ComponentName
 import android.content.Context
 import android.util.Log
-import com.example.configureAppCheck
-import com.google.firebase.FirebaseApp
+import com.example.ensureAppCheckConfigured
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -40,9 +39,7 @@ class DailyGeminiSyncJobService : JobService() {
         runningJob = scope.launch {
             var bothCategoriesSavedToday = false
             try {
-                if (FirebaseApp.getApps(applicationContext).isEmpty()) {
-                    configureAppCheck(applicationContext, null)
-                }
+                ensureAppCheckConfigured(applicationContext)
 
                 val today = SyncAndVersionEngine.todayDateIst()
                 val repo = CurrentAffairsRepository(applicationContext)

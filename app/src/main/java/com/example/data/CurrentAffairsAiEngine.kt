@@ -1,6 +1,8 @@
 package com.example.data
 
 import android.util.Log
+import com.example.BuildConfig
+import com.example.activeAppCheckMode
 import com.google.firebase.Firebase
 import com.google.firebase.ai.GenerativeModel
 import com.google.firebase.ai.ai
@@ -24,8 +26,8 @@ import kotlinx.coroutines.withTimeout
 private const val AI_TAG = "CurrentAffairsAI"
 private const val PRIMARY_TIMEOUT_MS = 25_000L
 private const val FALLBACK_TIMEOUT_MS = 35_000L
-private const val VIDEO_PRIMARY_TIMEOUT_MS = 45_000L
-private const val VIDEO_FALLBACK_TIMEOUT_MS = 55_000L
+private const val VIDEO_PRIMARY_TIMEOUT_MS = 60_000L
+private const val VIDEO_FALLBACK_TIMEOUT_MS = 75_000L
 
 private val TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:429|503|504)\\b")
 private val NON_TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:400|401|403)\\b")
@@ -505,11 +507,144 @@ object CurrentAffairsAiEngine {
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Log.e(AI_TAG, "Automatic Firebase AI sync failed for $category ($targetDate)", e)
+            Log.e(AI_TAG, "Automatic Firebase AI sync failed for $category ($targetDate) [mode=$activeAppCheckMode]", e)
+            val rawMsg = e.localizedMessage ?: "Gemini AI सिंक में त्रुटि आई"
+            val diag = if ("app check" in rawMsg.lowercase()) " [$activeAppCheckMode • v${BuildConfig.VERSION_NAME}]" else ""
             AutoSyncCategoryResult.Failure(
                 date = targetDate,
                 category = category,
-                errorMessageHi = "${category.labelHi}: ${e.localizedMessage ?: "Gemini AI सिंक में त्रुटि आई"}"
+                errorMessageHi = "${category.labelHi}: $rawMsg$diag"
+            )
+        }
+    }
+
+    internal fun resolveCategoryFromVideoMeta(
+        title: String,
+        authorName: String,
+        fallbackCategory: CurrentAffairCategory
+    ): CurrentAffairCategory {
+        val combined = "$title $authorName".lowercase()
+        return when {
+            "राजस्थान" in combined ||
+                "rajasthan" in combined ||
+                "नरेंद्र सर" in combined ||
+                "narendra sir" in combined -> CurrentAffairCategory.RAJASTHAN
+            "फूल पत्ती" in combined ||
+                "phool patti" in combined ||
+                "कुमार गौरव" in combined ||
+                "kumar gaurav" in combined ||
+                "राष्ट्रीय" in combined ||
+                "अंतर्राष्ट्रीय" in combined -> CurrentAffairCategory.NATIONAL_INTERNATIONAL
+            else -> fallbackCategory
+        }
+    }
+
+    /**
+     * Takes ANY direct YouTube class link (shared from YouTube app or pasted in the app),
+     * auto-detects its category/date/revision status, and extracts structured bold Hindi Q&As
+     * directly via Firebase AI Logic (`Firebase.ai` transcript + native YouTube `fileData` video understanding).
+     */
+    suspend fun syncFromYouTubeLink(
+        youtubeUrl: String,
+        fallbackDate: String,
+        fallbackCategory: CurrentAffairCategory
+    ): AutoSyncCategoryResult {
+        val watchUrl = SyncAndVersionEngine.extractYouTubeWatchUrl(youtubeUrl)
+            ?: return AutoSyncCategoryResult.Failure(
+                date = fallbackDate,
+                category = fallbackCategory,
+                errorMessageHi = "मान्य YouTube वीडियो लिंक नहीं मिला।"
+            )
+
+        return try {
+            // Step 1: Lightweight metadata lookup to detect title, channel, date, and Revision/Maha-Revision status
+            val metaCtx = SyncAndVersionEngine.fetchYouTubeVideoContext(
+                videoUrl = watchUrl,
+                includeTranscript = false
+            )
+            val resolvedCategory = resolveCategoryFromVideoMeta(
+                title = metaCtx.title,
+                authorName = metaCtx.authorName,
+                fallbackCategory = fallbackCategory
+            )
+            val resolvedDate = SyncAndVersionEngine.resolveBestClassDate(
+                title = metaCtx.title,
+                watchBroadcastDateIst = metaCtx.broadcastDateIst,
+                rssPublishedDateIst = ""
+            ).ifBlank { fallbackDate }
+
+            val isRevisionClass = SyncAndVersionEngine.isRevisionOrMahaRevisionClass(metaCtx.title)
+            val minStartMs = resolveTranscriptStartOffsetMs(resolvedCategory, metaCtx.title)
+
+            // Step 2: Fetch transcript with exact 20-min offset (or 00:00 for Rajasthan / Revision classes)
+            val fullCtx = SyncAndVersionEngine.fetchYouTubeVideoContext(
+                videoUrl = watchUrl,
+                includeTranscript = true,
+                minStartMs = minStartMs
+            )
+            val effectiveContext = fullCtx.copy(
+                title = fullCtx.title.ifBlank { metaCtx.title },
+                authorName = fullCtx.authorName.ifBlank { metaCtx.authorName },
+                broadcastDateIst = fullCtx.broadcastDateIst.ifBlank { metaCtx.broadcastDateIst }
+            )
+            val finalIsRevision = isRevisionClass ||
+                SyncAndVersionEngine.isRevisionOrMahaRevisionClass(effectiveContext.title)
+
+            // Step 3: Fast transcript mode first; automatically fall back to direct YouTube video AI understanding (`fileData`)
+            var items: List<QaItem> = emptyList()
+            if (effectiveContext.transcriptText.length >= 250) {
+                items = generateStructuredNotesFromVideo(
+                    videoContext = effectiveContext,
+                    date = resolvedDate,
+                    category = resolvedCategory,
+                    isRevisionClass = finalIsRevision
+                )
+            }
+            if (!SyncAndVersionEngine.isValidCurrentAffairsItems(items)) {
+                Log.i(
+                    AI_TAG,
+                    "Direct YouTube link using native Gemini video understanding for ${effectiveContext.videoId}"
+                )
+                items = generateStructuredNotesFromYouTubeUrl(
+                    videoContext = effectiveContext,
+                    date = resolvedDate,
+                    category = resolvedCategory,
+                    isRevisionClass = finalIsRevision
+                )
+            }
+
+            if (!SyncAndVersionEngine.isValidCurrentAffairsItems(items)) {
+                AutoSyncCategoryResult.Failure(
+                    date = resolvedDate,
+                    category = resolvedCategory,
+                    errorMessageHi = "${resolvedCategory.labelHi}: इस YouTube वीडियो से सत्यापित हिंदी करंट अफेयर प्रश्न नहीं बन सके — कृपया पुनः प्रयास करें।"
+                )
+            } else {
+                AutoSyncCategoryResult.Synced(
+                    date = resolvedDate,
+                    category = resolvedCategory,
+                    videoUrl = watchUrl,
+                    videoTitle = effectiveContext.title,
+                    items = items
+                )
+            }
+        } catch (e: TimeoutCancellationException) {
+            Log.e(AI_TAG, "Direct YouTube link Gemini sync timed out for $watchUrl", e)
+            AutoSyncCategoryResult.Failure(
+                date = fallbackDate,
+                category = fallbackCategory,
+                errorMessageHi = "YouTube वीडियो विश्लेषण का समय समाप्त हो गया (Timeout)। इंटरनेट जांचकर पुनः प्रयास करें।"
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(AI_TAG, "Direct YouTube link Gemini sync failed for $watchUrl [mode=$activeAppCheckMode]", e)
+            val rawMsg = e.localizedMessage ?: "अज्ञात त्रुटि"
+            val diag = if ("app check" in rawMsg.lowercase()) " [$activeAppCheckMode • v${BuildConfig.VERSION_NAME}]" else ""
+            AutoSyncCategoryResult.Failure(
+                date = fallbackDate,
+                category = fallbackCategory,
+                errorMessageHi = "YouTube लिंक से Gemini AI सिंक में त्रुटि: $rawMsg$diag"
             )
         }
     }

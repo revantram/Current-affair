@@ -421,7 +421,7 @@ fun HomeScreen(
                                     onClick = onSyncGeminiChat
                                 )
                                 GlassChipButton(
-                                    label = "नोट्स पेस्ट करें",
+                                    label = "YouTube लिंक / नोट्स",
                                     icon = AppIcons.ContentCopy,
                                     highlighted = false,
                                     onClick = onOpenPasteModal
@@ -611,7 +611,7 @@ fun HomeScreen(
                                             )
                                         }
                                         GlassChipButton(
-                                            label = "नोट्स पेस्ट करें",
+                                            label = "YouTube लिंक / नोट्स",
                                             icon = AppIcons.ContentCopy,
                                             highlighted = false,
                                             accentOverride = palette.accentNational,

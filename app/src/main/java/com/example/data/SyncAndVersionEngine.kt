@@ -565,6 +565,11 @@ object SyncAndVersionEngine {
         }
     }
 
+    fun extractYouTubeWatchUrl(text: String): String? {
+        val videoId = extractYouTubeVideoId(text)
+        return if (videoId.isNotBlank()) "https://www.youtube.com/watch?v=$videoId" else null
+    }
+
     /**
      * Extracts ONLY the current video's `ytInitialPlayerResponse` JSON object from the watch page HTML,
      * preventing unrelated live/upcoming sidebar videos in `ytInitialData` from causing false positives.

@@ -62,6 +62,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.data.CurrentAffairCategory
 import com.example.data.GeminiShareSyncEngine
+import com.example.data.SyncAndVersionEngine
 import com.example.data.VersionConfig
 import com.example.ui.UpdateDownloadState
 import com.example.ui.theme.AppIcons
@@ -107,13 +108,13 @@ fun ManualPasteDialog(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "नया Gemini लिंक या प्रश्न पेस्ट करें",
+                            text = "YouTube लिंक या नोट्स पेस्ट करें",
                             style = MaterialTheme.typography.titleMedium,
                             color = palette.textPrimary,
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = "नया शेयर लिंक डालते ही या प्रश्न पेस्ट करते ही आज ($selectedDate) का डेटा सेव हो जाएगा",
+                            text = "YouTube क्लास लिंक डालें — Gemini AI अपने-आप सभी प्रश्न-उत्तर निकालकर ($selectedDate) में सेव कर देगा",
                             style = MaterialTheme.typography.labelSmall,
                             color = if (selectedCategory == CurrentAffairCategory.RAJASTHAN) {
                                 palette.accentRajasthan
@@ -141,11 +142,13 @@ fun ManualPasteDialog(
                     onClick = {
                         val clipText = clipboardManager.getText()?.text?.trim().orEmpty()
                         if (clipText.isNotBlank()) {
-                            val detectedLink = GeminiShareSyncEngine.extractGeminiShareUrl(clipText)
-                            if (detectedLink != null && !GeminiShareSyncEngine.hasMeaningfulCurrentAffairsText(clipText)) {
-                                sourceUrl = detectedLink
-                            } else {
-                                notesText = clipText
+                            val detectedYt = SyncAndVersionEngine.extractYouTubeWatchUrl(clipText)
+                            val detectedGemini = GeminiShareSyncEngine.extractGeminiShareUrl(clipText)
+                            val hasQa = GeminiShareSyncEngine.hasMeaningfulCurrentAffairsText(clipText)
+                            when {
+                                detectedYt != null && !hasQa -> sourceUrl = detectedYt
+                                detectedGemini != null && !hasQa -> sourceUrl = detectedGemini
+                                else -> notesText = clipText
                             }
                         }
                     }
@@ -165,7 +168,7 @@ fun ManualPasteDialog(
                 OutlinedTextField(
                     value = sourceUrl,
                     onValueChange = { sourceUrl = it },
-                    placeholder = { Text("नया Gemini शेयर लिंक (https://share.gemini.google/...)") },
+                    placeholder = { Text("YouTube क्लास लिंक (https://youtu.be/...) या Gemini शेयर लिंक") },
                     singleLine = true,
                     shape = RoundedCornerShape(14.dp),
                     colors = fieldColors,
@@ -178,7 +181,7 @@ fun ManualPasteDialog(
                     value = notesText,
                     onValueChange = { notesText = it },
                     placeholder = {
-                        Text("या Google Gemini से कॉपी किए गए आज के राजस्थान व राष्ट्रीय करंट अफेयर प्रश्न-उत्तर यहाँ पेस्ट करें...")
+                        Text("या Google Gemini से कॉपी किए गए आज के राजस्थान व राष्ट्रीय करंट अफेयर प्रश्न-उत्तर यहाँ पेस्ट करें (YouTube लिंक डाला है तो इसे खाली छोड़ें)...")
                     },
                     minLines = 6,
                     maxLines = 12,
@@ -188,6 +191,8 @@ fun ManualPasteDialog(
                         .fillMaxWidth()
                         .testTag("paste_notes_input")
                 )
+
+                val isDirectYouTubeMode = SyncAndVersionEngine.isYouTubeUrl(sourceUrl) && notesText.isBlank()
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -211,7 +216,11 @@ fun ManualPasteDialog(
                         modifier = Modifier.testTag("paste_save_button")
                     ) {
                         Text(
-                            text = "सेव व कॉपी-तैयार बनाएं",
+                            text = if (isDirectYouTubeMode) {
+                                "Gemini AI से प्रश्न बनाएं"
+                            } else {
+                                "सेव व कॉपी-तैयार बनाएं"
+                            },
                             fontWeight = FontWeight.Bold
                         )
                     }

@@ -426,5 +426,29 @@ class SyncEngineUnitTest {
                 allowedDates = setOf("2026-12-13")
             )
         )
+
+        // Direct YouTube Share text & category auto-detection
+        assertEquals(
+            "https://www.youtube.com/watch?v=_EaNzrehSj0",
+            SyncAndVersionEngine.extractYouTubeWatchUrl(
+                "13 Dec Current Affairs Class\nhttps://youtu.be/_EaNzrehSj0?si=xyz123"
+            )
+        )
+        assertEquals(
+            CurrentAffairCategory.RAJASTHAN,
+            CurrentAffairsAiEngine.resolveCategoryFromVideoMeta(
+                title = "12 Dec 2026 Rajasthan Current Affairs | Narendra Sir",
+                authorName = "Utkarsh Rajasthan Exams",
+                fallbackCategory = CurrentAffairCategory.NATIONAL_INTERNATIONAL
+            )
+        )
+        assertEquals(
+            CurrentAffairCategory.NATIONAL_INTERNATIONAL,
+            CurrentAffairsAiEngine.resolveCategoryFromVideoMeta(
+                title = "13 Dec 2026 फूल पत्ती वाली क्लास महारिवीजन | Kumar Gaurav Sir",
+                authorName = "Utkarsh Classes",
+                fallbackCategory = CurrentAffairCategory.RAJASTHAN
+            )
+        )
     }
 }
