@@ -8,7 +8,7 @@ import android.util.Log
 import com.google.firebase.FirebaseApp
 import com.google.firebase.appcheck.FirebaseAppCheck
 import com.google.firebase.appcheck.debug.DebugAppCheckProviderFactory
-import com.google.firebase.appcheck.recaptcha.RecaptchaAppCheckProviderFactory
+import com.google.firebase.appcheck.playintegrity.PlayIntegrityAppCheckProviderFactory
 import java.security.MessageDigest
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.delay
@@ -241,35 +241,23 @@ fun configureAppCheck(context: Context, intent: Intent?) {
                 activeAppCheckMode = "DebugToken(Persisted)"
                 isAppCheckInstalled.set(true)
                 Log.d(APP_CHECK_TAG, "Persisted App Check debug token active; DebugAppCheckProviderFactory installed.")
-            } else if (siteKey.isNotBlank()) {
-                // Physical phone running an exported Debug APK outside AI Studio has no debug-token Intent extra.
-                // Using RecaptchaAppCheckProviderFactory avoids generating a random unregistered UUID (HTTP 403).
-                appCheck.installAppCheckProviderFactory(
-                    RecaptchaAppCheckProviderFactory.getInstance(siteKey)
-                )
-                activeAppCheckMode = "reCAPTCHA(DebugDevice)"
-                isAppCheckInstalled.set(true)
-                Log.d(APP_CHECK_TAG, "No debug token extra on device; installed RecaptchaAppCheckProviderFactory.")
             } else {
+                // Physical phone running an exported Debug APK outside AI Studio has no debug-token Intent extra.
+                // Using PlayIntegrityAppCheckProviderFactory avoids generating a random unregistered UUID (HTTP 403).
                 appCheck.installAppCheckProviderFactory(
-                    DebugAppCheckProviderFactory.getInstance()
+                    PlayIntegrityAppCheckProviderFactory.getInstance()
                 )
-                activeAppCheckMode = "DebugFallback"
+                activeAppCheckMode = "PlayIntegrity(DebugDevice)"
                 isAppCheckInstalled.set(true)
-                Log.w(APP_CHECK_TAG, "No debug token or reCAPTCHA site key found; fell back to DebugAppCheckProviderFactory.")
+                Log.d(APP_CHECK_TAG, "No debug token extra on device; installed PlayIntegrityAppCheckProviderFactory.")
             }
         } else {
-            if (siteKey.isNotBlank()) {
-                appCheck.installAppCheckProviderFactory(
-                    RecaptchaAppCheckProviderFactory.getInstance(siteKey)
-                )
-                activeAppCheckMode = "reCAPTCHA(Release)"
-                isAppCheckInstalled.set(true)
-                Log.d(APP_CHECK_TAG, "RecaptchaAppCheckProviderFactory installed for release build.")
-            } else {
-                activeAppCheckMode = "MissingSiteKey"
-                Log.e(APP_CHECK_TAG, "recaptcha_site_key string resource is missing or blank.")
-            }
+            appCheck.installAppCheckProviderFactory(
+                PlayIntegrityAppCheckProviderFactory.getInstance()
+            )
+            activeAppCheckMode = "PlayIntegrity(Release)"
+            isAppCheckInstalled.set(true)
+            Log.d(APP_CHECK_TAG, "PlayIntegrityAppCheckProviderFactory installed for release build.")
         }
     } catch (e: Exception) {
         activeAppCheckMode = "InitError(${e.javaClass.simpleName})"
