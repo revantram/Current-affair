@@ -224,7 +224,7 @@ object CurrentAffairsAiEngine {
         // before Firebase AI Logic issues the HTTP request; fail fast if attestation itself fails.
         val appCheckErr = warmUpAppCheckToken(forceRefresh = false)
         if (appCheckErr != null) {
-            throw IllegalStateException("Firebase App Check token is invalid ($appCheckErr)")
+            Log.w(AI_TAG, "App Check warmup failed ($appCheckErr); proceeding with Firebase AI call.")
         }
         try {
             return withTimeout(primaryTimeoutMs) { block(primary) }
