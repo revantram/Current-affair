@@ -666,7 +666,70 @@ object CurrentAffairsAiEngine {
                 }
             }
         }
+        if (items.isNotEmpty()) {
+            items = verifyQaItemsWithGemini(
+                items = items,
+                videoContext = videoContext,
+                date = date,
+                category = category
+            )
+        }
         return items
+    }
+
+    /**
+     * Second-pass fact-verification using Google Search grounded Gemini so any auto-caption
+     * misspellings (e.g. local village/district/person names) are cross-checked and corrected.
+     * Falls back safely to the original [items] if the verification call fails or times out.
+     */
+    private suspend fun verifyQaItemsWithGemini(
+        items: List<QaItem>,
+        videoContext: YouTubeVideoContext,
+        date: String,
+        category: CurrentAffairCategory
+    ): List<QaItem> {
+        val watchUrl = SyncAndVersionEngine.normalizeYouTubeWatchUrl(
+            videoContext.watchUrl.ifBlank { videoContext.originalUrl }
+        )
+        val draftJson = buildString {
+            items.forEachIndexed { idx, item ->
+                appendLine("${idx + 1}. शीर्षक: ${item.title}")
+                appendLine("प्रश्न: ${item.question}")
+                appendLine("उत्तर: ${item.answer}")
+                if (item.notes.isNotEmpty()) {
+                    appendLine("मुख्य बिंदु: ${item.notes.joinToString(" | ")}")
+                }
+                appendLine()
+            }
+        }
+        val verifyPrompt = buildString {
+            appendLine("तारीख: $date | श्रेणी: ${category.labelHi}")
+            if (watchUrl.isNotBlank()) {
+                appendLine("YouTube क्लास लिंक: $watchUrl")
+            }
+            appendLine("नीचे दिए गए करंट अफेयर प्रश्न-उत्तरों के सभी तथ्यों (व्यक्ति का नाम, गाँव, जिला, स्थान, पुरस्कार, तारीख और आंकड़े) को Google Search से क्रॉस-चेक करें।")
+            appendLine("यदि कोई गाँव/जिला/नाम YouTube ऑटो-कैप्शन त्रुटि के कारण गलत हो, तो उसे सही करें; अन्यथा ज्यों का त्यों रखें।")
+            appendLine("आउटपुट केवल उसी JSON स्कीमा में दें।")
+            appendLine()
+            append(draftJson)
+        }
+        return try {
+            val response = callWithFallback(
+                primary = groundedModel,
+                fallback = groundedFallbackModel,
+                primaryTimeoutMs = 45_000L,
+                fallbackTimeoutMs = 45_000L
+            ) { model ->
+                model.generateContent(verifyPrompt)
+            }
+            val verified = parseQaItemsFromJson(response.text.orEmpty())
+            if (verified.isNotEmpty()) verified else items
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(AI_TAG, "Second-pass fact verification skipped: ${e.localizedMessage}")
+            items
+        }
     }
 
     /**
