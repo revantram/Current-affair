@@ -22,6 +22,8 @@ import com.squareup.moshi.Moshi
 import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withTimeout
@@ -687,13 +689,31 @@ object CurrentAffairsAiEngine {
         var discoveredTitle = ""
         var discoveredRevision = false
         return try {
-            val (matched, _) = SyncAndVersionEngine.discoverCompletedDailyClasses(
-                category = category,
-                allowedDates = setOf(targetDate),
-                maxWatchChecks = 5
-            )
+            val (appCheckErr, discoveryResult) = coroutineScope {
+                val appCheckDeferred = async { warmUpAppCheckToken(forceRefresh = false) }
+                val discoveryDeferred = async {
+                    SyncAndVersionEngine.discoverCompletedDailyClasses(
+                        category = category,
+                        allowedDates = setOf(targetDate),
+                        maxWatchChecks = 2
+                    )
+                }
+                appCheckDeferred.await() to discoveryDeferred.await()
+            }
+
+            val (matched, _) = discoveryResult
             val candidate = matched.firstOrNull { it.publishedDateIst == targetDate }
                 ?: matched.firstOrNull()
+
+            if (candidate != null) {
+                discoveredUrl = candidate.videoUrl
+                discoveredTitle = candidate.title
+                discoveredRevision = SyncAndVersionEngine.isRevisionOrMahaRevisionClass(candidate.title)
+            }
+
+            if (appCheckErr != null) {
+                throw IllegalStateException("Firebase App Check token is invalid ($appCheckErr)")
+            }
 
             if (candidate == null) {
                 val isSundayRevision = category == CurrentAffairCategory.NATIONAL_INTERNATIONAL &&
@@ -740,9 +760,6 @@ object CurrentAffairsAiEngine {
                     )
                 }
             }
-
-            discoveredUrl = candidate.videoUrl
-            discoveredTitle = candidate.title
 
             // Regular National & International class starts today's new Q&As after 20 minutes;
             // Revision / Maha-Revision classes and Rajasthan classes start from 00:00 so ALL questions are included.

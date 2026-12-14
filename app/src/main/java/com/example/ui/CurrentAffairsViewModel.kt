@@ -27,12 +27,14 @@ import com.example.data.VersionConfig
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -151,8 +153,7 @@ class CurrentAffairsViewModel(
     private val _syncProgressLabel = MutableStateFlow<String?>(null)
     val syncProgressLabel: StateFlow<String?> = _syncProgressLabel.asStateFlow()
 
-    private val _syncErrorMessage = MutableStateFlow<String?>(null)
-    val syncErrorMessage: StateFlow<String?> = _syncErrorMessage.asStateFlow()
+    private val _syncErrorsByCategory = MutableStateFlow<Map<CurrentAffairCategory, String>>(emptyMap())
 
     /**
      * Non-null when an imported Gemini share link only contained older dates (e.g. "2026-12-12")
@@ -177,6 +178,26 @@ class CurrentAffairsViewModel(
                 started = SharingStarted.WhileSubscribed(5000L),
                 initialValue = DataUiState.Loading
             )
+
+    val syncErrorMessage: StateFlow<String?> = combine(
+        _syncErrorsByCategory,
+        _selectedCategory,
+        dailyRecordsState,
+        _selectedDate
+    ) { errorsMap, category, recordsUiState, selectedDateStr ->
+        val err = errorsMap[category] ?: return@combine null
+        val records = (recordsUiState as? DataUiState.Success)?.data.orEmpty()
+        val hasItemsForSelected = records.any {
+            it.date == selectedDateStr &&
+                it.categoryEnum() == category &&
+                SyncAndVersionEngine.isValidCurrentAffairsItems(it.items)
+        }
+        if (hasItemsForSelected) null else err
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000L),
+        initialValue = null
+    )
 
     val pinnedItemsState: StateFlow<DataUiState<List<PinnedItem>>> =
         repository.observePinnedItems()
@@ -600,7 +621,9 @@ class CurrentAffairsViewModel(
     }
 
     fun clearSyncError() {
-        _syncErrorMessage.value = null
+        val current = _syncErrorsByCategory.value.toMutableMap()
+        current.remove(_selectedCategory.value)
+        _syncErrorsByCategory.value = current
     }
 
     /**
@@ -644,7 +667,7 @@ class CurrentAffairsViewModel(
         if (today != lastKnownTodayIst) {
             lastKnownTodayIst = today
             _staleSnapshotLatestDate.value = null
-            _syncErrorMessage.value = null
+            _syncErrorsByCategory.value = emptyMap()
             selectDateAndFocusMonth(today)
         }
 
@@ -655,7 +678,7 @@ class CurrentAffairsViewModel(
             val missingEligible = getMissingEligibleCategoriesForDate(today)
             if (missingEligible.isEmpty()) {
                 _staleSnapshotLatestDate.value = null
-                _syncErrorMessage.value = null
+                _syncErrorsByCategory.value = emptyMap()
                 DailyGeminiSyncJobService.scheduleNextSync(appContext, retrySoonIfTodayMissing = false)
                 return@launch
             }
@@ -687,7 +710,7 @@ class CurrentAffairsViewModel(
 
         activeSyncJob = viewModelScope.launch {
             _isSyncing.value = true
-            _syncErrorMessage.value = null
+            _syncErrorsByCategory.value = emptyMap()
             _staleSnapshotLatestDate.value = null
             _syncProgressLabel.value = "Utkarsh क्लास खोजी जा रही है ($targetDate)..."
             try {
@@ -712,7 +735,7 @@ class CurrentAffairsViewModel(
                     }
                     showToast(waitMsg)
                     if (missingEligible.isEmpty()) {
-                        _syncErrorMessage.value = waitMsg
+                        _syncErrorsByCategory.value = mapOf(activeCat to waitMsg)
                         return@launch
                     }
                 }
@@ -735,6 +758,23 @@ class CurrentAffairsViewModel(
                         showToast("$targetDate के प्रश्न पहले से सेव हैं ✓")
                     }
                     return@launch
+                }
+
+                // Start live Gemini Share RPC prefetch concurrently so fallback results are ready
+                // immediately if Firebase.ai fails (e.g. App Check mismatch on release APK).
+                val currentShareUrl = _geminiShareUrl.value
+                val canUseShareFallback = GeminiShareSyncEngine.isGeminiShareUrl(currentShareUrl)
+                val sharePrefetchDeferred = if (canUseShareFallback) {
+                    async {
+                        GeminiShareSyncEngine.fetchFromGeminiShareUrl(
+                            context = appContext,
+                            shareUrl = currentShareUrl,
+                            timeoutMs = 55_000L,
+                            allowWebViewFallback = false
+                        )
+                    }
+                } else {
+                    null
                 }
 
                 var totalSyncedQuestions = 0
@@ -801,14 +841,27 @@ class CurrentAffairsViewModel(
                     }
                 }
 
-                // Fast (< 2s) live Gemini Share RPC fallback whenever any eligible category
-                // couldn't be generated directly via Firebase.ai (e.g. App Check mismatch on release APK).
+                // Consume the prefetched Gemini Share RPC whenever any eligible category
+                // wasn't generated directly via Firebase.ai.
                 val stillMissingForTarget = categoriesToRun.filter { it !in syncedCategories }
-                if (stillMissingForTarget.isNotEmpty() && GeminiShareSyncEngine.isGeminiShareUrl(_geminiShareUrl.value)) {
+                if (stillMissingForTarget.isNotEmpty() && sharePrefetchDeferred != null) {
                     _syncProgressLabel.value = "Gemini चैट से $targetDate के प्रश्न लाए जा रहे हैं..."
-                    val fallbackSynced = tryFastGeminiShareFallback(
+                    var fetchResult = sharePrefetchDeferred.await()
+                    if (fetchResult !is GeminiFetchResult.Success &&
+                        manual &&
+                        !GeminiShareSyncEngine.isRunningOnEmulator()
+                    ) {
+                        fetchResult = GeminiShareSyncEngine.fetchFromGeminiShareUrl(
+                            context = appContext,
+                            shareUrl = currentShareUrl,
+                            timeoutMs = 24_000L,
+                            allowWebViewFallback = true
+                        )
+                    }
+                    val fallbackSynced = saveGeminiFetchFallbackBatches(
+                        fetchResult = fetchResult,
                         targetDate = targetDate,
-                        shareUrl = _geminiShareUrl.value
+                        skipCategoriesForTargetDate = syncedCategories.toSet()
                     )
                     for ((cat, count) in fallbackSynced) {
                         if (count > 0 && cat !in syncedCategories) {
@@ -819,18 +872,17 @@ class CurrentAffairsViewModel(
                             notFoundMessagesByCat.remove(cat)
                         }
                     }
-                    // If fallback succeeded for National/Revision or any recent batch, clear failed link only when all synced
                     if (categoriesToRun.all { it in syncedCategories }) {
                         lastFailedVideoUrl = ""
                         lastFailedCategory = null
                         lastFailedIsRevision = false
                     }
+                } else {
+                    sharePrefetchDeferred?.cancel()
                 }
 
                 if (totalSyncedQuestions > 0) {
                     selectDateAndFocusMonth(targetDate)
-                    // Focus the synced category automatically if the user's current tab wasn't eligible yet
-                    // or if the active tab didn't sync (e.g. Rajasthan class pending while National synced).
                     if ((!selectedScheduled || !selectedEligibleNow || activeCat !in syncedCategories) && syncedCategories.isNotEmpty()) {
                         _selectedCategory.value = syncedCategories.first()
                     }
@@ -841,20 +893,20 @@ class CurrentAffairsViewModel(
 
                 val remainingErrors = errorMessagesByCat.values.toList()
                 val remainingNotices = notFoundMessagesByCat.values.toList()
-                if (remainingErrors.isNotEmpty()) {
-                    val combinedError = remainingErrors.joinToString("\n")
-                    _syncErrorMessage.value = combinedError
+                if (errorMessagesByCat.isNotEmpty()) {
+                    _syncErrorsByCategory.value = errorMessagesByCat.toMap()
                     if (manual && totalSyncedQuestions == 0) {
                         showToast(remainingErrors.first())
                     }
-                } else if (totalSyncedQuestions == 0 && remainingNotices.isNotEmpty()) {
-                    val combinedNotice = remainingNotices.joinToString("\n")
+                } else if (totalSyncedQuestions == 0 && notFoundMessagesByCat.isNotEmpty()) {
                     if (manual) {
-                        _syncErrorMessage.value = combinedNotice
+                        _syncErrorsByCategory.value = notFoundMessagesByCat.toMap()
                         showToast(remainingNotices.first())
+                    } else {
+                        _syncErrorsByCategory.value = emptyMap()
                     }
                 } else {
-                    _syncErrorMessage.value = null
+                    _syncErrorsByCategory.value = emptyMap()
                 }
 
                 val today = SyncAndVersionEngine.todayDateIst()
@@ -887,26 +939,24 @@ class CurrentAffairsViewModel(
         }
     }
 
-    private suspend fun tryFastGeminiShareFallback(
+    private suspend fun saveGeminiFetchFallbackBatches(
+        fetchResult: GeminiFetchResult,
         targetDate: String,
-        shareUrl: String
+        skipCategoriesForTargetDate: Set<CurrentAffairCategory>
     ): Map<CurrentAffairCategory, Int> {
-        val result = GeminiShareSyncEngine.fetchFromGeminiShareUrl(
-            context = appContext,
-            shareUrl = shareUrl,
-            timeoutMs = 24_000L,
-            allowWebViewFallback = false
-        )
-        if (result !is GeminiFetchResult.Success) return emptyMap()
+        if (fetchResult !is GeminiFetchResult.Success) return emptyMap()
 
         val batches = GeminiShareSyncEngine.parseGeminiChatIntoCategoryRecords(
-            rawText = result.rawText,
+            rawText = fetchResult.rawText,
             fallbackDate = targetDate
         )
         if (batches.isEmpty()) return emptyMap()
 
         val syncedForTargetDate = linkedMapOf<CurrentAffairCategory, Int>()
         for (batch in batches) {
+            if (batch.date == targetDate && batch.category in skipCategoriesForTargetDate) {
+                continue
+            }
             val classUrl = batch.classVideoUrl
             val saveRes = repository.saveDailyRecord(
                 date = batch.date,
@@ -1151,7 +1201,7 @@ class CurrentAffairsViewModel(
         _activeTab.value = BottomNavTab.HOME
         activeSyncJob = viewModelScope.launch {
             _isSyncing.value = true
-            _syncErrorMessage.value = null
+            _syncErrorsByCategory.value = emptyMap()
             _staleSnapshotLatestDate.value = null
             _syncProgressLabel.value = "YouTube लिंक से Gemini AI प्रश्न तैयार कर रहा है..."
             try {
@@ -1188,12 +1238,12 @@ class CurrentAffairsViewModel(
                             )
                         } else {
                             val err = "डेटाबेस में सेव करने में त्रुटि (${saveRes.exceptionOrNull()?.localizedMessage ?: "अज्ञात"})"
-                            _syncErrorMessage.value = err
+                            _syncErrorsByCategory.value = mapOf(_selectedCategory.value to err)
                             showToast(err)
                         }
                     }
                     is AutoSyncCategoryResult.NoClassFound -> {
-                        _syncErrorMessage.value = result.messageHi
+                        _syncErrorsByCategory.value = mapOf(_selectedCategory.value to result.messageHi)
                         showToast(result.messageHi)
                     }
                     is AutoSyncCategoryResult.Failure -> {
@@ -1202,7 +1252,7 @@ class CurrentAffairsViewModel(
                             lastFailedCategory = result.category
                             lastFailedIsRevision = result.isRevisionClass
                         }
-                        _syncErrorMessage.value = result.errorMessageHi
+                        _syncErrorsByCategory.value = mapOf(result.category to result.errorMessageHi)
                         showToast(result.errorMessageHi)
                     }
                 }

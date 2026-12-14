@@ -40,9 +40,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.AppBackgroundTheme
 import com.example.data.AppFontSize
-import com.example.data.CopyHistoryEntry
 import com.example.data.PinnedItem
-import com.example.data.SyncAndVersionEngine
 import com.example.data.VersionConfig
 import com.example.ui.DataUiState
 import com.example.ui.components.GlassChipButton
@@ -58,7 +56,6 @@ fun SettingsScreen(
     backgroundTheme: AppBackgroundTheme,
     fontSize: AppFontSize,
     pinnedItemsState: DataUiState<List<PinnedItem>>,
-    copyHistoryState: DataUiState<List<CopyHistoryEntry>>,
     versionConfig: VersionConfig,
     isUpdateAvailable: Boolean,
     isCheckingUpdate: Boolean,
@@ -66,13 +63,11 @@ fun SettingsScreen(
     onSelectFontSize: (AppFontSize) -> Unit,
     onCopyPinnedItem: (PinnedItem) -> Unit,
     onUnpinItem: (String) -> Unit,
-    onRecopyHistory: (CopyHistoryEntry) -> Unit,
     onCheckUpdate: () -> Unit,
     onOpenUpdateModal: () -> Unit
 ) {
     val palette = LocalAppPalette.current
     val pinnedItems = (pinnedItemsState as? DataUiState.Success)?.data.orEmpty()
-    val copyHistory = (copyHistoryState as? DataUiState.Success)?.data.orEmpty()
 
     Box(
         modifier = Modifier.fillMaxSize(),
@@ -278,71 +273,7 @@ fun SettingsScreen(
                 }
             }
 
-            // 5. 5-Day Copy-Paste History
-            item(key = "copy_history") {
-                SettingsSectionCard(
-                    title = "कॉपी-पेस्ट हिस्ट्री (केवल 5 दिन सुरक्षित)",
-                    icon = AppIcons.History,
-                    iconTint = palette.accentNational
-                ) {
-                    if (copyHistory.isEmpty()) {
-                        Text(
-                            text = "पिछले 5 दिनों की कोई कॉपी-पेस्ट हिस्ट्री नहीं है।",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = palette.textMuted
-                        )
-                    } else {
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            copyHistory.take(15).forEach { entry ->
-                                val countdown = SyncAndVersionEngine.getRemainingDaysLabel(
-                                    entry.createdAtMillis
-                                )
-                                Surface(
-                                    shape = RoundedCornerShape(14.dp),
-                                    color = palette.surfaceElevated,
-                                    border = BorderStroke(1.dp, palette.borderSubtle)
-                                ) {
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(10.dp),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Column(
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .padding(end = 8.dp)
-                                        ) {
-                                            Text(
-                                                text = "${entry.date} • $countdown",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = palette.accentRajasthan,
-                                                fontWeight = FontWeight.Bold
-                                            )
-                                            Spacer(modifier = Modifier.height(2.dp))
-                                            Text(
-                                                text = SyncAndVersionEngine.buildHistoryPreviewWithoutLinks(entry.preview),
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = palette.textSecondary,
-                                                maxLines = 2,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        }
-                                        GlassChipButton(
-                                            label = "कॉपी",
-                                            highlighted = false,
-                                            onClick = { onRecopyHistory(entry) }
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            // 6. Automatic In-App Update (Checks automatically on every app open)
+            // 5. Automatic In-App Update (Checks automatically on every app open)
             item(key = "app_update") {
                 SettingsSectionCard(
                     title = "ऐप ऑटो-अपडेट (बिना पुराना ऐप हटाए)",

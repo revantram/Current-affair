@@ -142,7 +142,6 @@ private fun CurrentAffairShell(
 
     val recordsState by viewModel.dailyRecordsState.collectAsStateWithLifecycle()
     val pinnedItemsState by viewModel.pinnedItemsState.collectAsStateWithLifecycle()
-    val copyHistoryState by viewModel.copyHistoryState.collectAsStateWithLifecycle()
 
     var pendingInstallUri by remember { mutableStateOf<Uri?>(null) }
 
@@ -302,7 +301,6 @@ private fun CurrentAffairShell(
                         backgroundTheme = backgroundTheme,
                         fontSize = fontSize,
                         pinnedItemsState = pinnedItemsState,
-                        copyHistoryState = copyHistoryState,
                         versionConfig = availableUpdateConfig,
                         isUpdateAvailable = isUpdateAvailable,
                         isCheckingUpdate = isCheckingUpdate,
@@ -325,15 +323,6 @@ private fun CurrentAffairShell(
                             )
                         },
                         onUnpinItem = viewModel::unpinById,
-                        onRecopyHistory = { entry ->
-                            copyToClipboard(context, entry.fullText)
-                            viewModel.logCopyAction(
-                                text = entry.fullText,
-                                date = entry.date,
-                                category = CurrentAffairCategory.fromWire(entry.category),
-                                toastMsg = "दोबारा कॉपी हो गया"
-                            )
-                        },
                         onCheckUpdate = { viewModel.checkForAppUpdates(manual = true) },
                         onOpenUpdateModal = viewModel::openUpdateModal
                     )

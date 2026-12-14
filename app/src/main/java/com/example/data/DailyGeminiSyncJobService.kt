@@ -104,7 +104,7 @@ class DailyGeminiSyncJobService : JobService() {
                         val shareRes = GeminiShareSyncEngine.fetchFromGeminiShareUrl(
                             context = applicationContext,
                             shareUrl = shareUrl,
-                            timeoutMs = 24_000L,
+                            timeoutMs = 55_000L,
                             allowWebViewFallback = false
                         )
                         if (shareRes is GeminiFetchResult.Success) {
@@ -113,6 +113,7 @@ class DailyGeminiSyncJobService : JobService() {
                                 fallbackDate = today
                             )
                             for (batch in batches) {
+                                if (batch.date == today && batch.category in existingToday) continue
                                 val saveRes = repo.saveDailyRecord(
                                     date = batch.date,
                                     category = batch.category,

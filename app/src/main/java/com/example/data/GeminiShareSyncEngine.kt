@@ -235,9 +235,9 @@ object GeminiShareSyncEngine {
         OkHttpClient.Builder()
             .followRedirects(true)
             .followSslRedirects(true)
-            .connectTimeout(10, TimeUnit.SECONDS)
-            .readTimeout(18, TimeUnit.SECONDS)
-            .callTimeout(25, TimeUnit.SECONDS)
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(45, TimeUnit.SECONDS)
+            .callTimeout(60, TimeUnit.SECONDS)
             .build()
     }
 
@@ -532,6 +532,28 @@ object GeminiShareSyncEngine {
         return turns
     }
 
+    internal fun selectLatestQaTurns(
+        allTurns: List<String>,
+        recentAllowedDates: Set<String> = SyncAndVersionEngine.recentDatesIst(days = 6).toSet()
+    ): List<String> {
+        val qaTurns = allTurns.filter {
+            !isGeminiMetaChatter(it) && hasMeaningfulCurrentAffairsText(it)
+        }
+        if (qaTurns.size <= 14) return qaTurns
+
+        // ujx1Bf returns turns in chronological order (oldest -> newest). Keep the newest turns
+        // plus any turns explicitly tagged with dates in the recent 6-day window (never take(12)
+        // from the top of the conversation, which could drop today's Dec 14 turn).
+        val recentIndexed = qaTurns.mapIndexedNotNull { idx, turn ->
+            val headerDates = SyncAndVersionEngine.extractAllDatesFromTitle(turn.take(650))
+            if (headerDates.any { it in recentAllowedDates }) idx else null
+        }
+        val minKeepIdx = (recentIndexed.minOrNull() ?: (qaTurns.size - 14))
+            .coerceAtMost(qaTurns.size - 14)
+            .coerceAtLeast(qaTurns.size - 24)
+        return qaTurns.subList(minKeepIdx, qaTurns.size)
+    }
+
     private fun fetchShareTurnsViaBatchExecute(
         resolvedUrl: String,
         html: String
@@ -548,46 +570,41 @@ object GeminiShareSyncEngine {
         rpcUrlBuilder.append("&hl=hi&rt=c")
 
         val fReq = "[[[\"ujx1Bf\",\"[null,\\\"$shareId\\\"]\",null,\"generic\"]]]"
-        val rpcReq = Request.Builder()
-            .url(rpcUrlBuilder.toString())
-            .header("User-Agent", MOBILE_CHROME_UA)
-            .header("Accept-Language", "hi-IN,hi;q=0.9,en-US;q=0.8,en;q=0.7")
-            .header("Origin", "https://gemini.google.com")
-            .header("Referer", resolvedUrl)
-            .header("Cache-Control", "no-cache, no-store, max-age=0")
-            .header("Pragma", "no-cache")
-            .header("Cookie", "CONSENT=YES+cb; SOCS=CAESEwgDEgk0ODE3Nzk3MjQaAmhpIAEaBgiA_LyaBg")
-            .post(FormBody.Builder().add("f.req", fReq).build())
-            .build()
+        val rpcUrl = rpcUrlBuilder.toString()
 
-        return shareHttpClient.newCall(rpcReq).execute().use { resp ->
-            if (!resp.isSuccessful) {
-                Log.w(TAG, "Gemini ujx1Bf RPC HTTP ${resp.code}")
-                return@use ""
-            }
-            val rpcBody = resp.body?.string().orEmpty()
-            val allTurns = extractAssistantTurnsFromBatchExecute(rpcBody)
-            if (allTurns.isEmpty()) return@use ""
+        repeat(2) { attempt ->
+            try {
+                val rpcReq = Request.Builder()
+                    .url(rpcUrl)
+                    .header("User-Agent", MOBILE_CHROME_UA)
+                    .header("Accept-Language", "hi-IN,hi;q=0.9,en-US;q=0.8,en;q=0.7")
+                    .header("Origin", "https://gemini.google.com")
+                    .header("Referer", resolvedUrl)
+                    .header("Cache-Control", "no-cache, no-store, max-age=0")
+                    .header("Pragma", "no-cache")
+                    .header("Cookie", "CONSENT=YES+cb; SOCS=CAESEwgDEgk0ODE3Nzk3MjQaAmhpIAEaBgiA_LyaBg")
+                    .post(FormBody.Builder().add("f.req", fReq).build())
+                    .build()
 
-            // Keep ONLY the newest turns (never prepend qaTurns.take(3) onboarding setup replies
-            // from the top of the conversation, which have no date and could pollute today).
-            val qaTurns = allTurns.filter {
-                !isGeminiMetaChatter(it) && hasMeaningfulCurrentAffairsText(it)
-            }
-            val boundedTurns = if (qaTurns.size > 12) {
-                val firstDate = SyncAndVersionEngine.extractDateFromTitle(qaTurns.first().take(500))
-                val lastDate = SyncAndVersionEngine.extractDateFromTitle(qaTurns.last().take(500))
-                if (firstDate != null && lastDate != null && firstDate > lastDate) {
-                    qaTurns.take(12)
-                } else {
-                    qaTurns.takeLast(12)
+                val extracted = shareHttpClient.newCall(rpcReq).execute().use { resp ->
+                    if (!resp.isSuccessful) {
+                        Log.w(TAG, "Gemini ujx1Bf RPC HTTP ${resp.code} (attempt ${attempt + 1})")
+                        return@use ""
+                    }
+                    val rpcBody = resp.body?.string().orEmpty()
+                    val allTurns = extractAssistantTurnsFromBatchExecute(rpcBody)
+                    if (allTurns.isEmpty()) return@use ""
+                    val boundedTurns = selectLatestQaTurns(allTurns)
+                    if (boundedTurns.isEmpty()) "" else boundedTurns.joinToString("\n\n")
                 }
-            } else {
-                qaTurns
+                if (extracted.isNotBlank()) return extracted
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Gemini ujx1Bf RPC attempt ${attempt + 1} failed: ${e.message}")
             }
-
-            if (boundedTurns.isEmpty()) "" else boundedTurns.joinToString("\n\n")
         }
+        return ""
     }
 
     private suspend fun fetchShareTextViaOkHttp(cleanUrl: String): Pair<String, String> =
@@ -602,27 +619,27 @@ object GeminiShareSyncEngine {
                     .header("Pragma", "no-cache")
                     .header("Cookie", "CONSENT=YES+cb; SOCS=CAESEwgDEgk0ODE3Nzk3MjQaAmhpIAEaBgiA_LyaBg")
                     .build()
-                shareHttpClient.newCall(req).execute().use { resp ->
-                    val resolved = resp.request.url.toString()
+                val (resolved, html) = shareHttpClient.newCall(req).execute().use { resp ->
+                    val resolvedUrl = resp.request.url.toString()
                     if (!resp.isSuccessful) {
                         Log.w(TAG, "OkHttp status ${resp.code} for $cleanUrl")
-                        return@withContext "" to resolved
+                        return@use resolvedUrl to ""
                     }
-                    val html = resp.body?.string().orEmpty()
-                    if (html.isBlank()) return@withContext "" to resolved
-
-                    // Layer 1 (primary): Public Gemini Share batchexecute RPC (`ujx1Bf`)
-                    val rpcText = runCatching { fetchShareTurnsViaBatchExecute(resolved, html) }
-                        .onFailure { Log.w(TAG, "Gemini batchexecute fetch failed: ${it.message}") }
-                        .getOrDefault("")
-                    if (rpcText.isNotBlank() && hasMeaningfulCurrentAffairsText(rpcText)) {
-                        return@withContext rpcText to resolved
-                    }
-
-                    // Layer 2: Embedded SSR / AF_initDataCallback HTML text
-                    val extracted = extractTextFromGeminiHtml(html)
-                    extracted to resolved
+                    resolvedUrl to resp.body?.string().orEmpty()
                 }
+                if (html.isBlank()) return@withContext "" to resolved
+
+                // Layer 1 (primary): Public Gemini Share batchexecute RPC (`ujx1Bf`)
+                val rpcText = runCatching { fetchShareTurnsViaBatchExecute(resolved, html) }
+                    .onFailure { Log.w(TAG, "Gemini batchexecute fetch failed: ${it.message}") }
+                    .getOrDefault("")
+                if (rpcText.isNotBlank() && hasMeaningfulCurrentAffairsText(rpcText)) {
+                    return@withContext rpcText to resolved
+                }
+
+                // Layer 2: Embedded SSR / AF_initDataCallback HTML text
+                val extracted = extractTextFromGeminiHtml(html)
+                extracted to resolved
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

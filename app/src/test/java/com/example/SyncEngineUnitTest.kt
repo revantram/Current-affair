@@ -631,4 +631,49 @@ class SyncEngineUnitTest {
         assertFalse(dec14Nat.items.any { it.title.contains("एक तय समय चुनें") })
         assertTrue(dec14Nat.items.first().title.contains("G20"))
     }
+
+    @Test
+    fun selectLatestQaTurnsNeverDropsDec14EvenWhenEarlyTurnMentionsFutureDate() {
+        val earlyTurnWithFutureDate = """
+            ### वार्षिक परीक्षा कैलेंडर (31 दिसंबर तक की योजना)
+            * **प्रश्न:** आगामी परीक्षाओं की तैयारी कब तक पूरी करनी है?
+            * **उत्तर:** 31 दिसंबर 2026 तक।
+            * **विवरण:** **नियमित रिवीजन** जारी रखें।
+        """.trimIndent()
+
+        val fillerTurns = (1..15).map { idx ->
+            """
+            ### राष्ट्रीय एवं अंतर्राष्ट्रीय करंट अफेयर्स ($idx दिसंबर 2026)
+            * **प्रश्न:** $idx दिसंबर 2026 का प्रमुख राष्ट्रीय करंट अफेयर प्रश्न क्या है?
+            * **उत्तर:** उत्तर क्रमांक $idx
+            * **विवरण:** **मुख्य तथ्य $idx**।
+            """.trimIndent()
+        }
+
+        val dec14LatestTurn = """
+            ### भाग 1: राष्ट्रीय एवं अंतर्राष्ट्रीय करेंट अफेयर्स (14 दिसंबर 2026 — कुमार गौरव सर, Episode 2256)
+            * **वीडियो लिंक:** [http://www.youtube.com/watch?v=xNyPJSV34oU](http://www.youtube.com/watch?v=xNyPJSV34oU)
+            **1. अमेरिका (USA) की मेजबानी में 'G20 समिट 2026' प्रारंभ**
+            * **प्रश्न:** 14 और 15 दिसंबर 2026 को 'G20 शिखर सम्मेलन 2026' कहाँ आयोजित हो रहा है?
+            * **उत्तर:** संयुक्त राज्य अमेरिका (USA)
+            * **विवरण:**
+              * आयोजन स्थल: **मियामी, फ्लोरिडा**।
+            """.trimIndent()
+
+        val allTurns = listOf(earlyTurnWithFutureDate) + fillerTurns + listOf(dec14LatestTurn)
+        val selected = GeminiShareSyncEngine.selectLatestQaTurns(
+            allTurns = allTurns,
+            recentAllowedDates = setOf("2026-12-14", "2026-12-13", "2026-12-12")
+        )
+        assertTrue("Newest 14 दिसंबर turn must be retained", selected.any { it.contains("14 दिसंबर 2026") && it.contains("G20") })
+        assertFalse("Oldest unrelated turn must not be retained over Dec 14", selected.any { it.contains("वार्षिक परीक्षा कैलेंडर") })
+
+        val batches = GeminiShareSyncEngine.parseGeminiChatIntoCategoryRecords(
+            rawText = selected.joinToString("\n\n"),
+            fallbackDate = "2026-12-14"
+        )
+        val dec14 = batches.firstOrNull { it.date == "2026-12-14" && it.category == CurrentAffairCategory.NATIONAL_INTERNATIONAL }
+        assertTrue("Dec 14 National batch must parse cleanly", dec14 != null && dec14.items.isNotEmpty())
+        assertEquals("https://www.youtube.com/watch?v=xNyPJSV34oU", dec14!!.classVideoUrl)
+    }
 }
