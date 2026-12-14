@@ -1,13 +1,13 @@
 {
-  "currentVersion": "2.1.10",
-  "latestVersion": "2.1.10",
-  "releaseTag": "v2.1.10",
+  "currentVersion": "2.1.11",
+  "latestVersion": "2.1.11",
+  "releaseTag": "v2.1.11",
   "githubRepo": "revantram/Current-affair",
-  "releaseTitle": "नया अपडेट v2.1.10 उपलब्ध है",
+  "releaseTitle": "नया अपडेट v2.1.11 उपलब्ध है",
   "changelog": [
-    "Firebase App Check और AI Logic बैकएंड सिंक अपडेट किया गया",
-    "HTTP 403 आने पर इंस्टॉल किए गए APK का असली SHA-1 व सटीक कारण सीधे स्क्रीन पर दिखेगा",
-    "आज के राष्ट्रीय व राजस्थान करंट अफेयर्स ऑटो-सिंक और धीमे नेटवर्क सपोर्ट के साथ"
+    "Firebase App Check बैकग्राउंड रीट्राई सीमा (Too many attempts) ठीक की गई",
+    "APK का असली SHA-1 और SHA-256 सीधे त्रुटि कार्ड में दिखेगा",
+    "धीमे नेटवर्क पर तेज़ सिंक और 'Gemini ऐप में खोलें' 1-टैप बैकअप"
   ],
   "downloadUrl": ""
 }

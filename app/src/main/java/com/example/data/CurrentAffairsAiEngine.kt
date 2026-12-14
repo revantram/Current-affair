@@ -4,7 +4,9 @@ import android.util.Log
 import com.example.BuildConfig
 import com.example.EXPECTED_PROVISIONED_SHA1
 import com.example.activeAppCheckMode
+import com.example.firstRealAppCheckCause
 import com.example.installedApkSha1
+import com.example.installedApkSha256
 import com.example.lastAppCheckFailureCause
 import com.example.warmUpAppCheckToken
 import com.google.firebase.Firebase
@@ -241,13 +243,15 @@ object CurrentAffairsAiEngine {
     }
 
     private fun formatAiErrorDiagnostic(rawMsg: String): String {
-        if ("app check" !in rawMsg.lowercase()) return ""
-        val cause = lastAppCheckFailureCause?.takeIf { it.isNotBlank() }
-        return if (cause != null) {
-            " [$activeAppCheckMode • v${BuildConfig.VERSION_NAME} • $cause]"
-        } else {
-            " [$activeAppCheckMode • v${BuildConfig.VERSION_NAME}]"
+        val lower = rawMsg.lowercase()
+        val isAppCheck = "app check" in lower || "403" in lower || "attestation" in lower || "too many attempts" in lower
+        if (!isAppCheck) return ""
+        val realCause = (firstRealAppCheckCause ?: lastAppCheckFailureCause)?.takeIf { it.isNotBlank() }
+        val shaTag = installedApkSha1.trim().takeIf { it.isNotBlank() }?.let { sha ->
+            if (sha.equals(EXPECTED_PROVISIONED_SHA1, ignoreCase = true)) "SHA1:MATCH" else "SHA1:$sha"
         }
+        val parts = listOfNotNull(activeAppCheckMode, "v${BuildConfig.VERSION_NAME}", shaTag, realCause)
+        return " [${parts.joinToString(" • ")}]"
     }
 
     private fun buildFriendlyAiErrorMessage(
@@ -255,24 +259,20 @@ object CurrentAffairsAiEngine {
         e: Exception
     ): String {
         val rawMsg = e.localizedMessage ?: "Gemini AI सिंक में त्रुटि आई"
-        val isAppCheck = isAppCheckFailure(e) || "app check" in rawMsg.lowercase()
+        val isAppCheck = isAppCheckFailure(e) || "app check" in rawMsg.lowercase() || "too many attempts" in rawMsg.lowercase()
         if (!isAppCheck) {
             return "${category.labelHi}: $rawMsg"
         }
-        val cause = lastAppCheckFailureCause?.takeIf { it.isNotBlank() }.orEmpty()
-        val combinedLower = "$rawMsg $cause".lowercase()
-        val isAttestation403 = "403" in combinedLower || "attestation" in combinedLower
-        return if (isAttestation403) {
-            val runtimeSha1 = installedApkSha1.trim()
-            if (runtimeSha1.isNotBlank() && !runtimeSha1.equals(EXPECTED_PROVISIONED_SHA1, ignoreCase = true)) {
-                "${category.labelHi}: Firebase App Check विफल (HTTP 403) — इस APK का असली SHA-1 ($runtimeSha1) Firebase से अलग है। इसे Firebase में जोड़ें या 'Gemini ऐप में खोलें' उपयोग करें। [$activeAppCheckMode • v${BuildConfig.VERSION_NAME}]"
-            } else {
-                val detail = cause.takeIf { it.isNotBlank() }?.let { " ($it)" }.orEmpty()
-                "${category.labelHi}: Firebase App Check सत्यापन विफल (HTTP 403)$detail। तब तक 'Gemini ऐप में खोलें' से 1 टैप में प्रश्न तैयार करें। [$activeAppCheckMode • SHA1:${runtimeSha1.take(11)} • v${BuildConfig.VERSION_NAME}]"
-            }
+        val realCause = (firstRealAppCheckCause ?: lastAppCheckFailureCause)?.takeIf { it.isNotBlank() }.orEmpty()
+        val runtimeSha1 = installedApkSha1.trim()
+        val runtimeSha256 = installedApkSha256.trim()
+        return if (runtimeSha1.isNotBlank() && !runtimeSha1.equals(EXPECTED_PROVISIONED_SHA1, ignoreCase = true)) {
+            val sha256Note = runtimeSha256.takeIf { it.isNotBlank() }?.let { " | SHA-256: $it" }.orEmpty()
+            "${category.labelHi}: Firebase App Check विफल — इस APK की असली key Firebase से अलग है। Firebase में जोड़ें: SHA-1: $runtimeSha1$sha256Note [$activeAppCheckMode • v${BuildConfig.VERSION_NAME}]"
         } else {
-            val diag = formatAiErrorDiagnostic(rawMsg)
-            "${category.labelHi}: $rawMsg$diag"
+            val detail = realCause.takeIf { it.isNotBlank() }?.let { " ($it)" }.orEmpty()
+            val shaStatus = if (runtimeSha1.isNotBlank()) "SHA1:MATCH" else "SHA1:UNKNOWN"
+            "${category.labelHi}: Firebase App Check विफल$detail — तब तक 'Gemini ऐप में खोलें' से 1 टैप में प्रश्न तैयार करें। [$activeAppCheckMode • $shaStatus • v${BuildConfig.VERSION_NAME}]"
         }
     }
 

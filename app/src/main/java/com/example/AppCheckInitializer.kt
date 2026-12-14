@@ -40,11 +40,19 @@ var lastAppCheckFailureCause: String? = null
     private set
 
 @Volatile
+var firstRealAppCheckCause: String? = null
+    private set
+
+@Volatile
 var installedApkSha1: String = ""
     private set
 
+@Volatile
+var installedApkSha256: String = ""
+    private set
+
 @Suppress("DEPRECATION")
-private fun resolveApkSigningSha1(context: Context): String {
+private fun resolveApkSigningFingerprints(context: Context): Pair<String, String> {
     return runCatching {
         val pm = context.packageManager
         val pkg = context.packageName
@@ -68,10 +76,13 @@ private fun resolveApkSigningSha1(context: Context): String {
             val info = pm.getPackageInfo(pkg, PackageManager.GET_SIGNATURES)
             info.signatures?.firstOrNull()?.toByteArray()
         }
-        if (rawCertBytes == null || rawCertBytes.isEmpty()) return@runCatching ""
-        val digest = MessageDigest.getInstance("SHA-1").digest(rawCertBytes)
-        digest.joinToString(":") { b -> "%02X".format(b) }
-    }.getOrDefault("")
+        if (rawCertBytes == null || rawCertBytes.isEmpty()) return@runCatching "" to ""
+        val sha1 = MessageDigest.getInstance("SHA-1").digest(rawCertBytes)
+            .joinToString(":") { b -> "%02X".format(b) }
+        val sha256 = MessageDigest.getInstance("SHA-256").digest(rawCertBytes)
+            .joinToString(":") { b -> "%02X".format(b) }
+        sha1 to sha256
+    }.getOrDefault("" to "")
 }
 
 private fun resolveRecaptchaSiteKey(context: Context): String {
@@ -158,13 +169,21 @@ suspend fun warmUpAppCheckToken(forceRefresh: Boolean = false): String? {
             val msg = finalErr.message?.trim().orEmpty()
             if (msg.isNotBlank()) {
                 append(": ")
-                append(msg.take(160))
+                append(msg.take(220))
+            }
+            val nested = finalErr.cause?.message?.trim().orEmpty()
+            if (nested.isNotBlank() && nested !in msg) {
+                append(" -> ")
+                append(nested.take(120))
             }
         } else {
             append("Unknown attestation error")
         }
     }
     lastAppCheckFailureCause = causeSummary
+    if ("too many attempts" !in causeSummary.lowercase()) {
+        firstRealAppCheckCause = causeSummary
+    }
     Log.e(APP_CHECK_TAG, "App Check attestation failed: $causeSummary", finalErr)
     return causeSummary
 }
@@ -181,7 +200,9 @@ fun configureAppCheck(context: Context, intent: Intent?) {
     try {
         val appContext = context.applicationContext ?: context
         if (installedApkSha1.isBlank()) {
-            installedApkSha1 = resolveApkSigningSha1(appContext)
+            val (sha1, sha256) = resolveApkSigningFingerprints(appContext)
+            installedApkSha1 = sha1
+            installedApkSha256 = sha256
         }
         if (FirebaseApp.getApps(appContext).isEmpty()) {
             FirebaseApp.initializeApp(appContext)
@@ -210,7 +231,6 @@ fun configureAppCheck(context: Context, intent: Intent?) {
                 appCheck.installAppCheckProviderFactory(
                     DebugAppCheckProviderFactory.getInstance()
                 )
-                appCheck.setTokenAutoRefreshEnabled(true)
                 activeAppCheckMode = "DebugToken"
                 isAppCheckInstalled.set(true)
                 Log.d(APP_CHECK_TAG, "App Check debug secret configured and DebugAppCheckProviderFactory installed.")
@@ -218,7 +238,6 @@ fun configureAppCheck(context: Context, intent: Intent?) {
                 appCheck.installAppCheckProviderFactory(
                     DebugAppCheckProviderFactory.getInstance()
                 )
-                appCheck.setTokenAutoRefreshEnabled(true)
                 activeAppCheckMode = "DebugToken(Persisted)"
                 isAppCheckInstalled.set(true)
                 Log.d(APP_CHECK_TAG, "Persisted App Check debug token active; DebugAppCheckProviderFactory installed.")
@@ -228,7 +247,6 @@ fun configureAppCheck(context: Context, intent: Intent?) {
                 appCheck.installAppCheckProviderFactory(
                     RecaptchaAppCheckProviderFactory.getInstance(siteKey)
                 )
-                appCheck.setTokenAutoRefreshEnabled(true)
                 activeAppCheckMode = "reCAPTCHA(DebugDevice)"
                 isAppCheckInstalled.set(true)
                 Log.d(APP_CHECK_TAG, "No debug token extra on device; installed RecaptchaAppCheckProviderFactory.")
@@ -236,7 +254,6 @@ fun configureAppCheck(context: Context, intent: Intent?) {
                 appCheck.installAppCheckProviderFactory(
                     DebugAppCheckProviderFactory.getInstance()
                 )
-                appCheck.setTokenAutoRefreshEnabled(true)
                 activeAppCheckMode = "DebugFallback"
                 isAppCheckInstalled.set(true)
                 Log.w(APP_CHECK_TAG, "No debug token or reCAPTCHA site key found; fell back to DebugAppCheckProviderFactory.")
@@ -246,7 +263,6 @@ fun configureAppCheck(context: Context, intent: Intent?) {
                 appCheck.installAppCheckProviderFactory(
                     RecaptchaAppCheckProviderFactory.getInstance(siteKey)
                 )
-                appCheck.setTokenAutoRefreshEnabled(true)
                 activeAppCheckMode = "reCAPTCHA(Release)"
                 isAppCheckInstalled.set(true)
                 Log.d(APP_CHECK_TAG, "RecaptchaAppCheckProviderFactory installed for release build.")
