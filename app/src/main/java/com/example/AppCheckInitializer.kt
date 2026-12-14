@@ -29,7 +29,7 @@ private const val RECAPTCHA_SITE_KEY_RES = "recaptcha_site_key"
 private val isAppCheckInstalled = AtomicBoolean(false)
 
 const val EXPECTED_PROVISIONED_SHA1 =
-    "3B:D1:05:42:7E:59:FD:6F:D7:9B:9F:47:84:CE:7E:0F:CD:CC:EE:2E"
+    "8E:2A:FC:42:E6:11:2A:1E:E3:41:62:87:39:C1:5E:3F:4B:EB:1D:79"
 
 @Volatile
 var activeAppCheckMode: String = "uninitialized"
