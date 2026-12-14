@@ -703,8 +703,8 @@ object CurrentAffairsAiEngine {
                 appendLine("${idx + 1}. शीर्षक: ${item.title}")
                 appendLine("प्रश्न: ${item.question}")
                 appendLine("उत्तर: ${item.answer}")
-                if (item.notes.isNotEmpty()) {
-                    appendLine("मुख्य बिंदु: ${item.notes.joinToString(" | ")}")
+                if (item.detail.isNotBlank()) {
+                    appendLine("मुख्य बिंदु: ${item.detail}")
                 }
                 appendLine()
             }
@@ -722,14 +722,18 @@ object CurrentAffairsAiEngine {
         }
         return try {
             val response = callWithFallback(
-                primary = groundedModel,
-                fallback = groundedFallbackModel,
+                primary = primarySearchModel,
+                fallback = fallbackSearchModel,
                 primaryTimeoutMs = 45_000L,
                 fallbackTimeoutMs = 45_000L
             ) { model ->
                 model.generateContent(verifyPrompt)
             }
-            val verified = parseQaItemsFromJson(response.text.orEmpty())
+            val verified = parseStructuredQaJson(
+                rawText = response.text.orEmpty(),
+                category = category,
+                defaultDate = date
+            )
             if (verified.isNotEmpty()) verified else items
         } catch (e: CancellationException) {
             throw e
