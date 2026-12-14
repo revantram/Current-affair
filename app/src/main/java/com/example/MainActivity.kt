@@ -217,6 +217,12 @@ private fun CurrentAffairShell(
                             )
                         },
                         onDismissSyncError = viewModel::clearSyncError,
+                        onOpenGeminiAppWithPrompt = {
+                            val promptBundle = viewModel.buildBackupGeminiPromptForClipboard()
+                            copyToClipboard(context, promptBundle)
+                            viewModel.showToast("क्लास लिंक और प्रॉम्प्ट कॉपी हो गया — Gemini में पेस्ट करें")
+                            openGeminiAppOrWeb(context)
+                        },
                         onOpenLiveGeminiBrowser = viewModel::openLiveGeminiBrowser,
                         onOpenPasteModal = viewModel::openPasteModal,
                         onCancelSync = { viewModel.cancelActiveSync(showFeedback = true) },
@@ -503,6 +509,15 @@ private fun openExternalUrl(context: Context, url: String) {
     } catch (_: Exception) {
         // Gracefully ignore if no browser handles the URL
     }
+}
+
+private fun openGeminiAppOrWeb(context: Context) {
+    val geminiLaunch = context.packageManager.getLaunchIntentForPackage("com.google.android.apps.bard")
+    if (geminiLaunch != null) {
+        geminiLaunch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        if (runCatching { context.startActivity(geminiLaunch) }.isSuccess) return
+    }
+    openExternalUrl(context, "https://gemini.google.com/app")
 }
 
 private fun shareTextToWhatsAppOrChooser(context: Context, text: String) {

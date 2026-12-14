@@ -450,5 +450,22 @@ class SyncEngineUnitTest {
                 fallbackCategory = CurrentAffairCategory.RAJASTHAN
             )
         )
+
+        // Exact link + Hindi prompt builder for 1-tap Gemini backup
+        val natPromptBundle = CurrentAffairsAiEngine.buildPromptWithVideoLink(
+            videoUrl = "https://www.youtube.com/live/_EaNzrehSj0",
+            category = CurrentAffairCategory.NATIONAL_INTERNATIONAL,
+            isRevisionClass = false
+        )
+        assertTrue(natPromptBundle.startsWith("https://www.youtube.com/watch?v=_EaNzrehSj0\n\n"))
+        assertTrue(natPromptBundle.contains("20 मिनट के बाद"))
+
+        val revPromptBundle = CurrentAffairsAiEngine.buildPromptWithVideoLink(
+            videoUrl = "https://youtu.be/RevVideo123",
+            category = CurrentAffairCategory.NATIONAL_INTERNATIONAL,
+            isRevisionClass = true
+        )
+        assertTrue(revPromptBundle.startsWith("https://www.youtube.com/watch?v=RevVideo123\n\n"))
+        assertTrue(revPromptBundle.contains("रिवीजन / महारिवीजन"))
     }
 }

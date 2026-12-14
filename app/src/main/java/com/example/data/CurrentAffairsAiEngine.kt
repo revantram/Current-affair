@@ -11,6 +11,7 @@ import com.google.firebase.ai.type.RequestTimeoutException
 import com.google.firebase.ai.type.Schema
 import com.google.firebase.ai.type.ServerException
 import com.google.firebase.ai.type.ThinkingLevel
+import com.google.firebase.ai.type.Tool
 import com.google.firebase.ai.type.content
 import com.google.firebase.ai.type.generationConfig
 import com.google.firebase.ai.type.thinkingConfig
@@ -61,7 +62,10 @@ sealed interface AutoSyncCategoryResult {
     data class Failure(
         val date: String,
         val category: CurrentAffairCategory,
-        val errorMessageHi: String
+        val errorMessageHi: String,
+        val discoveredVideoUrl: String = "",
+        val discoveredVideoTitle: String = "",
+        val isRevisionClass: Boolean = false
     ) : AutoSyncCategoryResult
 }
 
@@ -133,6 +137,14 @@ object CurrentAffairsAiEngine {
         }
     }
 
+    private fun buildSearchConfig(level: ThinkingLevel) = generationConfig {
+        maxOutputTokens = 12288
+        temperature = 0.2f
+        thinkingConfig = thinkingConfig {
+            thinkingLevel = level
+        }
+    }
+
     // Lazily initialized so FirebaseApp and App Check finish setup before first AI call.
     private val primaryModel: GenerativeModel by lazy {
         Firebase.ai.generativeModel(
@@ -148,6 +160,33 @@ object CurrentAffairsAiEngine {
             generationConfig = buildConfig(ThinkingLevel.MINIMAL),
             systemInstruction = systemPrompt
         )
+    }
+
+    // Google Search grounded models used as Path C if YouTube blocks timedtext captions AND
+    // direct YouTube fileData hits a long-video token limit or unsupported-URI error.
+    private val primarySearchModel: GenerativeModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = "gemini-4-hydrogen",
+            generationConfig = buildSearchConfig(ThinkingLevel.LOW),
+            systemInstruction = systemPrompt,
+            tools = listOf(Tool.googleSearch())
+        )
+    }
+
+    private val fallbackSearchModel: GenerativeModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = "gemini-3.5-flash-lite",
+            generationConfig = buildSearchConfig(ThinkingLevel.MINIMAL),
+            systemInstruction = systemPrompt,
+            tools = listOf(Tool.googleSearch())
+        )
+    }
+
+    private fun isAppCheckFailure(e: Throwable): Boolean {
+        val msg = e.message.orEmpty().lowercase()
+        return "app check" in msg ||
+            "appcheck" in msg ||
+            "403" in msg && ("token" in msg || "attestation" in msg || "permission" in msg)
     }
 
     private fun isTransientAiFailure(e: Exception): Boolean {
@@ -166,12 +205,14 @@ object CurrentAffairsAiEngine {
     }
 
     private suspend fun <T> runWithFallback(
+        primary: GenerativeModel = primaryModel,
+        fallback: GenerativeModel = fallbackModel,
         primaryTimeoutMs: Long = PRIMARY_TIMEOUT_MS,
         fallbackTimeoutMs: Long = FALLBACK_TIMEOUT_MS,
         block: suspend (GenerativeModel) -> T
     ): T {
         try {
-            return withTimeout(primaryTimeoutMs) { block(primaryModel) }
+            return withTimeout(primaryTimeoutMs) { block(primary) }
         } catch (e: TimeoutCancellationException) {
             currentCoroutineContext().ensureActive()
             Log.w(AI_TAG, "Primary model timed out after ${primaryTimeoutMs}ms; falling back", e)
@@ -183,7 +224,7 @@ object CurrentAffairsAiEngine {
             }
             Log.w(AI_TAG, "Primary model hit transient error; falling back", e)
         }
-        return withTimeout(fallbackTimeoutMs) { block(fallbackModel) }
+        return withTimeout(fallbackTimeoutMs) { block(fallback) }
     }
 
     private val moshi: Moshi by lazy {
@@ -247,6 +288,28 @@ object CurrentAffairsAiEngine {
                 "इस वीडियो में 20 मिनट के बाद चर्चा किए गए प्रमुख करंट अफेयर्स प्रश्नों को पूरी डिटेल के साथ बना कर दो।"
             CurrentAffairCategory.RAJASTHAN ->
                 "इस क्लास में दिए गए सभी करंट अफेयर्स प्रश्नों की सूची दो थोड़ी डिटेल में।"
+        }
+    }
+
+    /**
+     * Builds the exact ready-to-paste YouTube class link + Hindi prompt for 1-tap backup in the
+     * official Google Gemini app whenever a device hits an offline/network or App Check block.
+     */
+    fun buildPromptWithVideoLink(
+        videoUrl: String,
+        category: CurrentAffairCategory,
+        isRevisionClass: Boolean = false
+    ): String {
+        val cleanUrl = SyncAndVersionEngine.extractCopyableClassLink(videoUrl)
+        val prompt = promptInstructionForCategory(category, isRevisionClass = isRevisionClass)
+        return if (cleanUrl.isNotBlank()) {
+            "$cleanUrl\n\n$prompt"
+        } else {
+            val channelHint = when (category) {
+                CurrentAffairCategory.RAJASTHAN -> "Utkarsh Rajasthan Exams (${category.channelHandle}) की आज की राजस्थान करंट अफेयर क्लास"
+                CurrentAffairCategory.NATIONAL_INTERNATIONAL -> "Utkarsh Classes Jodhpur (${category.channelHandle}) की आज की करंट अफेयर क्लास"
+            }
+            "$channelHint\n\n$prompt"
         }
     }
 
@@ -402,8 +465,158 @@ object CurrentAffairsAiEngine {
     }
 
     /**
+     * Path C: Grounded Google Search fallback via Firebase AI Logic (`Tool.googleSearch()`).
+     * Used ONLY when YouTube blocks timedtext captions AND direct `fileData` fails (e.g., 2-hour
+     * Maha-Revision video exceeding video token budget or unsupported YouTube URI HTTP 400).
+     * Never called on App Check errors and never fabricates unverified facts.
+     */
+    suspend fun generateGroundedNotesWithSearch(
+        videoContext: YouTubeVideoContext,
+        date: String,
+        category: CurrentAffairCategory,
+        isRevisionClass: Boolean = SyncAndVersionEngine.isRevisionOrMahaRevisionClass(videoContext.title)
+    ): List<QaItem> {
+        val watchUrl = SyncAndVersionEngine.normalizeYouTubeWatchUrl(
+            videoContext.watchUrl.ifBlank { videoContext.originalUrl }
+        )
+        val descSnippet = videoContext.description
+            .replace(Regex("https?://\\S+"), "")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+            .take(1500)
+
+        val searchPrompt = buildString {
+            appendLine("तारीख: $date")
+            appendLine("श्रेणी: ${category.labelHi}")
+            if (videoContext.title.isNotBlank()) {
+                appendLine("यूट्यूब क्लास शीर्षक: ${videoContext.title}")
+            }
+            if (videoContext.authorName.isNotBlank()) {
+                appendLine("चैनल: ${videoContext.authorName}")
+            }
+            if (watchUrl.isNotBlank()) {
+                appendLine("क्लास लिंक: $watchUrl")
+            }
+            if (descSnippet.isNotBlank()) {
+                appendLine("क्लास विवरण: $descSnippet")
+            }
+            appendLine()
+            appendLine("मुख्य कार्य:")
+            appendLine(promptInstructionForCategory(category, isRevisionClass = isRevisionClass))
+            appendLine()
+            appendLine("Google Search का उपयोग करके उपरोक्त तारीख ($date) और इस Utkarsh क्लास (${videoContext.title}) के सत्यापित, वास्तविक करंट अफेयर्स प्रश्न-उत्तर ही लिखें। कोई भी काल्पनिक या असत्यापित तथ्य न लिखें।")
+            appendLine("आउटपुट केवल नीचे दिए गए 4-लाइन हिंदी फ़ॉर्मेट में दें (बिना किसी अतिरिक्त भूमिका या लिंक के):")
+            appendLine("1. संक्षिप्त हिंदी शीर्षक")
+            appendLine("प्रश्न: स्पष्ट प्रतियोगी परीक्षा प्रश्न?")
+            appendLine("उत्तर: सटीक संक्षिप्त उत्तर")
+            appendLine("विवरण: • **प्रमुख तथ्य 1** • **प्रमुख तथ्य 2**")
+        }
+
+        val rawResponse = runWithFallback(
+            primary = primarySearchModel,
+            fallback = fallbackSearchModel,
+            primaryTimeoutMs = 35_000L,
+            fallbackTimeoutMs = 40_000L
+        ) { model ->
+            val buffer = StringBuilder()
+            model.generateContentStream(searchPrompt).collect { chunk ->
+                val delta = chunk.text
+                if (!delta.isNullOrEmpty()) {
+                    buffer.append(delta)
+                }
+            }
+            buffer.toString()
+        }
+
+        return GeminiShareSyncEngine.parseFlexibleHindiQaBlocks(rawResponse)
+            .filterNot { SyncAndVersionEngine.isCorruptedNonCurrentAffairsItem(it) }
+            .mapIndexed { idx, item ->
+                val num = idx + 1
+                val cleanTitle = item.title.replace(Regex("^\\d{1,2}[.)]\\s*"), "").trim()
+                item.copy(
+                    id = "ai_${date}_${category.wireValue}_$num",
+                    title = "$num. ${cleanTitle.ifBlank { item.question.take(70) }}"
+                )
+            }
+    }
+
+    /**
+     * Executes our 3-tier grounded Gemini AI pipeline for a discovered YouTube class:
+     * Path A: Fast timestamped Hindi transcript (20-min offset for regular National; 00:00 for Rajasthan & Revision)
+     * Path B: Direct YouTube video understanding via `fileData(uri = watchUrl, mimeType = "video/mp4")`
+     * Path C: Google Search grounded Gemini AI (`Tool.googleSearch()`) if Path B fails due to video length/URI limits
+     * Always propagates App Check & Cancellation errors transparently.
+     */
+    private suspend fun extractGroundedQaItemsForVideo(
+        videoContext: YouTubeVideoContext,
+        date: String,
+        category: CurrentAffairCategory,
+        isRevisionClass: Boolean
+    ): List<QaItem> {
+        var items: List<QaItem> = emptyList()
+        if (videoContext.transcriptText.length >= 250) {
+            items = generateStructuredNotesFromVideo(
+                videoContext = videoContext,
+                date = date,
+                category = category,
+                isRevisionClass = isRevisionClass
+            )
+        }
+
+        if (!SyncAndVersionEngine.isValidCurrentAffairsItems(items)) {
+            Log.i(
+                AI_TAG,
+                "Transcript unavailable/insufficient (${videoContext.transcriptText.length} chars) for ${videoContext.videoId}; trying direct YouTube video AI understanding"
+            )
+            var directVideoError: Exception? = null
+            try {
+                items = generateStructuredNotesFromYouTubeUrl(
+                    videoContext = videoContext,
+                    date = date,
+                    category = category,
+                    isRevisionClass = isRevisionClass
+                )
+            } catch (e: CancellationException) {
+                if (e is TimeoutCancellationException) {
+                    currentCoroutineContext().ensureActive()
+                    directVideoError = e
+                    Log.w(AI_TAG, "Direct YouTube video AI timed out; trying Google Search grounded Gemini AI", e)
+                } else {
+                    throw e
+                }
+            } catch (e: Exception) {
+                if (isAppCheckFailure(e)) {
+                    throw e
+                }
+                directVideoError = e
+                Log.w(AI_TAG, "Direct YouTube fileData failed (${e.message}); trying Google Search grounded Gemini AI", e)
+            }
+
+            if (!SyncAndVersionEngine.isValidCurrentAffairsItems(items)) {
+                try {
+                    items = generateGroundedNotesWithSearch(
+                        videoContext = videoContext,
+                        date = date,
+                        category = category,
+                        isRevisionClass = isRevisionClass
+                    )
+                } catch (e: CancellationException) {
+                    if (e is TimeoutCancellationException) {
+                        throw (directVideoError ?: e)
+                    }
+                    throw e
+                } catch (e: Exception) {
+                    if (isAppCheckFailure(e)) throw e
+                    throw (directVideoError ?: e)
+                }
+            }
+        }
+        return items
+    }
+
+    /**
      * End-to-end 100% automatic discovery + timestamped transcript extraction + direct YouTube video
-     * understanding fallback + Firebase AI Q&A generation for a single category and target date.
+     * understanding + Google Search grounded Firebase AI Q&A generation for a single category & date.
      */
     suspend fun syncDailyClassAutomatically(
         targetDate: String,
@@ -416,6 +629,9 @@ object CurrentAffairsAiEngine {
                 messageHi = "रविवार ($targetDate) को राजस्थान करंट अफेयर की क्लास नहीं होती है।"
             )
         }
+        var discoveredUrl = ""
+        var discoveredTitle = ""
+        var discoveredRevision = false
         return try {
             val (matched, _) = SyncAndVersionEngine.discoverCompletedDailyClasses(
                 category = category,
@@ -429,6 +645,9 @@ object CurrentAffairsAiEngine {
                     category = category,
                     messageHi = "$targetDate को ${category.labelHi} की कोई पूर्ण क्लास अभी YouTube पर उपलब्ध नहीं मिली।"
                 )
+
+            discoveredUrl = candidate.videoUrl
+            discoveredTitle = candidate.title
 
             // Regular National & International class starts today's new Q&As after 20 minutes;
             // Revision / Maha-Revision classes and Rajasthan classes start from 00:00 so ALL questions are included.
@@ -445,6 +664,10 @@ object CurrentAffairsAiEngine {
             )
             val finalIsRevision = isRevisionClass ||
                 SyncAndVersionEngine.isRevisionOrMahaRevisionClass(effectiveContext.title)
+            discoveredRevision = finalIsRevision
+            discoveredUrl = effectiveContext.watchUrl.ifBlank { candidate.videoUrl }
+            discoveredTitle = effectiveContext.title
+
             if (finalIsRevision && minStartMs > 0L) {
                 val fullContext = SyncAndVersionEngine.fetchYouTubeVideoContext(
                     videoUrl = candidate.videoUrl,
@@ -456,43 +679,27 @@ object CurrentAffairsAiEngine {
                 )
             }
 
-            // Path A (Fast): Use extracted Hindi transcript when YouTube captions are available.
-            // Path B (Direct Video): When YouTube blocks unauthenticated captions (common on mobile IPs),
-            // send the public YouTube watch URL directly to Firebase AI Logic (`fileData`) so Gemini
-            // watches and extracts factual Q&As directly from the class video.
-            var items: List<QaItem> = emptyList()
-            if (effectiveContext.transcriptText.length >= 250) {
-                items = generateStructuredNotesFromVideo(
-                    videoContext = effectiveContext,
-                    date = targetDate,
-                    category = category,
-                    isRevisionClass = finalIsRevision
-                )
-            }
-            if (!SyncAndVersionEngine.isValidCurrentAffairsItems(items)) {
-                Log.i(
-                    AI_TAG,
-                    "Transcript unavailable/insufficient (${effectiveContext.transcriptText.length} chars) for ${effectiveContext.videoId}; using direct YouTube video AI understanding"
-                )
-                items = generateStructuredNotesFromYouTubeUrl(
-                    videoContext = effectiveContext,
-                    date = targetDate,
-                    category = category,
-                    isRevisionClass = finalIsRevision
-                )
-            }
+            val items = extractGroundedQaItemsForVideo(
+                videoContext = effectiveContext,
+                date = targetDate,
+                category = category,
+                isRevisionClass = finalIsRevision
+            )
 
             if (!SyncAndVersionEngine.isValidCurrentAffairsItems(items)) {
                 AutoSyncCategoryResult.Failure(
                     date = targetDate,
                     category = category,
-                    errorMessageHi = "${category.labelHi}: आज की क्लास (${effectiveContext.title.take(60)}) से सत्यापित हिंदी प्रश्न-उत्तर अभी प्राप्त नहीं हो सके — कृपया थोड़ी देर बाद पुनः प्रयास करें।"
+                    errorMessageHi = "${category.labelHi}: आज की क्लास (${effectiveContext.title.take(60)}) से सत्यापित हिंदी प्रश्न-उत्तर अभी प्राप्त नहीं हो सके — कृपया थोड़ी देर बाद पुनः प्रयास करें।",
+                    discoveredVideoUrl = discoveredUrl,
+                    discoveredVideoTitle = discoveredTitle,
+                    isRevisionClass = finalIsRevision
                 )
             } else {
                 AutoSyncCategoryResult.Synced(
                     date = targetDate,
                     category = category,
-                    videoUrl = effectiveContext.watchUrl.ifBlank { candidate.videoUrl },
+                    videoUrl = discoveredUrl,
                     videoTitle = effectiveContext.title,
                     items = items
                 )
@@ -502,7 +709,10 @@ object CurrentAffairsAiEngine {
             AutoSyncCategoryResult.Failure(
                 date = targetDate,
                 category = category,
-                errorMessageHi = "${category.labelHi}: Gemini AI का समय समाप्त हो गया (Timeout)। इंटरनेट जांचकर पुनः प्रयास करें।"
+                errorMessageHi = "${category.labelHi}: Gemini AI का समय समाप्त हो गया (Timeout)। इंटरनेट जांचकर पुनः प्रयास करें।",
+                discoveredVideoUrl = discoveredUrl,
+                discoveredVideoTitle = discoveredTitle,
+                isRevisionClass = discoveredRevision
             )
         } catch (e: CancellationException) {
             throw e
@@ -513,7 +723,10 @@ object CurrentAffairsAiEngine {
             AutoSyncCategoryResult.Failure(
                 date = targetDate,
                 category = category,
-                errorMessageHi = "${category.labelHi}: $rawMsg$diag"
+                errorMessageHi = "${category.labelHi}: $rawMsg$diag",
+                discoveredVideoUrl = discoveredUrl,
+                discoveredVideoTitle = discoveredTitle,
+                isRevisionClass = discoveredRevision
             )
         }
     }
@@ -590,34 +803,21 @@ object CurrentAffairsAiEngine {
             val finalIsRevision = isRevisionClass ||
                 SyncAndVersionEngine.isRevisionOrMahaRevisionClass(effectiveContext.title)
 
-            // Step 3: Fast transcript mode first; automatically fall back to direct YouTube video AI understanding (`fileData`)
-            var items: List<QaItem> = emptyList()
-            if (effectiveContext.transcriptText.length >= 250) {
-                items = generateStructuredNotesFromVideo(
-                    videoContext = effectiveContext,
-                    date = resolvedDate,
-                    category = resolvedCategory,
-                    isRevisionClass = finalIsRevision
-                )
-            }
-            if (!SyncAndVersionEngine.isValidCurrentAffairsItems(items)) {
-                Log.i(
-                    AI_TAG,
-                    "Direct YouTube link using native Gemini video understanding for ${effectiveContext.videoId}"
-                )
-                items = generateStructuredNotesFromYouTubeUrl(
-                    videoContext = effectiveContext,
-                    date = resolvedDate,
-                    category = resolvedCategory,
-                    isRevisionClass = finalIsRevision
-                )
-            }
+            val items = extractGroundedQaItemsForVideo(
+                videoContext = effectiveContext,
+                date = resolvedDate,
+                category = resolvedCategory,
+                isRevisionClass = finalIsRevision
+            )
 
             if (!SyncAndVersionEngine.isValidCurrentAffairsItems(items)) {
                 AutoSyncCategoryResult.Failure(
                     date = resolvedDate,
                     category = resolvedCategory,
-                    errorMessageHi = "${resolvedCategory.labelHi}: इस YouTube वीडियो से सत्यापित हिंदी करंट अफेयर प्रश्न नहीं बन सके — कृपया पुनः प्रयास करें।"
+                    errorMessageHi = "${resolvedCategory.labelHi}: इस YouTube वीडियो से सत्यापित हिंदी करंट अफेयर प्रश्न नहीं बन सके — कृपया पुनः प्रयास करें।",
+                    discoveredVideoUrl = watchUrl,
+                    discoveredVideoTitle = effectiveContext.title,
+                    isRevisionClass = finalIsRevision
                 )
             } else {
                 AutoSyncCategoryResult.Synced(
@@ -633,7 +833,8 @@ object CurrentAffairsAiEngine {
             AutoSyncCategoryResult.Failure(
                 date = fallbackDate,
                 category = fallbackCategory,
-                errorMessageHi = "YouTube वीडियो विश्लेषण का समय समाप्त हो गया (Timeout)। इंटरनेट जांचकर पुनः प्रयास करें।"
+                errorMessageHi = "YouTube वीडियो विश्लेषण का समय समाप्त हो गया (Timeout)। इंटरनेट जांचकर पुनः प्रयास करें।",
+                discoveredVideoUrl = watchUrl
             )
         } catch (e: CancellationException) {
             throw e
@@ -644,7 +845,8 @@ object CurrentAffairsAiEngine {
             AutoSyncCategoryResult.Failure(
                 date = fallbackDate,
                 category = fallbackCategory,
-                errorMessageHi = "YouTube लिंक से Gemini AI सिंक में त्रुटि: $rawMsg$diag"
+                errorMessageHi = "YouTube लिंक से Gemini AI सिंक में त्रुटि: $rawMsg$diag",
+                discoveredVideoUrl = watchUrl
             )
         }
     }

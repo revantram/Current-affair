@@ -216,6 +216,9 @@ class CurrentAffairsViewModel(
     private var autoScheduleCheckJob: Job? = null
     private var activeDownloadJob: Job? = null
     private var lastAutoUpdateCheckMillis: Long = 0L
+    private var lastFailedVideoUrl: String = ""
+    private var lastFailedCategory: CurrentAffairCategory? = null
+    private var lastFailedIsRevision: Boolean = false
 
     init {
         DailyGeminiSyncJobService.scheduleNextSync(appContext)
@@ -603,6 +606,25 @@ class CurrentAffairsViewModel(
         _syncErrorMessage.value = null
     }
 
+    /**
+     * Returns the exact discovered YouTube class URL + Hindi prompt ready for 1-tap clipboard copy
+     * into the official Google Gemini app (URL is never shown on screen in this app).
+     */
+    fun buildBackupGeminiPromptForClipboard(): String {
+        val cat = lastFailedCategory ?: if (
+            SyncAndVersionEngine.isCategoryScheduledOnDate(_selectedCategory.value, _selectedDate.value)
+        ) {
+            _selectedCategory.value
+        } else {
+            CurrentAffairCategory.NATIONAL_INTERNATIONAL
+        }
+        return CurrentAffairsAiEngine.buildPromptWithVideoLink(
+            videoUrl = lastFailedVideoUrl,
+            category = cat,
+            isRevisionClass = lastFailedIsRevision
+        )
+    }
+
     private suspend fun getMissingCategoriesForDate(date: String): List<CurrentAffairCategory> {
         val currentRecords = repository.observeDailyRecords().first()
         val existingCats = currentRecords
@@ -672,17 +694,21 @@ class CurrentAffairsViewModel(
             _isSyncing.value = true
             _syncErrorMessage.value = null
             _staleSnapshotLatestDate.value = null
+            _syncProgressLabel.value = "आज की Utkarsh क्लास खोजी जा रही है..."
             try {
                 val missing = getMissingCategoriesForDate(targetDate)
                 val selectedScheduled = SyncAndVersionEngine.isCategoryScheduledOnDate(_selectedCategory.value, targetDate)
                 if (manual && !selectedScheduled) {
-                    showToast("रविवार ($targetDate) को राजस्थान करंट अफेयर की क्लास नहीं होती है")
+                    _selectedCategory.value = CurrentAffairCategory.NATIONAL_INTERNATIONAL
+                    showToast("रविवार को राजस्थान क्लास नहीं होती — राष्ट्रीय रिवीजन सिंक हो रही है...")
                 }
                 val categoriesToRun = if (manual) {
-                    // On manual tap, run selected category (if scheduled on that day) + any missing scheduled category
+                    // On manual tap, run selected category (or National on Sunday) + any missing scheduled category
                     val ordered = linkedSetOf<CurrentAffairCategory>()
                     if (selectedScheduled) {
                         ordered.add(_selectedCategory.value)
+                    } else {
+                        ordered.add(CurrentAffairCategory.NATIONAL_INTERNATIONAL)
                     }
                     missing.forEach { ordered.add(it) }
                     ordered.toList()
@@ -691,7 +717,7 @@ class CurrentAffairsViewModel(
                 }
 
                 if (categoriesToRun.isEmpty()) {
-                    if (manual && selectedScheduled) {
+                    if (manual) {
                         showToast("$targetDate के प्रश्न पहले से सेव हैं ✓")
                     }
                     return@launch
@@ -705,7 +731,7 @@ class CurrentAffairsViewModel(
 
                 for (category in categoriesToRun) {
                     _syncProgressLabel.value =
-                        "Gemini AI से ${category.labelHi} ($targetDate) के प्रश्न तैयार हो रहे हैं..."
+                        "YouTube क्लास खोजकर Gemini AI से ${category.labelHi} ($targetDate) के प्रश्न बन रहे हैं..."
                     when (
                         val result = CurrentAffairsAiEngine.syncDailyClassAutomatically(
                             targetDate = targetDate,
@@ -725,6 +751,9 @@ class CurrentAffairsViewModel(
                                 totalSyncedQuestions += result.items.size
                                 syncedCategories.add(result.category)
                                 syncedCategoryLabels.add(result.category.labelHi)
+                                lastFailedVideoUrl = ""
+                                lastFailedCategory = null
+                                lastFailedIsRevision = false
                                 repository.addCopyHistory(
                                     date = result.date,
                                     category = result.category,
@@ -744,6 +773,11 @@ class CurrentAffairsViewModel(
                             notFoundMessages.add(result.messageHi)
                         }
                         is AutoSyncCategoryResult.Failure -> {
+                            if (result.discoveredVideoUrl.isNotBlank()) {
+                                lastFailedVideoUrl = result.discoveredVideoUrl
+                                lastFailedCategory = result.category
+                                lastFailedIsRevision = result.isRevisionClass
+                            }
                             errorMessages.add(result.errorMessageHi)
                         }
                     }
@@ -1071,6 +1105,11 @@ class CurrentAffairsViewModel(
                         showToast(result.messageHi)
                     }
                     is AutoSyncCategoryResult.Failure -> {
+                        if (result.discoveredVideoUrl.isNotBlank()) {
+                            lastFailedVideoUrl = result.discoveredVideoUrl
+                            lastFailedCategory = result.category
+                            lastFailedIsRevision = result.isRevisionClass
+                        }
                         _syncErrorMessage.value = result.errorMessageHi
                         showToast(result.errorMessageHi)
                     }

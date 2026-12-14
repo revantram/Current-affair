@@ -71,6 +71,7 @@ fun HomeScreen(
     onSelectCategory: (CurrentAffairCategory) -> Unit,
     onSyncGeminiChat: () -> Unit,
     onDismissSyncError: () -> Unit,
+    onOpenGeminiAppWithPrompt: () -> Unit,
     onOpenLiveGeminiBrowser: () -> Unit,
     onOpenPasteModal: () -> Unit,
     onCancelSync: () -> Unit,
@@ -136,17 +137,41 @@ fun HomeScreen(
                         fontWeight = FontWeight.Bold
                     )
                     Surface(
+                        onClick = onSyncGeminiChat,
+                        enabled = !isSyncing,
                         shape = RoundedCornerShape(999.dp),
-                        color = palette.accentPrimary.copy(alpha = 0.16f),
-                        border = BorderStroke(1.dp, palette.accentPrimary.copy(alpha = 0.34f))
+                        color = palette.accentPrimary.copy(alpha = if (isSyncing) 0.24f else 0.16f),
+                        border = BorderStroke(1.dp, palette.accentPrimary.copy(alpha = 0.42f)),
+                        modifier = Modifier.testTag("top_auto_sync_pill")
                     ) {
-                        Text(
-                            text = "रोज़ 7:00 PM • ऑटो Gemini AI",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = palette.accentPrimary,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                        )
+                        Row(
+                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            if (isSyncing) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(13.dp),
+                                    strokeWidth = 2.dp,
+                                    color = palette.accentPrimary
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = AppIcons.AutoAwesome,
+                                    contentDescription = "ऑटो Gemini AI सिंक चलाएं",
+                                    tint = palette.accentPrimary,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                            }
+                            Text(
+                                text = if (isSyncing) "ऑटो सिंक हो रहा..." else "ऑटो Gemini AI • 7 PM",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = palette.accentPrimary,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
                     }
                 }
             }
@@ -419,6 +444,14 @@ fun HomeScreen(
                                     accentOverride = palette.accentPrimary,
                                     testTag = "retry_auto_sync_button",
                                     onClick = onSyncGeminiChat
+                                )
+                                GlassChipButton(
+                                    label = "Gemini ऐप में खोलें",
+                                    icon = AppIcons.AutoAwesome,
+                                    highlighted = false,
+                                    accentOverride = palette.accentNational,
+                                    testTag = "open_external_gemini_prompt_button",
+                                    onClick = onOpenGeminiAppWithPrompt
                                 )
                                 GlassChipButton(
                                     label = "YouTube लिंक / नोट्स",
