@@ -164,7 +164,11 @@ fun HomeScreen(
                                 )
                             }
                             Text(
-                                text = if (isSyncing) "ऑटो सिंक हो रहा..." else "ऑटो Gemini AI • 7 PM",
+                                text = when {
+                                    isSyncing -> "ऑटो सिंक हो रहा..."
+                                    selectedCategory == CurrentAffairCategory.NATIONAL_INTERNATIONAL -> "ऑटो Gemini • 8:00 AM"
+                                    else -> "ऑटो Gemini • 7:00 PM"
+                                },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = palette.accentPrimary,
                                 fontWeight = FontWeight.Bold,
@@ -576,14 +580,21 @@ fun HomeScreen(
                                     val isSundayRajasthanHoliday =
                                         selectedCategory == CurrentAffairCategory.RAJASTHAN &&
                                             SyncAndVersionEngine.isSundayDate(selectedDate)
+                                    val todayIst = SyncAndVersionEngine.todayDateIst()
+                                    val isWaitingForClassEnd = !isSundayRajasthanHoliday &&
+                                        selectedDate == todayIst &&
+                                        !SyncAndVersionEngine.isCategoryEligibleToSyncNow(selectedCategory, selectedDate)
                                     val isStaleSnapshotForSelected = !staleSnapshotLatestDate.isNullOrBlank() &&
                                         selectedDate > staleSnapshotLatestDate
 
                                     Text(
-                                        text = if (isSundayRajasthanHoliday) {
-                                            "रविवार ($selectedDate) — राजस्थान करंट अफेयर क्लास नहीं होती"
-                                        } else {
-                                            "$selectedDate — अभी कोई प्रश्न-उत्तर सेव नहीं हैं"
+                                        text = when {
+                                            isSundayRajasthanHoliday ->
+                                                "रविवार ($selectedDate) — राजस्थान करंट अफेयर क्लास नहीं होती"
+                                            isWaitingForClassEnd ->
+                                                "$selectedDate — ${selectedCategory.labelHi} (${selectedCategory.syncTimeLabelHi})"
+                                            else ->
+                                                "$selectedDate — अभी कोई प्रश्न-उत्तर सेव नहीं हैं"
                                         },
                                         style = MaterialTheme.typography.titleSmall,
                                         color = palette.textPrimary,
@@ -595,10 +606,12 @@ fun HomeScreen(
                                         text = when {
                                             isSundayRajasthanHoliday ->
                                                 "रविवार के दिन राजस्थान करंट अफेयर की क्लास का अवकाश रहता है। आप 'राष्ट्रीय एवं अंतर्राष्ट्रीय' टैब में रविवार की रिवीजन / महारिवीजन क्लास देख सकते हैं।"
+                                            isWaitingForClassEnd ->
+                                                "${selectedCategory.labelHi} की क्लास ${selectedCategory.classTimeLabelHi} चलती है। ${selectedCategory.syncTimeLabelHi} यह ऐप अपने-आप आज की क्लास से प्रश्न-उत्तर तैयार कर देगा।"
                                             isStaleSnapshotForSelected ->
-                                                "जुड़ा हुआ पुराना Gemini शेयर लिंक केवल $staleSnapshotLatestDate तक का था। अब नीचे 'अभी ऑटो-सिंक करें' दबाएं या रोज़ शाम 7:00 बजे यह ऐप अपने-आप आज की क्लास से प्रश्न तैयार कर देगा।"
+                                                "जुड़ा हुआ पुराना Gemini शेयर लिंक केवल $staleSnapshotLatestDate तक का था। अब नीचे 'अभी ऑटो-सिंक करें' दबाएं या आज की क्लास से प्रश्न तैयार करें।"
                                             else ->
-                                                "रोज़ शाम 7:00 बजे यह ऐप अपने-आप Utkarsh के आधिकारिक चैनलों से आज की क्लास खोजकर Gemini AI द्वारा करंट अफेयर के प्रश्न-उत्तर यहाँ तैयार कर देता है।"
+                                                "राष्ट्रीय एवं अंतर्राष्ट्रीय रोज़ सुबह 8:00 AM के बाद और राजस्थान करंट अफेयर रोज़ शाम 7:00 PM के बाद Utkarsh क्लास से अपने-आप Gemini AI द्वारा तैयार होते हैं।"
                                         },
                                         style = MaterialTheme.typography.bodySmall,
                                         color = palette.textSecondary,
@@ -629,6 +642,17 @@ fun HomeScreen(
                                                 highlighted = true,
                                                 accentOverride = palette.accentNational,
                                                 testTag = "sunday_switch_national_button",
+                                                onClick = {
+                                                    onSelectCategory(CurrentAffairCategory.NATIONAL_INTERNATIONAL)
+                                                }
+                                            )
+                                        } else if (isWaitingForClassEnd && selectedCategory == CurrentAffairCategory.RAJASTHAN) {
+                                            GlassChipButton(
+                                                label = "राष्ट्रीय करंट अफेयर देखें",
+                                                icon = AppIcons.AutoAwesome,
+                                                highlighted = true,
+                                                accentOverride = palette.accentNational,
+                                                testTag = "wait_switch_national_button",
                                                 onClick = {
                                                     onSelectCategory(CurrentAffairCategory.NATIONAL_INTERNATIONAL)
                                                 }

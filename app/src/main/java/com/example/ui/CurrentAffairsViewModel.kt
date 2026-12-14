@@ -251,44 +251,41 @@ class CurrentAffairsViewModel(
             checkForAppUpdates(manual = false)
             runAutomaticScheduleSync()
         }
-        startSevenPmIstWatcher()
+        startScheduledSyncWatcher()
     }
 
     /**
-     * Watches for 7:00 PM IST while the app is open, and after 7:00 PM retries every 10 minutes
-     * automatically until today's Current Affairs batch arrives.
+     * Watches for the two daily IST sync windows (8:00 AM for National & International,
+     * 7:00 PM for Rajasthan) while the app is open, and retries every 10 minutes if any
+     * currently eligible category for today is still missing.
      */
-    private fun startSevenPmIstWatcher() {
+    private fun startScheduledSyncWatcher() {
         viewModelScope.launch {
             while (isActive) {
-                val delayMs = if (SyncAndVersionEngine.isAfterSevenPmIst() && !hasTodayBothCategoriesSaved()) {
+                val hasEligibleMissing = hasTodayMissingEligibleCategory()
+                val delayMs = if (hasEligibleMissing) {
                     10L * 60L * 1000L
                 } else {
-                    millisUntilNextSevenPmIst().coerceIn(30_000L, 60L * 60L * 1000L)
+                    DailyGeminiSyncJobService.computeMillisUntilNextSyncWindowIst()
+                        .coerceIn(30_000L, 60L * 60L * 1000L)
                 }
                 delay(delayMs)
-                if (SyncAndVersionEngine.isAfterSevenPmIst()) {
-                    runAutomaticScheduleSync()
-                }
+                runAutomaticScheduleSync()
             }
         }
     }
 
-    private fun hasTodayBothCategoriesSaved(today: String = SyncAndVersionEngine.todayDateIst()): Boolean {
+    private fun hasTodayMissingEligibleCategory(today: String = SyncAndVersionEngine.todayDateIst()): Boolean {
         val records = (dailyRecordsState.value as? DataUiState.Success)?.data.orEmpty()
         val catsForToday = records
             .filter { it.date == today && SyncAndVersionEngine.isValidCurrentAffairsItems(it.items) }
             .map { it.categoryEnum() }
             .toSet()
-        val requiredCats = listOf(
-            CurrentAffairCategory.RAJASTHAN,
-            CurrentAffairCategory.NATIONAL_INTERNATIONAL
-        ).filter { SyncAndVersionEngine.isCategoryScheduledOnDate(it, today) }
-        return requiredCats.all { it in catsForToday }
-    }
-
-    private fun millisUntilNextSevenPmIst(): Long {
-        return DailyGeminiSyncJobService.computeMillisUntilNextSevenPmIst()
+        val eligibleNow = listOf(
+            CurrentAffairCategory.NATIONAL_INTERNATIONAL,
+            CurrentAffairCategory.RAJASTHAN
+        ).filter { SyncAndVersionEngine.isCategoryEligibleToSyncNow(it, today) }
+        return eligibleNow.any { it !in catsForToday }
     }
 
     private fun cleanupExpiredRecordsAsync(records: List<DailyRecord>) {
@@ -625,22 +622,22 @@ class CurrentAffairsViewModel(
         )
     }
 
-    private suspend fun getMissingCategoriesForDate(date: String): List<CurrentAffairCategory> {
+    private suspend fun getMissingEligibleCategoriesForDate(date: String): List<CurrentAffairCategory> {
         val currentRecords = repository.observeDailyRecords().first()
         val existingCats = currentRecords
             .filter { it.date == date && SyncAndVersionEngine.isValidCurrentAffairsItems(it.items) }
             .map { it.categoryEnum() }
             .toSet()
         return listOf(
-            CurrentAffairCategory.RAJASTHAN,
-            CurrentAffairCategory.NATIONAL_INTERNATIONAL
-        ).filter { SyncAndVersionEngine.isCategoryScheduledOnDate(it, date) && it !in existingCats }
+            CurrentAffairCategory.NATIONAL_INTERNATIONAL,
+            CurrentAffairCategory.RAJASTHAN
+        ).filter { SyncAndVersionEngine.isCategoryEligibleToSyncNow(it, date) && it !in existingCats }
     }
 
     /**
-     * 100% automatic 7:00 PM IST sync via Utkarsh YouTube channels + Firebase AI Logic (`Firebase.ai`).
-     * Automatically rolls over across midnight, cleans corrupted records first, checks Room directly
-     * (eliminating startup race conditions), and syncs any missing scheduled category at/after 7:00 PM IST.
+     * 100% automatic dual-window IST sync via Utkarsh YouTube channels + Firebase AI Logic (`Firebase.ai`):
+     * - National & International (6:30–8:00 AM class): auto-syncs anytime from 8:00 AM IST onward.
+     * - Rajasthan Current Affairs (6:00–7:00 PM class, Mon–Sat): auto-syncs from 7:00 PM IST onward.
      */
     fun runAutomaticScheduleSync() {
         val today = SyncAndVersionEngine.todayDateIst()
@@ -652,21 +649,18 @@ class CurrentAffairsViewModel(
         }
 
         if (activeSyncJob?.isActive == true || autoScheduleCheckJob?.isActive == true) return
-        if (!SyncAndVersionEngine.isAfterSevenPmIst()) {
-            DailyGeminiSyncJobService.scheduleNextSync(appContext, retrySoonIfTodayMissing = false)
-            return
-        }
 
         autoScheduleCheckJob = viewModelScope.launch {
             repository.purgeCorruptedRecords()
-            val missing = getMissingCategoriesForDate(today)
-            if (missing.isEmpty()) {
+            val missingEligible = getMissingEligibleCategoriesForDate(today)
+            if (missingEligible.isEmpty()) {
                 _staleSnapshotLatestDate.value = null
                 _syncErrorMessage.value = null
+                DailyGeminiSyncJobService.scheduleNextSync(appContext, retrySoonIfTodayMissing = false)
                 return@launch
             }
 
-            // Throttle automatic retries to once per 60 seconds ONLY after confirming data is genuinely missing.
+            // Throttle automatic retries to once per 60 seconds ONLY after confirming eligible data is missing.
             val now = System.currentTimeMillis()
             if (now - lastAutoSyncAttemptMillis < 60_000L) return@launch
             lastAutoSyncAttemptMillis = now
@@ -677,7 +671,8 @@ class CurrentAffairsViewModel(
 
     /**
      * Runs automatic YouTube discovery + Firebase AI Logic Q&A generation for [targetDate].
-     * Prioritizes the currently viewed category first, then syncs the second category if missing.
+     * Respects per-category class completion times for today (8:00 AM National, 7:00 PM Rajasthan)
+     * while allowing immediate sync for any completed past date (except Sunday Rajasthan).
      */
     fun syncTodayAutomatically(
         manual: Boolean = true,
@@ -694,26 +689,45 @@ class CurrentAffairsViewModel(
             _isSyncing.value = true
             _syncErrorMessage.value = null
             _staleSnapshotLatestDate.value = null
-            _syncProgressLabel.value = "आज की Utkarsh क्लास खोजी जा रही है..."
+            _syncProgressLabel.value = "Utkarsh क्लास खोजी जा रही है ($targetDate)..."
             try {
-                val missing = getMissingCategoriesForDate(targetDate)
-                val selectedScheduled = SyncAndVersionEngine.isCategoryScheduledOnDate(_selectedCategory.value, targetDate)
+                val missingEligible = getMissingEligibleCategoriesForDate(targetDate)
+                val activeCat = _selectedCategory.value
+                val selectedScheduled = SyncAndVersionEngine.isCategoryScheduledOnDate(activeCat, targetDate)
+                val selectedEligibleNow = SyncAndVersionEngine.isCategoryEligibleToSyncNow(activeCat, targetDate)
+                val nationalEligibleNow = SyncAndVersionEngine.isCategoryEligibleToSyncNow(
+                    CurrentAffairCategory.NATIONAL_INTERNATIONAL,
+                    targetDate
+                )
+
                 if (manual && !selectedScheduled) {
                     _selectedCategory.value = CurrentAffairCategory.NATIONAL_INTERNATIONAL
-                    showToast("रविवार को राजस्थान क्लास नहीं होती — राष्ट्रीय रिवीजन सिंक हो रही है...")
-                }
-                val categoriesToRun = if (manual) {
-                    // On manual tap, run selected category (or National on Sunday) + any missing scheduled category
-                    val ordered = linkedSetOf<CurrentAffairCategory>()
-                    if (selectedScheduled) {
-                        ordered.add(_selectedCategory.value)
+                    showToast("रविवार ($targetDate) को राजस्थान क्लास नहीं होती — राष्ट्रीय रिवीजन सिंक हो रही है...")
+                } else if (manual && !selectedEligibleNow) {
+                    val todayIst = SyncAndVersionEngine.todayDateIst()
+                    val waitMsg = if (targetDate > todayIst) {
+                        "$targetDate भविष्य की तारीख है — अभी इसकी क्लास नहीं हुई है"
                     } else {
+                        "${activeCat.labelHi} क्लास ${activeCat.classTimeLabelHi} चलती है — ${activeCat.syncTimeLabelHi} ऑटो-सिंक होगी"
+                    }
+                    showToast(waitMsg)
+                    if (missingEligible.isEmpty()) {
+                        _syncErrorMessage.value = waitMsg
+                        return@launch
+                    }
+                }
+
+                val categoriesToRun = if (manual) {
+                    val ordered = linkedSetOf<CurrentAffairCategory>()
+                    if (selectedEligibleNow) {
+                        ordered.add(activeCat)
+                    } else if (!selectedScheduled && nationalEligibleNow) {
                         ordered.add(CurrentAffairCategory.NATIONAL_INTERNATIONAL)
                     }
-                    missing.forEach { ordered.add(it) }
+                    missingEligible.forEach { ordered.add(it) }
                     ordered.toList()
                 } else {
-                    missing
+                    missingEligible
                 }
 
                 if (categoriesToRun.isEmpty()) {
@@ -785,8 +799,8 @@ class CurrentAffairsViewModel(
 
                 if (totalSyncedQuestions > 0) {
                     selectDateAndFocusMonth(targetDate)
-                    // On Sundays (when Rajasthan class does not run), focus the synced National tab automatically
-                    if (!selectedScheduled && syncedCategories.isNotEmpty()) {
+                    // Focus the synced category automatically if the user's current tab wasn't eligible yet
+                    if ((!selectedScheduled || !selectedEligibleNow) && syncedCategories.isNotEmpty()) {
                         _selectedCategory.value = syncedCategories.first()
                     }
                     showToast(
@@ -809,12 +823,12 @@ class CurrentAffairsViewModel(
                 }
 
                 val today = SyncAndVersionEngine.todayDateIst()
-                val remainingToday = getMissingCategoriesForDate(today)
+                val remainingToday = getMissingEligibleCategoriesForDate(today)
                 _lastSyncSummary.value = SyncCheckSummary(
                     category = _selectedCategory.value,
                     targetDate = targetDate,
                     checkedAtIstLabel = SyncAndVersionEngine.currentIstTimeLabel(),
-                    isAfterScheduledTimeIst = SyncAndVersionEngine.isAfterSevenPmIst(),
+                    isAfterScheduledTimeIst = SyncAndVersionEngine.isAfterScheduledSyncTimeIst(_selectedCategory.value),
                     skippedCount = 0,
                     matchedCandidates = emptyList(),
                     statusMessageHi = when {
@@ -827,7 +841,7 @@ class CurrentAffairsViewModel(
                 )
                 DailyGeminiSyncJobService.scheduleNextSync(
                     context = appContext,
-                    retrySoonIfTodayMissing = remainingToday.isNotEmpty() && SyncAndVersionEngine.isAfterSevenPmIst()
+                    retrySoonIfTodayMissing = remainingToday.isNotEmpty()
                 )
             } catch (e: CancellationException) {
                 throw e
@@ -861,7 +875,7 @@ class CurrentAffairsViewModel(
                 val today = SyncAndVersionEngine.todayDateIst()
                 DailyGeminiSyncJobService.scheduleNextSync(
                     context = appContext,
-                    retrySoonIfTodayMissing = !hasTodayBothCategoriesSaved(today) && SyncAndVersionEngine.isAfterSevenPmIst()
+                    retrySoonIfTodayMissing = hasTodayMissingEligibleCategory(today)
                 )
             } catch (e: CancellationException) {
                 throw e

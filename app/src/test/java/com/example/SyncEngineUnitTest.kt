@@ -467,5 +467,47 @@ class SyncEngineUnitTest {
         )
         assertTrue(revPromptBundle.startsWith("https://www.youtube.com/watch?v=RevVideo123\n\n"))
         assertTrue(revPromptBundle.contains("रिवीजन / महारिवीजन"))
+
+        // Per-category IST class completion windows:
+        // National & International: 6:30–8:00 AM -> eligible from 8:00 AM IST onward
+        // Rajasthan: 6:00–7:00 PM (Mon–Sat) -> eligible from 7:00 PM IST onward
+        val istTz = TimeZone.getTimeZone("Asia/Kolkata")
+        fun istTime(day: Int, hour: Int, min: Int): Long = Calendar.getInstance(istTz).apply {
+            set(2026, Calendar.DECEMBER, day, hour, min, 0)
+            set(Calendar.MILLISECOND, 0)
+        }.timeInMillis
+
+        val mon759Am = istTime(14, 7, 59)
+        val mon800Am = istTime(14, 8, 0)
+        val mon659Pm = istTime(14, 18, 59)
+        val mon700Pm = istTime(14, 19, 0)
+
+        assertFalse(SyncAndVersionEngine.isCategoryEligibleToSyncNow(CurrentAffairCategory.NATIONAL_INTERNATIONAL, "2026-12-14", mon759Am))
+        assertFalse(SyncAndVersionEngine.isCategoryEligibleToSyncNow(CurrentAffairCategory.RAJASTHAN, "2026-12-14", mon759Am))
+
+        assertTrue(SyncAndVersionEngine.isCategoryEligibleToSyncNow(CurrentAffairCategory.NATIONAL_INTERNATIONAL, "2026-12-14", mon800Am))
+        assertFalse(SyncAndVersionEngine.isCategoryEligibleToSyncNow(CurrentAffairCategory.RAJASTHAN, "2026-12-14", mon800Am))
+
+        assertTrue(SyncAndVersionEngine.isCategoryEligibleToSyncNow(CurrentAffairCategory.NATIONAL_INTERNATIONAL, "2026-12-14", mon659Pm))
+        assertFalse(SyncAndVersionEngine.isCategoryEligibleToSyncNow(CurrentAffairCategory.RAJASTHAN, "2026-12-14", mon659Pm))
+
+        assertTrue(SyncAndVersionEngine.isCategoryEligibleToSyncNow(CurrentAffairCategory.NATIONAL_INTERNATIONAL, "2026-12-14", mon700Pm))
+        assertTrue(SyncAndVersionEngine.isCategoryEligibleToSyncNow(CurrentAffairCategory.RAJASTHAN, "2026-12-14", mon700Pm))
+
+        // Past dates (13 Dec Sunday = National only; 12 Dec Saturday = both) are immediately eligible even at 7:59 AM IST
+        assertTrue(SyncAndVersionEngine.isCategoryEligibleToSyncNow(CurrentAffairCategory.NATIONAL_INTERNATIONAL, "2026-12-13", mon759Am))
+        assertFalse(SyncAndVersionEngine.isCategoryEligibleToSyncNow(CurrentAffairCategory.RAJASTHAN, "2026-12-13", mon759Am))
+        assertTrue(SyncAndVersionEngine.isCategoryEligibleToSyncNow(CurrentAffairCategory.RAJASTHAN, "2026-12-12", mon759Am))
+        assertFalse(SyncAndVersionEngine.isCategoryEligibleToSyncNow(CurrentAffairCategory.NATIONAL_INTERNATIONAL, "2026-12-15", mon700Pm))
+
+        // Dual-window scheduler picks 8:05 AM IST from 7:00 AM, 7:05 PM IST from 9:00 AM, and tomorrow 8:05 AM from 8:00 PM
+        val delayFrom7Am = DailyGeminiSyncJobService.computeMillisUntilNextSyncWindowIst(istTime(14, 7, 0))
+        assertTrue("Expected ~1h5m until 8:05 AM IST, got $delayFrom7Am", delayFrom7Am in 3_800_000L..4_000_000L)
+        val delayFrom9Am = DailyGeminiSyncJobService.computeMillisUntilNextSyncWindowIst(istTime(14, 9, 0))
+        assertTrue("Expected ~10h5m until 7:05 PM IST, got $delayFrom9Am", delayFrom9Am in 36_200_000L..36_400_000L)
+        val delayFrom8Pm = DailyGeminiSyncJobService.computeMillisUntilNextSyncWindowIst(istTime(14, 20, 0))
+        assertTrue("Expected ~12h5m until tomorrow 8:05 AM IST, got $delayFrom8Pm", delayFrom8Pm in 43_400_000L..43_600_000L)
+
+        assertEquals("13 December 2026", SyncAndVersionEngine.formatDateForYouTubeSearch("2026-12-13"))
     }
 }

@@ -23,10 +23,12 @@ private const val SYNC_JOB_TAG = "DailyGeminiSyncJob"
 private const val DAILY_GEMINI_SYNC_JOB_ID = 7001
 
 /**
- * Background JobScheduler service that automatically discovers today's completed Utkarsh
- * Rajasthan & National/International YouTube classes at 7:00 PM IST and generates structured
- * Hindi Q&As using Firebase AI Logic (`Firebase.ai`), retrying every 30 minutes during the
- * evening if either category is not yet available.
+ * Background JobScheduler service that automatically discovers today's completed Utkarsh classes
+ * on two daily IST schedules:
+ * - 8:05 AM IST (after 6:30–8:00 AM National & International class finishes)
+ * - 7:05 PM IST (after 6:00–7:00 PM Rajasthan Current Affairs class finishes, Mon–Sat)
+ * Generates structured Hindi Q&As using Firebase AI Logic (`Firebase.ai`), retrying every 30 minutes
+ * if an eligible category is not yet available on YouTube.
  */
 class DailyGeminiSyncJobService : JobService() {
 
@@ -37,7 +39,7 @@ class DailyGeminiSyncJobService : JobService() {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         serviceScope = scope
         runningJob = scope.launch {
-            var bothCategoriesSavedToday = false
+            var hasEligibleMissingAfterRun = false
             try {
                 ensureAppCheckConfigured(applicationContext)
 
@@ -45,18 +47,18 @@ class DailyGeminiSyncJobService : JobService() {
                 val repo = CurrentAffairsRepository(applicationContext)
                 repo.purgeCorruptedRecords()
                 val existingToday = repo.observeDailyRecords().first()
-                    .filter { it.date == today && it.items.isNotEmpty() }
+                    .filter { it.date == today && SyncAndVersionEngine.isValidCurrentAffairsItems(it.items) }
                     .map { it.categoryEnum() }
                     .toMutableSet()
 
-                val scheduledCategories = listOf(
-                    CurrentAffairCategory.RAJASTHAN,
-                    CurrentAffairCategory.NATIONAL_INTERNATIONAL
-                ).filter { SyncAndVersionEngine.isCategoryScheduledOnDate(it, today) }
+                val eligibleCategories = listOf(
+                    CurrentAffairCategory.NATIONAL_INTERNATIONAL,
+                    CurrentAffairCategory.RAJASTHAN
+                ).filter { SyncAndVersionEngine.isCategoryEligibleToSyncNow(it, today) }
 
-                val missingCategories = scheduledCategories.filter { it !in existingToday }
+                val missingEligible = eligibleCategories.filter { it !in existingToday }
 
-                for (category in missingCategories) {
+                for (category in missingEligible) {
                     val result = CurrentAffairsAiEngine.syncDailyClassAutomatically(
                         targetDate = today,
                         category = category
@@ -85,25 +87,25 @@ class DailyGeminiSyncJobService : JobService() {
                             }
                         }
                         is AutoSyncCategoryResult.NoClassFound -> {
-                            Log.i(SYNC_JOB_TAG, "Background 7 PM sync: ${result.messageHi}")
+                            Log.i(SYNC_JOB_TAG, "Background sync: ${result.messageHi}")
                         }
                         is AutoSyncCategoryResult.Failure -> {
-                            Log.w(SYNC_JOB_TAG, "Background 7 PM AI sync failed: ${result.errorMessageHi}")
+                            Log.w(SYNC_JOB_TAG, "Background AI sync failed: ${result.errorMessageHi}")
                         }
                     }
                 }
 
-                bothCategoriesSavedToday = scheduledCategories.all { it in existingToday }
+                hasEligibleMissingAfterRun = eligibleCategories.any { it !in existingToday }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                Log.w(SYNC_JOB_TAG, "Background 7 PM AI sync error: ${e.message}")
+                Log.w(SYNC_JOB_TAG, "Background AI sync error: ${e.message}")
             } finally {
-                // Schedule either an evening retry (30m) if after 7 PM and today is still incomplete,
-                // or tomorrow's 7:00 PM IST sync.
+                // Retry in 30m if an already-eligible category is still missing; otherwise wait for
+                // the next scheduled IST window (7:35 AM for National or 7:05 PM for Rajasthan).
                 scheduleNextSync(
                     context = applicationContext,
-                    retrySoonIfTodayMissing = !bothCategoriesSavedToday && SyncAndVersionEngine.isAfterSevenPmIst()
+                    retrySoonIfTodayMissing = hasEligibleMissingAfterRun
                 )
                 jobFinished(params, false)
             }
@@ -129,7 +131,7 @@ class DailyGeminiSyncJobService : JobService() {
                 val delayMs = if (retrySoonIfTodayMissing) {
                     30L * 60L * 1000L
                 } else {
-                    computeMillisUntilNextSevenPmIst()
+                    computeMillisUntilNextSyncWindowIst()
                 }
                 val component = ComponentName(context, DailyGeminiSyncJobService::class.java)
                 val jobInfo = JobInfo.Builder(DAILY_GEMINI_SYNC_JOB_ID, component)
@@ -139,8 +141,37 @@ class DailyGeminiSyncJobService : JobService() {
                     .build()
                 scheduler.schedule(jobInfo)
             } catch (e: Exception) {
-                Log.w(SYNC_JOB_TAG, "Could not schedule background 7 PM sync: ${e.message}")
+                Log.w(SYNC_JOB_TAG, "Could not schedule background sync: ${e.message}")
             }
+        }
+
+        /**
+         * Computes milliseconds until the next daily IST auto-sync window:
+         * - 8:05 AM IST (National & International, right after 6:30–8:00 AM class ends)
+         * - 7:05 PM IST (Rajasthan Current Affairs, right after 6:00–7:00 PM class ends)
+         */
+        internal fun computeMillisUntilNextSyncWindowIst(nowMillis: Long = System.currentTimeMillis()): Long {
+            val tz = TimeZone.getTimeZone("Asia/Kolkata")
+            val now = Calendar.getInstance(tz).apply { timeInMillis = nowMillis }
+
+            fun candidateTime(dayOffset: Int, hour: Int, minute: Int): Long {
+                return Calendar.getInstance(tz).apply {
+                    timeInMillis = nowMillis
+                    add(Calendar.DAY_OF_YEAR, dayOffset)
+                    set(Calendar.HOUR_OF_DAY, hour)
+                    set(Calendar.MINUTE, minute)
+                    set(Calendar.SECOND, 15)
+                    set(Calendar.MILLISECOND, 0)
+                }.timeInMillis
+            }
+
+            val candidates = listOf(
+                candidateTime(0, 8, 5),
+                candidateTime(0, 19, 5),
+                candidateTime(1, 8, 5)
+            )
+            val nextTarget = candidates.first { it > now.timeInMillis }
+            return (nextTarget - now.timeInMillis).coerceAtLeast(60_000L)
         }
 
         internal fun computeMillisUntilNextSevenPmIst(nowMillis: Long = System.currentTimeMillis()): Long {

@@ -629,6 +629,21 @@ object CurrentAffairsAiEngine {
                 messageHi = "रविवार ($targetDate) को राजस्थान करंट अफेयर की क्लास नहीं होती है।"
             )
         }
+        val todayIst = SyncAndVersionEngine.todayDateIst()
+        if (targetDate > todayIst) {
+            return AutoSyncCategoryResult.NoClassFound(
+                date = targetDate,
+                category = category,
+                messageHi = "$targetDate भविष्य की तारीख है — अभी इसकी क्लास उपलब्ध नहीं है।"
+            )
+        }
+        if (!SyncAndVersionEngine.isCategoryEligibleToSyncNow(category, targetDate)) {
+            return AutoSyncCategoryResult.NoClassFound(
+                date = targetDate,
+                category = category,
+                messageHi = "${category.labelHi} की क्लास ${category.classTimeLabelHi} चलती है — ${category.syncTimeLabelHi} ऑटो-सिंक होगी।"
+            )
+        }
         var discoveredUrl = ""
         var discoveredTitle = ""
         var discoveredRevision = false
@@ -640,11 +655,52 @@ object CurrentAffairsAiEngine {
             )
             val candidate = matched.firstOrNull { it.publishedDateIst == targetDate }
                 ?: matched.firstOrNull()
-                ?: return AutoSyncCategoryResult.NoClassFound(
+
+            if (candidate == null) {
+                val isSundayRevision = category == CurrentAffairCategory.NATIONAL_INTERNATIONAL &&
+                    SyncAndVersionEngine.isSundayDate(targetDate)
+                val fallbackChannelTitle = when {
+                    isSundayRevision ->
+                        "${SyncAndVersionEngine.formatDateForYouTubeSearch(targetDate)} Sunday Weekly Current Affairs Revision | Kumar Gaurav Sir | Utkarsh Classes"
+                    category == CurrentAffairCategory.NATIONAL_INTERNATIONAL ->
+                        "${SyncAndVersionEngine.formatDateForYouTubeSearch(targetDate)} Daily Current Affairs | Kumar Gaurav Sir | Utkarsh Classes"
+                    else ->
+                        "${SyncAndVersionEngine.formatDateForYouTubeSearch(targetDate)} Rajasthan Current Affairs | Narendra Sir | Utkarsh Rajasthan Exams"
+                }
+                val syntheticCtx = YouTubeVideoContext(
+                    videoId = "search_${targetDate}_${category.wireValue}",
+                    watchUrl = category.sourceUrl,
+                    originalUrl = category.sourceUrl,
+                    title = fallbackChannelTitle,
+                    authorName = category.channelHandle,
+                    broadcastDateIst = targetDate
+                )
+                Log.i(
+                    AI_TAG,
+                    "No direct YouTube candidate discovered for $category ($targetDate); using Google Search grounded Gemini AI"
+                )
+                val groundedItems = generateGroundedNotesWithSearch(
+                    videoContext = syntheticCtx,
                     date = targetDate,
                     category = category,
-                    messageHi = "$targetDate को ${category.labelHi} की कोई पूर्ण क्लास अभी YouTube पर उपलब्ध नहीं मिली।"
+                    isRevisionClass = isSundayRevision
                 )
+                return if (SyncAndVersionEngine.isValidCurrentAffairsItems(groundedItems)) {
+                    AutoSyncCategoryResult.Synced(
+                        date = targetDate,
+                        category = category,
+                        videoUrl = "",
+                        videoTitle = fallbackChannelTitle,
+                        items = groundedItems
+                    )
+                } else {
+                    AutoSyncCategoryResult.NoClassFound(
+                        date = targetDate,
+                        category = category,
+                        messageHi = "$targetDate को ${category.labelHi} की क्लास के सत्यापित प्रश्न अभी उपलब्ध नहीं मिले — कृपया थोड़ी देर बाद पुनः प्रयास करें।"
+                    )
+                }
+            }
 
             discoveredUrl = candidate.videoUrl
             discoveredTitle = candidate.title

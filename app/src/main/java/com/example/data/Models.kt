@@ -10,27 +10,33 @@ enum class CurrentAffairCategory(
     val channelId: String,
     val channelHandle: String,
     val syncHourIst: Int,
-    val syncTimeLabelHi: String
+    val syncMinuteIst: Int,
+    val syncTimeLabelHi: String,
+    val classTimeLabelHi: String
 ) {
     RAJASTHAN(
         wireValue = "rajasthan",
         labelHi = "राजस्थान करंट अफेयर",
-        sourceHintHi = "स्रोत: Utkarsh Rajasthan Exams (रोज़ शाम 7:00 PM ऑटो Gemini AI)",
+        sourceHintHi = "स्रोत: Utkarsh Rajasthan Exams (शाम 6:00–7:00 क्लास • 7:00 PM बाद ऑटो Gemini AI)",
         sourceUrl = "https://www.youtube.com/@UtkarshRajasthanExams",
         channelId = "UCxqCowPF4OO0AN17m12Nr0g",
         channelHandle = "@UtkarshRajasthanExams",
         syncHourIst = 19,
-        syncTimeLabelHi = "शाम 7:00 PM IST"
+        syncMinuteIst = 0,
+        syncTimeLabelHi = "शाम 7:00 PM के बाद",
+        classTimeLabelHi = "शाम 6:00 से 7:00 बजे तक"
     ),
     NATIONAL_INTERNATIONAL(
         wireValue = "national_international",
         labelHi = "राष्ट्रीय एवं अंतर्राष्ट्रीय",
-        sourceHintHi = "स्रोत: Utkarsh Classes (रोज़ शाम 7:00 PM ऑटो Gemini AI)",
+        sourceHintHi = "स्रोत: Utkarsh Classes (सुबह 6:30–8:00 क्लास • 8:00 AM बाद ऑटो Gemini AI)",
         sourceUrl = "https://www.youtube.com/@UTKARSHCLASSES13",
         channelId = "UC_yuiK5r5fo4i2orrgvub5A",
         channelHandle = "@UTKARSHCLASSES13",
-        syncHourIst = 19,
-        syncTimeLabelHi = "शाम 7:00 PM IST"
+        syncHourIst = 8,
+        syncMinuteIst = 0,
+        syncTimeLabelHi = "सुबह 8:00 AM के बाद",
+        classTimeLabelHi = "सुबह 6:30 से 8:00 बजे तक"
     );
 
     companion object {

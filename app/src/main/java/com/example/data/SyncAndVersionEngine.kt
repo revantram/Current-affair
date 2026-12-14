@@ -222,7 +222,9 @@ object SyncAndVersionEngine {
     ): Boolean {
         val cal = Calendar.getInstance(TimeZone.getTimeZone("Asia/Kolkata"))
         cal.timeInMillis = nowMillis
-        return cal.get(Calendar.HOUR_OF_DAY) >= category.syncHourIst
+        val nowMinutes = cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE)
+        val syncMinutes = category.syncHourIst * 60 + category.syncMinuteIst
+        return nowMinutes >= syncMinutes
     }
 
     fun todayDateIst(nowMillis: Long = System.currentTimeMillis()): String {
@@ -258,6 +260,24 @@ object SyncAndVersionEngine {
             return false
         }
         return true
+    }
+
+    /**
+     * Enforces per-category live class completion windows in IST:
+     * - National & International (6:30–8:00 AM): sync allowed anytime from 8:00 AM IST onward.
+     * - Rajasthan (6:00–7:00 PM, Mon–Sat): sync allowed only from 7:00 PM IST onward.
+     * - Past dates: always eligible (except Sunday Rajasthan). Future dates: never eligible.
+     */
+    fun isCategoryEligibleToSyncNow(
+        category: CurrentAffairCategory,
+        targetDate: String,
+        nowMillis: Long = System.currentTimeMillis()
+    ): Boolean {
+        if (!isCategoryScheduledOnDate(category, targetDate)) return false
+        val today = todayDateIst(nowMillis)
+        if (targetDate > today) return false
+        if (targetDate < today) return true
+        return isAfterScheduledSyncTimeIst(category, nowMillis)
     }
 
     fun recentDatesIst(days: Int = 5, nowMillis: Long = System.currentTimeMillis()): List<String> {
@@ -1111,7 +1131,7 @@ object SyncAndVersionEngine {
                 }
                 if (html.isBlank()) continue
 
-                val chunks = html.split(Regex("\"(?:videoRenderer|gridVideoRenderer)\":\\{"))
+                val chunks = html.split(Regex("\"(?:videoRenderer|gridVideoRenderer|videoWithContextRenderer)\":\\{"))
                 var addedFromTab = 0
                 for (i in 1 until chunks.size) {
                     val block = chunks[i].take(4500)
@@ -1128,7 +1148,7 @@ object SyncAndVersionEngine {
                             "\"style\":\"UPCOMING\"" in block ||
                             "BADGE_STYLE_TYPE_UPCOMING" in block -> "upcoming"
                         "BADGE_STYLE_TYPE_LIVE_NOW" in block ||
-                            "\"style\":\"LIVE\"" in block -> "live"
+                            "\"iconType\":\"LIVE\"" in block -> "live"
                         else -> "completed"
                     }
 
@@ -1147,6 +1167,122 @@ object SyncAndVersionEngine {
                 }
             } catch (e: Exception) {
                 Log.w(TAG, "Channel tab scan skipped for $url: ${e.message}")
+            }
+        }
+        return found
+    }
+
+    internal fun formatDateForYouTubeSearch(dateStr: String): String {
+        val parts = dateStr.trim().split("-")
+        if (parts.size != 3) return dateStr
+        val y = parts[0].toIntOrNull() ?: return dateStr
+        val m = parts[1].toIntOrNull() ?: return dateStr
+        val d = parts[2].toIntOrNull() ?: return dateStr
+        val monthNames = arrayOf(
+            "January", "February", "March", "April", "May", "June",
+            "July", "August", "September", "October", "November", "December"
+        )
+        val monthName = monthNames.getOrNull(m - 1) ?: return dateStr
+        return "$d $monthName $y"
+    }
+
+    /**
+     * Queries YouTube's Innertube JSON search endpoint (`youtubei/v1/search`) for the exact Utkarsh
+     * class date so yesterday's or older classes pushed out of RSS / /streams are still discovered
+     * reliably on mobile IPs.
+     */
+    private fun fetchInnertubeSearchCandidates(
+        category: CurrentAffairCategory,
+        targetDates: Set<String>
+    ): List<VideoFeedCandidate> {
+        val found = mutableListOf<VideoFeedCandidate>()
+        val seenIds = mutableSetOf<String>()
+        val vidRegex = Regex("\"videoId\":\"([a-zA-Z0-9_-]{11})\"")
+        val titleRunsRegex = Regex("\"title\":\\{\"runs\":\\[\\{\"text\":\"((?:\\\\.|[^\"\\\\])*)\"")
+        val titleSimpleRegex = Regex("\"title\":\\{\"simpleText\":\"((?:\\\\.|[^\"\\\\])*)\"")
+
+        val queries = buildList {
+            for (dateStr in targetDates.take(2)) {
+                val humanDate = formatDateForYouTubeSearch(dateStr)
+                when (category) {
+                    CurrentAffairCategory.NATIONAL_INTERNATIONAL -> {
+                        add("$humanDate Current Affairs Kumar Gaurav Utkarsh Classes")
+                        if (isSundayDate(dateStr)) {
+                            add("Weekly Current Affairs Revision $humanDate Kumar Gaurav Utkarsh")
+                        }
+                    }
+                    CurrentAffairCategory.RAJASTHAN -> {
+                        add("$humanDate Rajasthan Current Affairs Narendra Sir Utkarsh")
+                    }
+                }
+            }
+        }
+
+        for (query in queries) {
+            try {
+                val clientObj = JSONObject()
+                    .put("clientName", "WEB")
+                    .put("clientVersion", "2.20250501.00.00")
+                    .put("hl", "hi")
+                    .put("gl", "IN")
+                val bodyJson = JSONObject()
+                    .put("query", query)
+                    .put("context", JSONObject().put("client", clientObj))
+
+                val req = Request.Builder()
+                    .url("https://www.youtube.com/youtubei/v1/search?prettyPrint=false")
+                    .header("User-Agent", DESKTOP_USER_AGENT)
+                    .header("Accept-Language", "hi-IN,hi;q=0.9,en-US;q=0.8,en;q=0.7")
+                    .post(bodyJson.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
+                    .build()
+
+                val rawJson = httpClient.newCall(req).execute().use { resp ->
+                    if (resp.isSuccessful) resp.body?.string().orEmpty() else ""
+                }
+                if (rawJson.isBlank()) continue
+
+                val chunks = rawJson.split(Regex("\"(?:videoRenderer|videoWithContextRenderer)\":\\{"))
+                var added = 0
+                for (i in 1 until chunks.size) {
+                    val block = chunks[i].take(4500)
+                    val vid = vidRegex.find(block)?.groupValues?.get(1).orEmpty()
+                    if (vid.isBlank() || vid in seenIds) continue
+                    val rawTitle = titleRunsRegex.find(block)?.groupValues?.get(1)
+                        ?: titleSimpleRegex.find(block)?.groupValues?.get(1)
+                        ?: ""
+                    val title = unescapeJsonString(rawTitle).trim()
+                    if (title.isBlank()) continue
+                    val blockLower = block.lowercase(Locale.ROOT)
+                    // Keep results from Utkarsh channels only
+                    if ("utkarsh" !in blockLower && "उत्कर्ष" !in blockLower &&
+                        category.channelId.lowercase(Locale.ROOT) !in blockLower
+                    ) {
+                        continue
+                    }
+
+                    val status = when {
+                        "\"upcomingEventData\"" in block ||
+                            "BADGE_STYLE_TYPE_UPCOMING" in block -> "upcoming"
+                        "BADGE_STYLE_TYPE_LIVE_NOW" in block ||
+                            "\"iconType\":\"LIVE\"" in block -> "live"
+                        else -> "completed"
+                    }
+
+                    seenIds.add(vid)
+                    found.add(
+                        VideoFeedCandidate(
+                            videoId = vid,
+                            title = title,
+                            videoUrl = "https://www.youtube.com/watch?v=$vid",
+                            publishedDateIst = "",
+                            liveStatus = status
+                        )
+                    )
+                    added++
+                    if (added >= 12) break
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "Innertube search skipped for '$query': ${e.message}")
             }
         }
         return found
@@ -1205,6 +1341,18 @@ object SyncAndVersionEngine {
         }
         for (handle in handlesToScan) {
             for (candidate in fetchRecentStreamCandidates(handle)) {
+                if (candidate.videoId in seenVideoIds) continue
+                seenVideoIds.add(candidate.videoId)
+                if (!isEligibleDailyClass(candidate, category)) {
+                    skipped++
+                    continue
+                }
+                rawPool.add(candidate)
+            }
+        }
+
+        if (!allowedDates.isNullOrEmpty()) {
+            for (candidate in fetchInnertubeSearchCandidates(category, allowedDates)) {
                 if (candidate.videoId in seenVideoIds) continue
                 seenVideoIds.add(candidate.videoId)
                 if (!isEligibleDailyClass(candidate, category)) {
