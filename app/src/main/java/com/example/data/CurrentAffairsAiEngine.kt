@@ -720,7 +720,7 @@ object CurrentAffairsAiEngine {
             }
 
             if (appCheckErr != null) {
-                throw IllegalStateException("Firebase App Check token is invalid ($appCheckErr)")
+                Log.w(AI_TAG, "App Check warmup failed ($appCheckErr); proceeding with Firebase AI call.")
             }
 
             if (candidate == null) {
