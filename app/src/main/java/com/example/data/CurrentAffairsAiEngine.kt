@@ -3,6 +3,8 @@ package com.example.data
 import android.util.Log
 import com.example.BuildConfig
 import com.example.activeAppCheckMode
+import com.example.lastAppCheckFailureCause
+import com.example.warmUpAppCheckToken
 import com.google.firebase.Firebase
 import com.google.firebase.ai.GenerativeModel
 import com.google.firebase.ai.ai
@@ -211,6 +213,9 @@ object CurrentAffairsAiEngine {
         fallbackTimeoutMs: Long = FALLBACK_TIMEOUT_MS,
         block: suspend (GenerativeModel) -> T
     ): T {
+        // Ensure reCAPTCHA / Debug App Check finishes initializing and caches a real token
+        // before Firebase AI Logic issues the HTTP request.
+        warmUpAppCheckToken(forceRefresh = false)
         try {
             return withTimeout(primaryTimeoutMs) { block(primary) }
         } catch (e: TimeoutCancellationException) {
@@ -219,12 +224,30 @@ object CurrentAffairsAiEngine {
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            if (isAppCheckFailure(e)) {
+                val refreshErr = warmUpAppCheckToken(forceRefresh = true)
+                if (refreshErr == null) {
+                    Log.i(AI_TAG, "Refreshed App Check token cleanly; retrying primary model once")
+                    return withTimeout(primaryTimeoutMs) { block(primary) }
+                }
+                throw e
+            }
             if (!isTransientAiFailure(e)) {
                 throw e
             }
             Log.w(AI_TAG, "Primary model hit transient error; falling back", e)
         }
         return withTimeout(fallbackTimeoutMs) { block(fallback) }
+    }
+
+    private fun formatAiErrorDiagnostic(rawMsg: String): String {
+        if ("app check" !in rawMsg.lowercase()) return ""
+        val cause = lastAppCheckFailureCause?.takeIf { it.isNotBlank() }
+        return if (cause != null) {
+            " [$activeAppCheckMode • v${BuildConfig.VERSION_NAME} • $cause]"
+        } else {
+            " [$activeAppCheckMode • v${BuildConfig.VERSION_NAME}]"
+        }
     }
 
     private val moshi: Moshi by lazy {
@@ -775,7 +798,7 @@ object CurrentAffairsAiEngine {
         } catch (e: Exception) {
             Log.e(AI_TAG, "Automatic Firebase AI sync failed for $category ($targetDate) [mode=$activeAppCheckMode]", e)
             val rawMsg = e.localizedMessage ?: "Gemini AI सिंक में त्रुटि आई"
-            val diag = if ("app check" in rawMsg.lowercase()) " [$activeAppCheckMode • v${BuildConfig.VERSION_NAME}]" else ""
+            val diag = formatAiErrorDiagnostic(rawMsg)
             AutoSyncCategoryResult.Failure(
                 date = targetDate,
                 category = category,
@@ -897,7 +920,7 @@ object CurrentAffairsAiEngine {
         } catch (e: Exception) {
             Log.e(AI_TAG, "Direct YouTube link Gemini sync failed for $watchUrl [mode=$activeAppCheckMode]", e)
             val rawMsg = e.localizedMessage ?: "अज्ञात त्रुटि"
-            val diag = if ("app check" in rawMsg.lowercase()) " [$activeAppCheckMode • v${BuildConfig.VERSION_NAME}]" else ""
+            val diag = formatAiErrorDiagnostic(rawMsg)
             AutoSyncCategoryResult.Failure(
                 date = fallbackDate,
                 category = fallbackCategory,

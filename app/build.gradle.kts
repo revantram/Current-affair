@@ -16,8 +16,8 @@ android {
     applicationId = "com.aistudio.meritaiyari.rjkxmv"
     minSdk = 24
     targetSdk = 36
-    versionCode = (project.findProperty("appVersionCode") as? String)?.toIntOrNull() ?: 23
-    versionName = "2.1.5"
+    versionCode = (project.findProperty("appVersionCode") as? String)?.toIntOrNull() ?: 24
+    versionName = "2.1.6"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
