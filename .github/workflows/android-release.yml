@@ -161,8 +161,8 @@ jobs:
           mkdir -p release-output
 
           APP_VERSION=$(grep -E 'versionName\s*=' app/build.gradle.kts | head -n 1 | sed -E 's/.*"([^"]+)".*/\1/')
-          APP_VERSION="${APP_VERSION:-2.1.9}"
-          APP_VERSION_CODE=$((27 + GITHUB_RUN_NUM))
+          APP_VERSION="${APP_VERSION:-2.1.10}"
+          APP_VERSION_CODE=$((28 + GITHUB_RUN_NUM))
 
           if [[ "${{ github.ref }}" == refs/tags/* ]]; then
             RELEASE_TAG="${{ github.ref_name }}"
@@ -248,6 +248,8 @@ jobs:
             - **फ़ाइल:** `${{ steps.build.outputs.apk_name }}`
             - **बिल्ड प्रकार:** `${{ steps.build.outputs.variant }}`
             - **कमिट:** `${{ github.sha }}`
+            - **APK SHA-1:** `${{ steps.signing.outputs.sha1 }}`
+            - **APK SHA-256:** `${{ steps.signing.outputs.sha256 }}`
           files: |
             ${{ steps.build.outputs.apk_path }}
             release-output/version.json

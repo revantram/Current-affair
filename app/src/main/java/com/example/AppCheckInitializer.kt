@@ -2,11 +2,14 @@ package com.example
 
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
 import android.util.Log
 import com.google.firebase.FirebaseApp
 import com.google.firebase.appcheck.FirebaseAppCheck
 import com.google.firebase.appcheck.debug.DebugAppCheckProviderFactory
 import com.google.firebase.appcheck.recaptcha.RecaptchaAppCheckProviderFactory
+import java.security.MessageDigest
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -25,6 +28,9 @@ private const val RECAPTCHA_SITE_KEY_RES = "recaptcha_site_key"
 
 private val isAppCheckInstalled = AtomicBoolean(false)
 
+const val EXPECTED_PROVISIONED_SHA1 =
+    "3B:D1:05:42:7E:59:FD:6F:D7:9B:9F:47:84:CE:7E:0F:CD:CC:EE:2E"
+
 @Volatile
 var activeAppCheckMode: String = "uninitialized"
     private set
@@ -32,6 +38,41 @@ var activeAppCheckMode: String = "uninitialized"
 @Volatile
 var lastAppCheckFailureCause: String? = null
     private set
+
+@Volatile
+var installedApkSha1: String = ""
+    private set
+
+@Suppress("DEPRECATION")
+private fun resolveApkSigningSha1(context: Context): String {
+    return runCatching {
+        val pm = context.packageManager
+        val pkg = context.packageName
+        val rawCertBytes: ByteArray? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val info = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pm.getPackageInfo(
+                    pkg,
+                    PackageManager.PackageInfoFlags.of(PackageManager.GET_SIGNING_CERTIFICATES.toLong())
+                )
+            } else {
+                pm.getPackageInfo(pkg, PackageManager.GET_SIGNING_CERTIFICATES)
+            }
+            val signingInfo = info.signingInfo
+            val certs = if (signingInfo?.hasMultipleSigners() == true) {
+                signingInfo.apkContentsSigners
+            } else {
+                signingInfo?.signingCertificateHistory
+            }
+            certs?.firstOrNull()?.toByteArray()
+        } else {
+            val info = pm.getPackageInfo(pkg, PackageManager.GET_SIGNATURES)
+            info.signatures?.firstOrNull()?.toByteArray()
+        }
+        if (rawCertBytes == null || rawCertBytes.isEmpty()) return@runCatching ""
+        val digest = MessageDigest.getInstance("SHA-1").digest(rawCertBytes)
+        digest.joinToString(":") { b -> "%02X".format(b) }
+    }.getOrDefault("")
+}
 
 private fun resolveRecaptchaSiteKey(context: Context): String {
     val direct = runCatching { context.getString(R.string.recaptcha_site_key).trim() }.getOrNull()
@@ -139,6 +180,9 @@ suspend fun warmUpAppCheckToken(forceRefresh: Boolean = false): String? {
 fun configureAppCheck(context: Context, intent: Intent?) {
     try {
         val appContext = context.applicationContext ?: context
+        if (installedApkSha1.isBlank()) {
+            installedApkSha1 = resolveApkSigningSha1(appContext)
+        }
         if (FirebaseApp.getApps(appContext).isEmpty()) {
             FirebaseApp.initializeApp(appContext)
         }

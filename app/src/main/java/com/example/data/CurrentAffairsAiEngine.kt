@@ -2,7 +2,9 @@ package com.example.data
 
 import android.util.Log
 import com.example.BuildConfig
+import com.example.EXPECTED_PROVISIONED_SHA1
 import com.example.activeAppCheckMode
+import com.example.installedApkSha1
 import com.example.lastAppCheckFailureCause
 import com.example.warmUpAppCheckToken
 import com.google.firebase.Firebase
@@ -261,7 +263,13 @@ object CurrentAffairsAiEngine {
         val combinedLower = "$rawMsg $cause".lowercase()
         val isAttestation403 = "403" in combinedLower || "attestation" in combinedLower
         return if (isAttestation403) {
-            "${category.labelHi}: Firebase App Check सत्यापन विफल (HTTP 403) — इस APK की signing key (SHA-1) Firebase प्रोजेक्ट से मेल नहीं खाती। तब तक 'Gemini ऐप में खोलें' से 1 टैप में प्रश्न तैयार करें। [$activeAppCheckMode • v${BuildConfig.VERSION_NAME}]"
+            val runtimeSha1 = installedApkSha1.trim()
+            if (runtimeSha1.isNotBlank() && !runtimeSha1.equals(EXPECTED_PROVISIONED_SHA1, ignoreCase = true)) {
+                "${category.labelHi}: Firebase App Check विफल (HTTP 403) — इस APK का असली SHA-1 ($runtimeSha1) Firebase से अलग है। इसे Firebase में जोड़ें या 'Gemini ऐप में खोलें' उपयोग करें। [$activeAppCheckMode • v${BuildConfig.VERSION_NAME}]"
+            } else {
+                val detail = cause.takeIf { it.isNotBlank() }?.let { " ($it)" }.orEmpty()
+                "${category.labelHi}: Firebase App Check सत्यापन विफल (HTTP 403)$detail। तब तक 'Gemini ऐप में खोलें' से 1 टैप में प्रश्न तैयार करें। [$activeAppCheckMode • SHA1:${runtimeSha1.take(11)} • v${BuildConfig.VERSION_NAME}]"
+            }
         } else {
             val diag = formatAiErrorDiagnostic(rawMsg)
             "${category.labelHi}: $rawMsg$diag"
