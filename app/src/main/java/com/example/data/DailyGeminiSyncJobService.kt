@@ -104,7 +104,7 @@ class DailyGeminiSyncJobService : JobService() {
                         val shareRes = GeminiShareSyncEngine.fetchFromGeminiShareUrl(
                             context = applicationContext,
                             shareUrl = shareUrl,
-                            timeoutMs = 10_000L,
+                            timeoutMs = 24_000L,
                             allowWebViewFallback = false
                         )
                         if (shareRes is GeminiFetchResult.Success) {

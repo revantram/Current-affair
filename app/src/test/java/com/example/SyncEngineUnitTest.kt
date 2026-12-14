@@ -582,4 +582,53 @@ class SyncEngineUnitTest {
         assertEquals(1, dec14Nat.items.size)
         assertTrue(dec14Nat.items.first().answer.contains("संयुक्त राज्य अमेरिका"))
     }
+
+    @Test
+    fun geminiOnboardingSetupChatterIsExcludedAndNeverPollutesToday() {
+        val onboardingSetupTurn = """
+            हाँ, यह संभव है!
+            ### इसे ऑटोमेटिक (अपने आप) करने के लिए क्या करना होगा?
+            1. **एक तय समय चुनें:** आपको बस यह तय करना है कि आप रोज़ किस समय करंट अफेयर्स के प्रश्न-उत्तर तैयार चाहते हैं (जैसे: "रोज़ सुबह 10 बजे" या "रोज़ रात 8 बजे")।
+            2. **मुझे निर्देश दें:** इसी चैट में मुझे बताएं ताकि मैं Scheduled Actions (Left sidebar) के लिए सेटअप कर सकूँ।
+        """.trimIndent()
+
+        assertFalse(GeminiShareSyncEngine.hasMeaningfulCurrentAffairsText(onboardingSetupTurn))
+
+        val corruptedSetupItem = com.example.data.QaItem(
+            id = "setup_1",
+            title = "1. एक तय समय चुनें",
+            question = "एक तय समय चुनें के संबंध में प्रमुख तथ्य क्या हैं?",
+            answer = "आपको बस यह तय करना है कि आप रोज़ किस समय करंट अफेयर्स के प्रश्न-उत्तर तैयार चाहते हैं",
+            detail = "आपको बस यह तय करना है..."
+        )
+        assertTrue(SyncAndVersionEngine.isCorruptedNonCurrentAffairsItem(corruptedSetupItem))
+        assertFalse(SyncAndVersionEngine.isValidCurrentAffairsItems(listOf(corruptedSetupItem)))
+
+        // Even if onboarding text accidentally appears before dated Dec 14 turns, undated preamble
+        // must be discarded rather than stamped onto fallbackDate = 2026-12-14.
+        val mixedTranscript = """
+            $onboardingSetupTurn
+
+            ### भाग 1: राष्ट्रीय एवं अंतर्राष्ट्रीय करेंट अफेयर्स (14 दिसंबर 2026 — कुमार गौरव सर, Episode 2256)
+            * **वीडियो लिंक:** [http://www.youtube.com/watch?v=xNyPJSV34oU](http://www.youtube.com/watch?v=xNyPJSV34oU)
+
+            **1. अमेरिका (USA) की मेजबानी में 'G20 समिट 2026' प्रारंभ**
+            * **प्रश्न:** 14 और 15 दिसंबर 2026 को 'G20 शिखर सम्मेलन 2026' किस देश की मेजबानी और अध्यक्षता में आयोजित किया जा रहा है?
+            * **उत्तर:** **संयुक्त राज्य अमेरिका (USA)** — आयोजन स्थल: **मियामी, फ्लोरिडा**
+            * **विवरण:**
+              * **थीम 2026:** "समृद्धि को बढ़ावा देना और ठोस परिणाम देना"।
+        """.trimIndent()
+
+        val batches = GeminiShareSyncEngine.parseGeminiChatIntoCategoryRecords(
+            rawText = mixedTranscript,
+            fallbackDate = "2026-12-14"
+        )
+        val dec14Nat = batches.firstOrNull {
+            it.date == "2026-12-14" && it.category == CurrentAffairCategory.NATIONAL_INTERNATIONAL
+        }
+        assertTrue("Expected Dec 14 National batch", dec14Nat != null)
+        assertEquals(1, dec14Nat!!.items.size)
+        assertFalse(dec14Nat.items.any { it.title.contains("एक तय समय चुनें") })
+        assertTrue(dec14Nat.items.first().title.contains("G20"))
+    }
 }

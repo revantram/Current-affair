@@ -894,7 +894,7 @@ class CurrentAffairsViewModel(
         val result = GeminiShareSyncEngine.fetchFromGeminiShareUrl(
             context = appContext,
             shareUrl = shareUrl,
-            timeoutMs = 10_000L,
+            timeoutMs = 24_000L,
             allowWebViewFallback = false
         )
         if (result !is GeminiFetchResult.Success) return emptyMap()

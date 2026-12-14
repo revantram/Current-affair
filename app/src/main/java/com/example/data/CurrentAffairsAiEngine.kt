@@ -246,6 +246,26 @@ object CurrentAffairsAiEngine {
         }
     }
 
+    private fun buildFriendlyAiErrorMessage(
+        category: CurrentAffairCategory,
+        e: Exception
+    ): String {
+        val rawMsg = e.localizedMessage ?: "Gemini AI सिंक में त्रुटि आई"
+        val isAppCheck = isAppCheckFailure(e) || "app check" in rawMsg.lowercase()
+        if (!isAppCheck) {
+            return "${category.labelHi}: $rawMsg"
+        }
+        val cause = lastAppCheckFailureCause?.takeIf { it.isNotBlank() }.orEmpty()
+        val combinedLower = "$rawMsg $cause".lowercase()
+        val isAttestation403 = "403" in combinedLower || "attestation" in combinedLower
+        return if (isAttestation403) {
+            "${category.labelHi}: Firebase App Check सत्यापन विफल (HTTP 403) — इस APK की signing key (SHA-1) Firebase प्रोजेक्ट से मेल नहीं खाती। तब तक 'Gemini ऐप में खोलें' से 1 टैप में प्रश्न तैयार करें। [$activeAppCheckMode • v${BuildConfig.VERSION_NAME}]"
+        } else {
+            val diag = formatAiErrorDiagnostic(rawMsg)
+            "${category.labelHi}: $rawMsg$diag"
+        }
+    }
+
     private val moshi: Moshi by lazy {
         Moshi.Builder()
             .addLast(KotlinJsonAdapterFactory())
@@ -794,11 +814,10 @@ object CurrentAffairsAiEngine {
         } catch (e: Exception) {
             Log.e(AI_TAG, "Automatic Firebase AI sync failed for $category ($targetDate) [mode=$activeAppCheckMode]", e)
             val rawMsg = e.localizedMessage ?: "Gemini AI सिंक में त्रुटि आई"
-            val diag = formatAiErrorDiagnostic(rawMsg)
             AutoSyncCategoryResult.Failure(
                 date = targetDate,
                 category = category,
-                errorMessageHi = "${category.labelHi}: $rawMsg$diag",
+                errorMessageHi = buildFriendlyAiErrorMessage(category, e),
                 discoveredVideoUrl = discoveredUrl,
                 discoveredVideoTitle = discoveredTitle,
                 isRevisionClass = discoveredRevision,
@@ -917,11 +936,10 @@ object CurrentAffairsAiEngine {
         } catch (e: Exception) {
             Log.e(AI_TAG, "Direct YouTube link Gemini sync failed for $watchUrl [mode=$activeAppCheckMode]", e)
             val rawMsg = e.localizedMessage ?: "अज्ञात त्रुटि"
-            val diag = formatAiErrorDiagnostic(rawMsg)
             AutoSyncCategoryResult.Failure(
                 date = fallbackDate,
                 category = fallbackCategory,
-                errorMessageHi = "YouTube लिंक से Gemini AI सिंक में त्रुटि: $rawMsg$diag",
+                errorMessageHi = buildFriendlyAiErrorMessage(fallbackCategory, e),
                 discoveredVideoUrl = watchUrl,
                 isAppCheckError = isAppCheckFailure(e) || "app check" in rawMsg.lowercase()
             )

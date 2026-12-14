@@ -141,7 +141,15 @@ object SyncAndVersionEngine {
         "jetpack compose",
         "android studio",
         "build.gradle",
-        "firestore"
+        "firestore",
+        "एक तय समय चुनें",
+        "scheduled actions",
+        "शेड्यूल्ड एक्शन",
+        "left sidebar",
+        "ऑटोमेटिक (अपने आप) करने के लिए",
+        "करंट अफेयर्स के प्रश्न-उत्तर तैयार चाहते हैं",
+        "तय समय पर मैं आपको",
+        "आप रोज़ किस समय करंट अफेयर्स"
     )
 
     fun isCorruptedNonCurrentAffairsItem(item: QaItem): Boolean {

@@ -146,6 +146,20 @@ object GeminiShareSyncEngine {
 
     private val DEVANAGARI_REGEX = Regex("[\\u0900-\\u097F]")
 
+    private val GEMINI_META_CHATTER_MARKERS = listOf(
+        "एक तय समय चुनें",
+        "scheduled actions",
+        "शेड्यूल्ड एक्शन",
+        "left sidebar",
+        "ऑटोमेटिक (अपने आप) करने के लिए",
+        "करंट अफेयर्स के प्रश्न-उत्तर तैयार चाहते हैं",
+        "तय समय पर मैं आपको",
+        "आप रोज़ किस समय करंट अफेयर्स",
+        "क्लास नहीं मिल पा रही",
+        "वीडियो अभी उपलब्ध नहीं हुआ है",
+        "लाइव/प्रोसेसिंग चरण में है"
+    )
+
     /**
      * JS snippet evaluated both in the offscreen WebView and the interactive in-app WebView dialog
      * to read rendered Gemini response containers cleanly (and auto-expand collapsed sections).
@@ -153,6 +167,7 @@ object GeminiShareSyncEngine {
     val GEMINI_DOM_EXTRACTION_JS: String = """
         (function() {
           try {
+            window.scrollTo(0, document.body ? document.body.scrollHeight : 0);
             var expandBtns = document.querySelectorAll('button');
             for (var i = 0; i < expandBtns.length; i++) {
               var lbl = (expandBtns[i].innerText || expandBtns[i].getAttribute('aria-label') || '').toLowerCase();
@@ -220,9 +235,9 @@ object GeminiShareSyncEngine {
         OkHttpClient.Builder()
             .followRedirects(true)
             .followSslRedirects(true)
-            .connectTimeout(6, TimeUnit.SECONDS)
-            .readTimeout(9, TimeUnit.SECONDS)
-            .callTimeout(12, TimeUnit.SECONDS)
+            .connectTimeout(10, TimeUnit.SECONDS)
+            .readTimeout(18, TimeUnit.SECONDS)
+            .callTimeout(25, TimeUnit.SECONDS)
             .build()
     }
 
@@ -442,6 +457,16 @@ object GeminiShareSyncEngine {
         return GEMINI_LANDING_NOISE_MARKERS.any { text.contains(it, ignoreCase = true) }
     }
 
+    internal fun isGeminiMetaChatter(text: String): Boolean {
+        val plain = text.replace("**", "").lowercase()
+        val hasSetupPhrase = GEMINI_META_CHATTER_MARKERS.any { marker ->
+            marker.lowercase() in plain
+        }
+        if (!hasSetupPhrase) return false
+        val hasRealQaLabel = Regex("(?m)^[\\t *•▪▸🔹🔸\\-]*(?:प्रश्न|उत्तर)\\s*[:：\\-]").containsMatchIn(plain)
+        return !hasRealQaLabel
+    }
+
     /**
      * Parses the public Gemini Share `batchexecute` (`ujx1Bf`) RPC response linearly
      * (zero recursive regexes, safe on 3+ MB responses) and returns all assistant response turns
@@ -544,11 +569,19 @@ object GeminiShareSyncEngine {
             val allTurns = extractAssistantTurnsFromBatchExecute(rpcBody)
             if (allTurns.isEmpty()) return@use ""
 
-            // Keep recent turns (plus head turns in case an order varies) so multi-month chats
-            // with hundreds of turns parse in milliseconds instead of scanning megabytes of old days.
-            val qaTurns = allTurns.filter { hasMeaningfulCurrentAffairsText(it) }
-            val boundedTurns = if (qaTurns.size > 16) {
-                (qaTurns.take(3) + qaTurns.takeLast(13)).distinct()
+            // Keep ONLY the newest turns (never prepend qaTurns.take(3) onboarding setup replies
+            // from the top of the conversation, which have no date and could pollute today).
+            val qaTurns = allTurns.filter {
+                !isGeminiMetaChatter(it) && hasMeaningfulCurrentAffairsText(it)
+            }
+            val boundedTurns = if (qaTurns.size > 12) {
+                val firstDate = SyncAndVersionEngine.extractDateFromTitle(qaTurns.first().take(500))
+                val lastDate = SyncAndVersionEngine.extractDateFromTitle(qaTurns.last().take(500))
+                if (firstDate != null && lastDate != null && firstDate > lastDate) {
+                    qaTurns.take(12)
+                } else {
+                    qaTurns.takeLast(12)
+                }
             } else {
                 qaTurns
             }
@@ -709,10 +742,10 @@ object GeminiShareSyncEngine {
                             }
 
                             val hasQa = hasMeaningfulCurrentAffairsText(bestText)
-                            if (hasQa && (stablePolls >= 2 || bestText.length >= 1500)) {
+                            if (hasQa && (stablePolls >= 3 || (bestText.length >= 6000 && stablePolls >= 2))) {
                                 break
                             }
-                            if (pageFinished && attempt >= 14 && stablePolls >= 4 && bestText.length >= 160) {
+                            if (pageFinished && attempt >= 16 && stablePolls >= 4 && bestText.length >= 160) {
                                 break
                             }
                         }
@@ -790,10 +823,13 @@ object GeminiShareSyncEngine {
     internal fun hasMeaningfulCurrentAffairsText(text: String): Boolean {
         if (text.length < 90) return false
         if (isGeminiLandingBoilerplate(text)) return false
+        if (isGeminiMetaChatter(text)) return false
         val hasDevanagari = DEVANAGARI_REGEX.containsMatchIn(text)
         if (!hasDevanagari) return false
 
-        val hasExplicitQaLabel = Regex("(?:प्रश्न|उत्तर|विवरण|व्याख्या)\\s*[:：\\-]").containsMatchIn(text)
+        val plainText = text.replace("**", "")
+        val hasExplicitQaLabel = Regex("(?m)^[\\t *•▪▸🔹🔸\\-]*(?:प्रश्न|उत्तर|विवरण|व्याख्या)\\s*[:：\\-]").containsMatchIn(plainText) ||
+            Regex("(?:प्रश्न|उत्तर)\\s*[:：]").containsMatchIn(plainText)
         if (hasExplicitQaLabel) return true
 
         val hasCurrentAffairsTopic = text.contains("करंट अफेयर") ||
@@ -892,7 +928,8 @@ object GeminiShareSyncEngine {
 
         val buckets = linkedMapOf<Pair<String, CurrentAffairCategory?>, StringBuilder>()
         val classLinksByKey = linkedMapOf<Pair<String, CurrentAffairCategory>, String>()
-        var currentDate = fallbackDate
+        var currentDate = ""
+        var hasSeenExplicitDate = false
         var currentCategory: CurrentAffairCategory? = null
 
         for (rawLine in cleaned.lines()) {
@@ -921,6 +958,7 @@ object GeminiShareSyncEngine {
                 val headingDate = SyncAndVersionEngine.extractDateFromTitle(plainLine, fallbackYear)
                 if (headingDate != null && isLikelyHeaderLine(plainLine)) {
                     currentDate = headingDate
+                    hasSeenExplicitDate = true
                 }
             }
 
@@ -929,6 +967,7 @@ object GeminiShareSyncEngine {
             if (strippedMetaLine.startsWith("क्लास:") || strippedMetaLine.startsWith("क्लास :")) {
                 SyncAndVersionEngine.extractDateFromTitle(strippedMetaLine, fallbackYear)?.let {
                     currentDate = it
+                    hasSeenExplicitDate = true
                 }
                 if (currentCategory == null) {
                     val hasRaj = RAJASTHAN_SECTION_REGEX.containsMatchIn(strippedMetaLine)
@@ -942,10 +981,14 @@ object GeminiShareSyncEngine {
             val detectedSection = detectSectionHeading(plainLine)
             if (detectedSection != null) {
                 currentCategory = detectedSection
-                SyncAndVersionEngine.extractDateFromTitle(plainLine, fallbackYear)?.let { currentDate = it }
+                SyncAndVersionEngine.extractDateFromTitle(plainLine, fallbackYear)?.let {
+                    currentDate = it
+                    hasSeenExplicitDate = true
+                }
+                val linkDate = currentDate.ifBlank { fallbackDate }
                 // Also capture a class URL if Gemini placed it inline on the same heading line
                 extractClassLinkFromLine(line)?.let { link ->
-                    classLinksByKey[currentDate to detectedSection] = link
+                    classLinksByKey[linkDate to detectedSection] = link
                 }
                 continue
             }
@@ -955,9 +998,15 @@ object GeminiShareSyncEngine {
             if (classLink != null) {
                 val plainLower = plainLine.lowercase()
                 val parsedLineDate = SyncAndVersionEngine.extractDateFromTitle(plainLine, fallbackYear)
+                val activeOrFallbackDate = currentDate.ifBlank { fallbackDate }
                 val isRangeRevisionLabel = ("रिवीजन" in plainLower || "revision" in plainLower || "साप्ताहिक" in plainLower) &&
-                    parsedLineDate != null && parsedLineDate < currentDate
-                val lineDate = if (parsedLineDate != null && !isRangeRevisionLabel) parsedLineDate else currentDate
+                    parsedLineDate != null && parsedLineDate < activeOrFallbackDate
+                val lineDate = if (parsedLineDate != null && !isRangeRevisionLabel) {
+                    hasSeenExplicitDate = true
+                    parsedLineDate
+                } else {
+                    activeOrFallbackDate
+                }
                 val hasRajLinkHint = RAJASTHAN_SECTION_REGEX.containsMatchIn(plainLine) ||
                     "नरेंद्र सर" in plainLower || "narendra sir" in plainLower || "rajasthan" in plainLower
                 val hasNatLinkHint = NATIONAL_SECTION_REGEX.containsMatchIn(plainLine) ||
@@ -980,11 +1029,17 @@ object GeminiShareSyncEngine {
         val combinedByDateAndCat = linkedMapOf<Pair<String, CurrentAffairCategory>, MutableList<QaItem>>()
 
         for ((key, builder) in buckets) {
-            val (date, explicitCat) = key
+            val (rawBucketDate, explicitCat) = key
+            // In multi-day Gemini chats containing explicit dates, ignore undated onboarding/preamble text
+            // so setup replies ("एक तय समय चुनें") can NEVER accidentally inherit today's fallbackDate.
+            if (rawBucketDate.isBlank() && hasSeenExplicitDate) continue
+            val date = rawBucketDate.ifBlank { fallbackDate }
+
             val sectionText = builder.toString().trim()
             if (sectionText.length < 25) continue
 
             val items = parseFlexibleHindiQaBlocks(sectionText)
+                .filterNot { SyncAndVersionEngine.isCorruptedNonCurrentAffairsItem(it) }
             if (items.isEmpty()) continue
 
             if (explicitCat != null) {
@@ -1225,19 +1280,20 @@ object GeminiShareSyncEngine {
                 val sepIdx = listOf(line.indexOf(':'), line.indexOf('—'), line.indexOf(" - "))
                     .filter { it in 5..90 }
                     .minOrNull() ?: continue
-                val head = line.substring(0, sepIdx).trim()
-                val body = line.substring(sepIdx + 1).trim().trimStart('-', '—', ':', ' ')
+                val head = line.substring(0, sepIdx).replace("**", "").trim()
+                val body = line.substring(sepIdx + 1).replace("**", "").trim().trimStart('-', '—', ':', ' ')
                 if (head.length < 5 || body.length < 15) continue
                 val num = items.size + 1
-                items.add(
-                    QaItem(
-                        id = "gem_b_${now}_$num",
-                        title = "$num. ${head.take(80)}",
-                        question = if (head.endsWith("?")) head else "$head के संबंध में प्रमुख करंट अफेयर तथ्य क्या है?",
-                        answer = body.substringBefore("।").ifBlank { body }.take(260),
-                        detail = body.take(3500)
-                    )
+                val candidate = QaItem(
+                    id = "gem_b_${now}_$num",
+                    title = "$num. ${head.take(80)}",
+                    question = if (head.endsWith("?")) head else "$head के संबंध में प्रमुख करंट अफेयर तथ्य क्या है?",
+                    answer = body.substringBefore("।").ifBlank { body }.take(260),
+                    detail = body.take(3500)
                 )
+                if (!SyncAndVersionEngine.isCorruptedNonCurrentAffairsItem(candidate)) {
+                    items.add(candidate)
+                }
             }
             if (items.isNotEmpty()) return items
         }
@@ -1363,11 +1419,12 @@ object GeminiShareSyncEngine {
         num: Int,
         now: Long
     ): QaItem? {
+        val cleanFirst = first.replace("**", "").trim()
         if (rest.isEmpty()) {
             // Single line `1. शीर्षक: विवरण`
-            val sep = first.indexOf(':').takeIf { it in 5..85 } ?: return null
-            val head = first.substring(0, sep).trim()
-            val body = first.substring(sep + 1).trim()
+            val sep = cleanFirst.indexOf(':').takeIf { it in 5..85 } ?: return null
+            val head = cleanFirst.substring(0, sep).trim()
+            val body = cleanFirst.substring(sep + 1).replace("**", "").trim()
             if (body.length < 15) return null
             return QaItem(
                 id = "gem_n_${now}_$num",
@@ -1378,9 +1435,11 @@ object GeminiShareSyncEngine {
             )
         }
 
-        val ansLine = rest.firstOrNull { it.startsWith("उत्तर:") }
+        val ansLine = (rest.firstOrNull { it.startsWith("उत्तर:") }
             ?.removePrefix("उत्तर:")?.trim()
-            ?: rest.first().removePrefix("विवरण:").trim().substringBefore("।").take(220)
+            ?: rest.first().removePrefix("विवरण:").trim().substringBefore("।").take(220))
+            .replace("**", "")
+            .trim()
 
         val detailText = rest
             .filterNot { it.startsWith("उत्तर:") }
@@ -1388,11 +1447,11 @@ object GeminiShareSyncEngine {
             .trim()
             .ifBlank { rest.joinToString(" ") }
 
-        if (first.length < 8 || ansLine.isBlank()) return null
+        if (cleanFirst.length < 8 || ansLine.isBlank()) return null
         return QaItem(
             id = "gem_n_${now}_$num",
-            title = "$num. ${first.take(80)}",
-            question = if (first.endsWith("?")) first else "$first के संबंध में प्रमुख तथ्य क्या हैं?",
+            title = "$num. ${cleanFirst.take(80)}",
+            question = if (cleanFirst.endsWith("?")) cleanFirst else "$cleanFirst के संबंध में प्रमुख तथ्य क्या हैं?",
             answer = ansLine.take(500),
             detail = detailText.take(3500)
         )
