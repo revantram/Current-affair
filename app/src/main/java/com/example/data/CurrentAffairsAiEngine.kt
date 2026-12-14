@@ -258,7 +258,13 @@ object CurrentAffairsAiEngine {
         category: CurrentAffairCategory,
         e: Exception
     ): String {
-        val rawMsg = e.localizedMessage ?: "Gemini AI सिंक में त्रुटि आई"
+        val baseMsg = e.localizedMessage ?: "Gemini AI सिंक में त्रुटि आई"
+        val causeMsg = e.cause?.localizedMessage?.takeIf { it.isNotBlank() && it != baseMsg }
+        val rawMsg = if (causeMsg != null && "something unexpected happened" in baseMsg.lowercase()) {
+            "$baseMsg ($causeMsg)"
+        } else {
+            baseMsg
+        }
         val isAppCheck = isAppCheckFailure(e) || "app check" in rawMsg.lowercase() || "too many attempts" in rawMsg.lowercase()
         if (!isAppCheck) {
             return "${category.labelHi}: $rawMsg"
@@ -838,7 +844,13 @@ object CurrentAffairsAiEngine {
             throw e
         } catch (e: Exception) {
             Log.e(AI_TAG, "Automatic Firebase AI sync failed for $category ($targetDate) [mode=$activeAppCheckMode]", e)
-            val rawMsg = e.localizedMessage ?: "Gemini AI सिंक में त्रुटि आई"
+            val baseMsg = e.localizedMessage ?: "Gemini AI सिंक में त्रुटि आई"
+        val causeMsg = e.cause?.localizedMessage?.takeIf { it.isNotBlank() && it != baseMsg }
+        val rawMsg = if (causeMsg != null && "something unexpected happened" in baseMsg.lowercase()) {
+            "$baseMsg ($causeMsg)"
+        } else {
+            baseMsg
+        }
             AutoSyncCategoryResult.Failure(
                 date = targetDate,
                 category = category,
