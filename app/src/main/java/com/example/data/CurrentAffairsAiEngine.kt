@@ -609,45 +609,52 @@ object CurrentAffairsAiEngine {
         isRevisionClass: Boolean
     ): List<QaItem> {
         var items: List<QaItem> = emptyList()
-        if (videoContext.transcriptText.length >= 250) {
-            items = generateStructuredNotesFromVideo(
+        var directVideoError: Exception? = null
+        try {
+            items = generateStructuredNotesFromYouTubeUrl(
                 videoContext = videoContext,
                 date = date,
                 category = category,
                 isRevisionClass = isRevisionClass
             )
+        } catch (e: CancellationException) {
+            if (e is TimeoutCancellationException) {
+                currentCoroutineContext().ensureActive()
+                directVideoError = e
+                Log.w(AI_TAG, "Direct YouTube video AI timed out; trying transcript/search fallback", e)
+            } else {
+                throw e
+            }
+        } catch (e: Exception) {
+            if (isAppCheckFailure(e)) {
+                throw e
+            }
+            directVideoError = e
+            Log.w(AI_TAG, "Direct YouTube fileData failed (${e.message}); trying transcript/search fallback", e)
         }
 
-        if (!SyncAndVersionEngine.isValidCurrentAffairsItems(items)) {
+        if (!SyncAndVersionEngine.isValidCurrentAffairsItems(items) && videoContext.transcriptText.length >= 250) {
             Log.i(
                 AI_TAG,
-                "Transcript unavailable/insufficient (${videoContext.transcriptText.length} chars) for ${videoContext.videoId}; trying direct YouTube video AI understanding"
+                "Direct YouTube AI unavailable/invalid for ${videoContext.videoId}; falling back to transcript (${videoContext.transcriptText.length} chars)"
             )
-            var directVideoError: Exception? = null
             try {
-                items = generateStructuredNotesFromYouTubeUrl(
+                items = generateStructuredNotesFromVideo(
                     videoContext = videoContext,
                     date = date,
                     category = category,
                     isRevisionClass = isRevisionClass
                 )
             } catch (e: CancellationException) {
-                if (e is TimeoutCancellationException) {
-                    currentCoroutineContext().ensureActive()
-                    directVideoError = e
-                    Log.w(AI_TAG, "Direct YouTube video AI timed out; trying Google Search grounded Gemini AI", e)
-                } else {
-                    throw e
-                }
+                throw e
             } catch (e: Exception) {
-                if (isAppCheckFailure(e)) {
-                    throw e
-                }
-                directVideoError = e
-                Log.w(AI_TAG, "Direct YouTube fileData failed (${e.message}); trying Google Search grounded Gemini AI", e)
+                if (isAppCheckFailure(e)) throw e
+                Log.w(AI_TAG, "Transcript fallback failed (${e.message}); trying Google Search grounded Gemini AI", e)
             }
+        }
 
-            if (!SyncAndVersionEngine.isValidCurrentAffairsItems(items)) {
+        if (!SyncAndVersionEngine.isValidCurrentAffairsItems(items)) {
+            if (true) {
                 try {
                     items = generateGroundedNotesWithSearch(
                         videoContext = videoContext,
