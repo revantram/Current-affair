@@ -432,40 +432,78 @@ object CurrentAffairsAiEngine {
             .trim()
             .take(transcriptLimit)
 
-        val userPrompt = buildString {
-            appendLine("तारीख: $date")
-            appendLine("श्रेणी: $categoryScope")
-            appendLine("क्लास शीर्षक: ${videoContext.title}")
-            if (videoContext.authorName.isNotBlank()) {
-                appendLine("चैनल: ${videoContext.authorName}")
-            }
-            appendLine()
-            appendLine("मुख्य कार्य:")
-            appendLine(promptInstructionForCategory(category, isRevisionClass = isRevisionClass))
-            appendLine()
-            appendLine("--- क्लास हिंदी ट्रांसक्रिप्ट (केवल इसी से तथ्य लें) ---")
-            appendLine(transcriptBlock)
-            appendLine()
-            if (isRevisionClass) {
-                appendLine("महत्वपूर्ण: चूंकि यह रिवीजन/महारिवीजन क्लास है, इसलिए ट्रांसक्रिप्ट में पढ़ाए गए प्रत्येक प्रश्न को शामिल करें (चाहे संख्या 15, 25 या उससे अधिक हो)। कोई अनुमानित या काल्पनिक तथ्य न जोड़ें।")
-            } else {
-                appendLine("महत्वपूर्ण: केवल ऊपर दिए गए ट्रांसक्रिप्ट में पढ़ाए गए वास्तविक करंट अफेयर प्रश्न-उत्तर और बोल्ड मुख्य बिंदु ही बनाएं। कोई अनुमानित या काल्पनिक तथ्य न जोड़ें।")
-            }
-        }
+        val chunks = splitTranscriptIntoChunks(transcriptBlock, maxChunkChars = 10_000)
+        val allItems = mutableListOf<QaItem>()
 
-        val jsonString = runWithFallback { model ->
-            val buffer = StringBuilder()
-            model.generateContentStream(userPrompt).collect { chunk ->
-                val delta = chunk.text
-                if (!delta.isNullOrEmpty()) {
-                    buffer.append(delta)
+        chunks.forEachIndexed { index, chunkText ->
+            if (index > 0) {
+                Log.i(AI_TAG, "Waiting 90s before processing transcript chunk ${index + 1}/${chunks.size} to respect TPM quota")
+                delay(90_000L)
+            }
+            val userPrompt = buildString {
+                appendLine("तारीख: $date")
+                appendLine("श्रेणी: $categoryScope")
+                appendLine("क्लास शीर्षक: ${videoContext.title}")
+                if (videoContext.authorName.isNotBlank()) {
+                    appendLine("चैनल: ${videoContext.authorName}")
+                }
+                if (chunks.size > 1) {
+                    appendLine("भाग: ${index + 1} / ${chunks.size}")
+                }
+                appendLine()
+                appendLine("मुख्य कार्य:")
+                appendLine(promptInstructionForCategory(category, isRevisionClass = isRevisionClass))
+                appendLine()
+                appendLine("--- क्लास हिंदी ट्रांसक्रिप्ट (केवल इसी से तथ्य लें) ---")
+                appendLine(chunkText)
+                appendLine()
+                if (isRevisionClass) {
+                    appendLine("महत्वपूर्ण: चूंकि यह रिवीजन/महारिवीजन क्लास है, इसलिए ट्रांसक्रिप्ट में पढ़ाए गए प्रत्येक प्रश्न को शामिल करें (चाहे संख्या 15, 25 या उससे अधिक हो)। कोई अनुमानित या काल्पनिक तथ्य न जोड़ें।")
+                } else {
+                    appendLine("महत्वपूर्ण: केवल ऊपर दिए गए ट्रांसक्रिप्ट में पढ़ाए गए वास्तविक करंट अफेयर प्रश्न-उत्तर और बोल्ड मुख्य बिंदु ही बनाएं। कोई अनुमानित या काल्पनिक तथ्य न जोड़ें।")
                 }
             }
-            buffer.toString()
+
+            val jsonString = runWithFallback { model ->
+                val buffer = StringBuilder()
+                model.generateContentStream(userPrompt).collect { chunk ->
+                    val delta = chunk.text
+                    if (!delta.isNullOrEmpty()) {
+                        buffer.append(delta)
+                    }
+                }
+                buffer.toString()
+            }
+
+            allItems += parseStructuredQaJson(jsonString, date, category)
         }
 
-        return parseStructuredQaJson(jsonString, date, category)
+        return allItems
+            .distinctBy { it.question.trim().lowercase() }
             .filterNot { SyncAndVersionEngine.isCorruptedNonCurrentAffairsItem(it) }
+    }
+
+    private fun splitTranscriptIntoChunks(text: String, maxChunkChars: Int = 10_000): List<String> {
+        if (text.length <= maxChunkChars) return listOf(text)
+        val chunks = mutableListOf<String>()
+        var start = 0
+        while (start < text.length) {
+            val rawEnd = (start + maxChunkChars).coerceAtMost(text.length)
+            val end = if (rawEnd < text.length) {
+                val breakIdx = text.lastIndexOf('\n', rawEnd).takeIf { it > start + maxChunkChars / 2 }
+                    ?: text.lastIndexOf(' ', rawEnd).takeIf { it > start + maxChunkChars / 2 }
+                    ?: rawEnd
+                breakIdx
+            } else {
+                rawEnd
+            }
+            val piece = text.substring(start, end).trim()
+            if (piece.isNotEmpty()) {
+                chunks.add(piece)
+            }
+            start = if (end <= start) rawEnd else end
+        }
+        return chunks.ifEmpty { listOf(text) }
     }
 
     /**
