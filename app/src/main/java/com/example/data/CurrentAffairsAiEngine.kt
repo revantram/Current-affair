@@ -771,24 +771,9 @@ object CurrentAffairsAiEngine {
         }
 
         if (!SyncAndVersionEngine.isValidCurrentAffairsItems(items)) {
-            if (true) {
-                try {
-                    items = generateGroundedNotesWithSearch(
-                        videoContext = videoContext,
-                        date = date,
-                        category = category,
-                        isRevisionClass = isRevisionClass
-                    )
-                } catch (e: CancellationException) {
-                    if (e is TimeoutCancellationException) {
-                        throw (directVideoError ?: e)
-                    }
-                    throw e
-                } catch (e: Exception) {
-                    if (isAppCheckFailure(e)) throw e
-                    throw (directVideoError ?: e)
-                }
-            }
+            throw (directVideoError ?: IllegalStateException(
+                "YouTube वीडियो से ट्रांसक्रिप्ट या सीधा डेटा नहीं मिल सका। गलत प्रश्न सेव न हों इसके लिए ऑटो-सिंक रोका गया — कृपया 'YouTube लिंक / नोट्स' से नोट्स पेस्ट करें।"
+            ))
         }
         if (items.isNotEmpty()) {
             items = verifyQaItemsWithGemini(
