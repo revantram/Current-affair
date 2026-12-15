@@ -113,7 +113,6 @@ fun HomeScreen(
     val liveProgress by CurrentAffairsAiEngine.liveProgress.collectAsState()
     var hideProgressDialog by remember { mutableStateOf(false) }
     var recordToDelete by remember { mutableStateOf<DailyRecord?>(null) }
-    var youTubeWebViewUrl by remember { mutableStateOf<String?>(null) }
 
     if (recordToDelete != null) {
         val target = recordToDelete!!
@@ -147,13 +146,6 @@ fun HomeScreen(
                     Text("रद्द करें")
                 }
             }
-        )
-    }
-
-    if (youTubeWebViewUrl != null) {
-        InAppYouTubeWebViewDialog(
-            initialUrl = youTubeWebViewUrl!!,
-            onDismiss = { youTubeWebViewUrl = null }
         )
     }
 
@@ -787,16 +779,6 @@ fun HomeScreen(
                                             testTag = "open_paste_gemini_button",
                                             onClick = onOpenPasteModal
                                         )
-                                        GlassChipButton(
-                                            label = "YouTube (In-App)",
-                                            onClick = {
-                                                youTubeWebViewUrl = if (selectedCategory == CurrentAffairCategory.RAJASTHAN) {
-                                                    "https://www.youtube.com/@UtkarshRajasthanExams/streams"
-                                                } else {
-                                                    "https://www.youtube.com/@UTKARSHCLASSES13/streams"
-                                                }
-                                            }
-                                        )
                                     }
                                 }
                             }
@@ -815,14 +797,6 @@ fun HomeScreen(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    GlassChipButton(
-                                        label = "YouTube (In-App)",
-                                        onClick = {
-                                            youTubeWebViewUrl = currentRecord.videoUrl.takeIf {
-                                                it.startsWith("http")
-                                            } ?: "https://www.youtube.com/@UTKARSHCLASSES13/streams"
-                                        }
-                                    )
                                     GlassChipButton(
                                         label = "इस तारीख के नोट्स हटाएं",
                                         onClick = { recordToDelete = currentRecord }
