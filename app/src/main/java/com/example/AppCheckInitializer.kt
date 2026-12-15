@@ -242,22 +242,14 @@ fun configureAppCheck(context: Context, intent: Intent?) {
                 isAppCheckInstalled.set(true)
                 Log.d(APP_CHECK_TAG, "Persisted App Check debug token active; DebugAppCheckProviderFactory installed.")
             } else {
-                // Physical phone running an exported Debug APK outside AI Studio has no debug-token Intent extra.
-                // Using PlayIntegrityAppCheckProviderFactory avoids generating a random unregistered UUID (HTTP 403).
-                appCheck.installAppCheckProviderFactory(
-                    PlayIntegrityAppCheckProviderFactory.getInstance()
-                )
-                activeAppCheckMode = "PlayIntegrity(DebugDevice)"
-                isAppCheckInstalled.set(true)
-                Log.d(APP_CHECK_TAG, "No debug token extra on device; installed PlayIntegrityAppCheckProviderFactory.")
+                activeAppCheckMode = "Unenforced(NoProvider)"
+                isAppCheckInstalled.set(false)
+                Log.d(APP_CHECK_TAG, "No debug token extra on device; skipping PlayIntegrity App Check.")
             }
         } else {
-            appCheck.installAppCheckProviderFactory(
-                PlayIntegrityAppCheckProviderFactory.getInstance()
-            )
-            activeAppCheckMode = "PlayIntegrity(Release)"
-            isAppCheckInstalled.set(true)
-            Log.d(APP_CHECK_TAG, "PlayIntegrityAppCheckProviderFactory installed for release build.")
+            activeAppCheckMode = "Unenforced(Release)"
+            isAppCheckInstalled.set(false)
+            Log.d(APP_CHECK_TAG, "Skipping PlayIntegrity App Check for release build (unenforced).")
         }
     } catch (e: Exception) {
         activeAppCheckMode = "InitError(${e.javaClass.simpleName})"
