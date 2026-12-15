@@ -826,8 +826,13 @@ object CurrentAffairsAiEngine {
                 appendLine()
             }
         }
+        updateLiveProgress(
+            title = "${category.labelHi} — सत्यापन",
+            message = "Google Search से सभी प्रश्नों के गाँव, जिला, नाम व तथ्यों का सत्यापन हो रहा है..."
+        )
         val verifyPrompt = buildString {
             appendLine("तारीख: $date | श्रेणी: ${category.labelHi}")
+            appendLine("महत्वपूर्ण निर्देश: प्रत्येक प्रश्न में दिए गए गाँव, तहसील, जिला, व्यक्ति का नाम, पुरस्कार और तारीख को Google Search से अवश्य सत्यापित करें। यदि कोई गाँव गलत जिले से जुड़ा हो (जैसे लाम्पोलाई को जैसलमेर की जगह सही जिला नागौर), तो उसे सही करके ही लिखें।")
             if (watchUrl.isNotBlank()) {
                 appendLine("YouTube क्लास लिंक: $watchUrl")
             }
