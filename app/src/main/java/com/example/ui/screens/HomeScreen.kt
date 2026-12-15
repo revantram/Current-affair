@@ -787,6 +787,16 @@ fun HomeScreen(
                                             testTag = "open_paste_gemini_button",
                                             onClick = onOpenPasteModal
                                         )
+                                        GlassChipButton(
+                                            label = "YouTube (In-App)",
+                                            onClick = {
+                                                youTubeWebViewUrl = if (selectedCategory == CurrentAffairCategory.RAJASTHAN) {
+                                                    "https://www.youtube.com/@UtkarshRajasthanExams/streams"
+                                                } else {
+                                                    "https://www.youtube.com/@UTKARSHCLASSES13/streams"
+                                                }
+                                            }
+                                        )
                                     }
                                 }
                             }
