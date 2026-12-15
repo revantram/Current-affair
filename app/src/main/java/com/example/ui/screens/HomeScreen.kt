@@ -1,7 +1,11 @@
 package com.example.ui.screens
 
 import android.annotation.SuppressLint
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.graphics.Bitmap
+import android.widget.Toast
 import android.webkit.CookieManager
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
@@ -844,6 +848,7 @@ private fun InAppYouTubeWebViewDialog(
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
     var isLoading by remember { mutableStateOf(true) }
     var pageTitle by remember { mutableStateOf("YouTube") }
+    val context = androidx.compose.ui.platform.LocalContext.current
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -873,6 +878,40 @@ private fun InAppYouTubeWebViewDialog(
                         modifier = Modifier.weight(1f)
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        TextButton(onClick = {
+                            val js = """
+                                (function() {
+                                    var sel = window.getSelection ? window.getSelection().toString().trim() : '';
+                                    if (sel.length > 0) return sel;
+                                    var askEls = document.querySelectorAll('ytd-engagement-panel-section-list-renderer, [role="dialog"], .yt-core-attributed-string');
+                                    var out = [];
+                                    askEls.forEach(function(el) {
+                                        var t = (el.innerText || '').trim();
+                                        if (t.length > 40) out.push(t);
+                                    });
+                                    if (out.length > 0) return out[out.length - 1];
+                                    return (document.body && document.body.innerText) ? document.body.innerText.trim() : '';
+                                })();
+                            """.trimIndent()
+                            webViewRef?.evaluateJavascript(js) { raw ->
+                                val cleaned = raw
+                                    ?.removeSurrounding("\"")
+                                    ?.replace("\\n", "\n")
+                                    ?.replace("\\\"", "\"")
+                                    ?.replace("\\\\", "\\")
+                                    ?.trim()
+                                    .orEmpty()
+                                if (cleaned.isNotBlank() && cleaned != "null") {
+                                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                    cm.setPrimaryClip(ClipData.newPlainText("YouTube Ask Data", cleaned))
+                                    Toast.makeText(context, "YouTube डेटा कॉपी हो गया!", Toast.LENGTH_SHORT).show()
+                                } else {
+                                    Toast.makeText(context, "कॉपी करने के लिए कोई टेक्स्ट नहीं मिला", Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                        }) {
+                            Text("कॉपी")
+                        }
                         TextButton(onClick = {
                             if (webViewRef?.canGoBack() == true) {
                                 webViewRef?.goBack()
