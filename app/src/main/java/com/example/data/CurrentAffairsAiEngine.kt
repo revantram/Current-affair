@@ -472,14 +472,14 @@ object CurrentAffairsAiEngine {
         try {
             chunks.forEachIndexed { index, chunkText ->
                 if (index > 0) {
-                    Log.i(AI_TAG, "Waiting 90s before processing transcript chunk ${index + 1}/${chunks.size} to respect TPM quota")
+                    Log.i(AI_TAG, "Waiting 35s before processing transcript chunk ${index + 1}/${chunks.size} to respect TPM quota")
                     updateLiveProgress(
                         title = "${category.labelHi} — लाइव प्रोग्रेस",
-                        message = "कोटा सुरक्षित रखने के लिए अगले भाग (${index + 1}/${chunks.size}) से पहले 90 सेकंड प्रतीक्षा...",
+                        message = "कोटा सुरक्षित रखने के लिए अगले भाग (${index + 1}/${chunks.size}) से पहले 35 सेकंड प्रतीक्षा...",
                         currentStep = index,
                         totalSteps = chunks.size
                     )
-                    delay(90_000L)
+                    delay(35_000L)
                 }
                 updateLiveProgress(
                     title = "${category.labelHi} — लाइव प्रोग्रेस",
@@ -858,6 +858,10 @@ object CurrentAffairsAiEngine {
         targetDate: String,
         category: CurrentAffairCategory
     ): AutoSyncCategoryResult {
+        updateLiveProgress(
+            title = "${category.labelHi} — लाइव प्रोग्रेस",
+            message = "YouTube पर आज की क्लास खोजी जा रही है..."
+        )
         if (!SyncAndVersionEngine.isCategoryScheduledOnDate(category, targetDate)) {
             return AutoSyncCategoryResult.NoClassFound(
                 date = targetDate,
