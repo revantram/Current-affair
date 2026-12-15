@@ -93,7 +93,7 @@ object SyncAndVersionEngine {
     private val RAJASTHAN_CA_KEYWORDS = listOf(
         "current affairs", "current affair", "करंट अफेयर", "करेंट अफेयर",
         "करंट अफेयर्स", "करेंट अफेयर्स", "राजस्थान करंट", "rajasthan current",
-        "daily current", "दैनिक करंट", "नरेंद्र सर", "narendra sir"
+        "daily current", "दैनिक करंट"
     )
 
     private val MONTH_MAP: Map<String, Int> = mapOf(
