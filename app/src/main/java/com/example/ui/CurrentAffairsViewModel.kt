@@ -1469,6 +1469,17 @@ class CurrentAffairsViewModel(
         }
     }
 
+    fun deleteDailyRecord(record: DailyRecord) {
+        viewModelScope.launch {
+            val res = repository.deleteDailyRecord(record.id)
+            if (res.isSuccess) {
+                showToast("${record.date} के नोट्स हटा दिए गए")
+            } else {
+                showToast("नोट्स हटाने में त्रुटि आई")
+            }
+        }
+    }
+
     fun unpinById(pinDocId: String) {
         viewModelScope.launch {
             val res = repository.unpinItem(pinDocId)

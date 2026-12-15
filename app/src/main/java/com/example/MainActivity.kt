@@ -292,6 +292,9 @@ private fun CurrentAffairShell(
                         },
                         onTogglePin = { item, rec ->
                             viewModel.togglePin(item, rec.date, rec.categoryEnum(), rec.videoUrl)
+                        },
+                        onDeleteRecord = { rec ->
+                            viewModel.deleteDailyRecord(rec)
                         }
                     )
                 }

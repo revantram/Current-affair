@@ -1,5 +1,13 @@
 package com.example.ui.screens
 
+import android.annotation.SuppressLint
+import android.graphics.Bitmap
+import android.webkit.CookieManager
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -45,6 +53,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.example.data.CurrentAffairCategory
 import com.example.data.CurrentAffairsAiEngine
 import com.example.data.DailyRecord
@@ -91,11 +102,56 @@ fun HomeScreen(
     onCopyAllNotes: (DailyRecord) -> Unit,
     onCopySingleItem: (QaItem, DailyRecord) -> Unit,
     onShareWhatsApp: (DailyRecord) -> Unit,
-    onTogglePin: (QaItem, DailyRecord) -> Unit
+    onTogglePin: (QaItem, DailyRecord) -> Unit,
+    onDeleteRecord: (DailyRecord) -> Unit = {}
 ) {
     val palette = LocalAppPalette.current
     val liveProgress by CurrentAffairsAiEngine.liveProgress.collectAsState()
     var hideProgressDialog by remember { mutableStateOf(false) }
+    var recordToDelete by remember { mutableStateOf<DailyRecord?>(null) }
+    var youTubeWebViewUrl by remember { mutableStateOf<String?>(null) }
+
+    if (recordToDelete != null) {
+        val target = recordToDelete!!
+        AlertDialog(
+            onDismissRequest = { recordToDelete = null },
+            title = {
+                Text(
+                    text = "नोट्स हटाएं?",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold
+                )
+            },
+            text = {
+                Text(
+                    text = "क्या आप ${target.date} (${target.categoryEnum().labelHi}) के सभी ${target.items.size} प्रश्न-उत्तर हटाना चाहते हैं? इसके बाद आप दोबारा सिंक या पेस्ट कर सकते हैं।",
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        onDeleteRecord(target)
+                        recordToDelete = null
+                    }
+                ) {
+                    Text("हाँ, हटाएं", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { recordToDelete = null }) {
+                    Text("रद्द करें")
+                }
+            }
+        )
+    }
+
+    if (youTubeWebViewUrl != null) {
+        InAppYouTubeWebViewDialog(
+            initialUrl = youTubeWebViewUrl!!,
+            onDismiss = { youTubeWebViewUrl = null }
+        )
+    }
 
     if (liveProgress == null && hideProgressDialog) {
         hideProgressDialog = false
@@ -733,13 +789,32 @@ fun HomeScreen(
                         }
                     } else {
                         item(key = "meta_card_${currentRecord.id}") {
-                            DateMetaAndShareCard(
-                                record = currentRecord,
-                                onCopyAllNotes = { onCopyAllNotes(currentRecord) },
-                                onShareWhatsApp = { onShareWhatsApp(currentRecord) },
-                                onResyncDate = onSyncGeminiChat,
-                                isSyncing = isSyncing
-                            )
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                DateMetaAndShareCard(
+                                    record = currentRecord,
+                                    onCopyAllNotes = { onCopyAllNotes(currentRecord) },
+                                    onShareWhatsApp = { onShareWhatsApp(currentRecord) },
+                                    onResyncDate = onSyncGeminiChat,
+                                    isSyncing = isSyncing
+                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    GlassChipButton(
+                                        label = "YouTube (In-App)",
+                                        onClick = {
+                                            youTubeWebViewUrl = currentRecord.videoUrl.takeIf {
+                                                it.startsWith("http")
+                                            } ?: "https://www.youtube.com/@UTKARSHCLASSES13/streams"
+                                        }
+                                    )
+                                    GlassChipButton(
+                                        label = "इस तारीख के नोट्स हटाएं",
+                                        onClick = { recordToDelete = currentRecord }
+                                    )
+                                }
+                            }
                         }
 
                         items(
@@ -755,6 +830,113 @@ fun HomeScreen(
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+@SuppressLint("SetJavaScriptEnabled")
+@Composable
+private fun InAppYouTubeWebViewDialog(
+    initialUrl: String,
+    onDismiss: () -> Unit
+) {
+    var webViewRef by remember { mutableStateOf<WebView?>(null) }
+    var isLoading by remember { mutableStateOf(true) }
+    var pageTitle by remember { mutableStateOf("YouTube") }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(10.dp),
+            shape = RoundedCornerShape(16.dp),
+            color = MaterialTheme.colorScheme.surface
+        ) {
+            Column(modifier = Modifier.fillMaxSize()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = pageTitle,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        TextButton(onClick = {
+                            if (webViewRef?.canGoBack() == true) {
+                                webViewRef?.goBack()
+                            }
+                        }) {
+                            Text("पीछे")
+                        }
+                        TextButton(onClick = { webViewRef?.reload() }) {
+                            Text("रीलोड")
+                        }
+                        TextButton(onClick = onDismiss) {
+                            Text("बंद करें")
+                        }
+                    }
+                }
+                if (isLoading) {
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                }
+                AndroidView(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f),
+                    factory = { context ->
+                        WebView(context).apply {
+                            CookieManager.getInstance().setAcceptCookie(true)
+                            CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+                            settings.apply {
+                                javaScriptEnabled = true
+                                domStorageEnabled = true
+                                databaseEnabled = true
+                                mediaPlaybackRequiresUserGesture = false
+                                loadsImagesAutomatically = true
+                                useWideViewPort = true
+                                loadWithOverviewMode = true
+                                mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+                            }
+                            webChromeClient = object : WebChromeClient() {
+                                override fun onReceivedTitle(view: WebView?, title: String?) {
+                                    if (!title.isNullOrBlank()) {
+                                        pageTitle = title
+                                    }
+                                }
+                            }
+                            webViewClient = object : WebViewClient() {
+                                override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                                    isLoading = true
+                                }
+
+                                override fun onPageFinished(view: WebView?, url: String?) {
+                                    isLoading = false
+                                }
+
+                                override fun shouldOverrideUrlLoading(
+                                    view: WebView?,
+                                    request: WebResourceRequest?
+                                ): Boolean {
+                                    return false
+                                }
+                            }
+                            webViewRef = this
+                            loadUrl(initialUrl)
+                        }
+                    }
+                )
             }
         }
     }
