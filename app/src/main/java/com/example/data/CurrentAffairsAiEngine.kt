@@ -37,8 +37,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withTimeout
 
 private const val AI_TAG = "CurrentAffairsAI"
-private const val PRIMARY_TIMEOUT_MS = 25_000L
-private const val FALLBACK_TIMEOUT_MS = 35_000L
+private const val PRIMARY_TIMEOUT_MS = 60_000L
+private const val FALLBACK_TIMEOUT_MS = 75_000L
 private const val VIDEO_PRIMARY_TIMEOUT_MS = 60_000L
 private const val VIDEO_FALLBACK_TIMEOUT_MS = 75_000L
 
