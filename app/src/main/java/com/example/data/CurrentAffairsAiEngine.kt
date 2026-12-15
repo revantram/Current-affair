@@ -31,6 +31,9 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withTimeout
 
 private const val AI_TAG = "CurrentAffairsAI"
@@ -156,6 +159,34 @@ object CurrentAffairsAiEngine {
     }
 
     // Lazily initialized so FirebaseApp and App Check finish setup before first AI call.
+    data class LiveSyncProgress(
+        val title: String,
+        val message: String,
+        val currentStep: Int = 0,
+        val totalSteps: Int = 0
+    )
+
+    private val _liveProgress = MutableStateFlow<LiveSyncProgress?>(null)
+    val liveProgress: StateFlow<LiveSyncProgress?> = _liveProgress.asStateFlow()
+
+    private fun updateLiveProgress(
+        title: String = "Gemini AI लाइव प्रोग्रेस",
+        message: String,
+        currentStep: Int = _liveProgress.value?.currentStep ?: 0,
+        totalSteps: Int = _liveProgress.value?.totalSteps ?: 0
+    ) {
+        _liveProgress.value = LiveSyncProgress(
+            title = title,
+            message = message,
+            currentStep = currentStep,
+            totalSteps = totalSteps
+        )
+    }
+
+    private fun clearLiveProgress() {
+        _liveProgress.value = null
+    }
+
     private val primaryModel: GenerativeModel by lazy {
         Firebase.ai.generativeModel(
             modelName = "gemini-4-hydrogen",
@@ -262,6 +293,9 @@ object CurrentAffairsAiEngine {
                 35_000L
             }
             Log.w(AI_TAG, "Fallback model hit quota/rate-limit; waiting ${waitMs}ms before retry", e)
+            updateLiveProgress(
+                message = "कोटा लिमिट के कारण ${waitMs / 1000} सेकंड बाद पुनः प्रयास किया जा रहा है..."
+            )
             delay(waitMs)
             return withTimeout(fallbackTimeoutMs) { block(fallback) }
         }
@@ -435,11 +469,28 @@ object CurrentAffairsAiEngine {
         val chunks = splitTranscriptIntoChunks(transcriptBlock, maxChunkChars = 10_000)
         val allItems = mutableListOf<QaItem>()
 
-        chunks.forEachIndexed { index, chunkText ->
-            if (index > 0) {
-                Log.i(AI_TAG, "Waiting 90s before processing transcript chunk ${index + 1}/${chunks.size} to respect TPM quota")
-                delay(90_000L)
-            }
+        try {
+            chunks.forEachIndexed { index, chunkText ->
+                if (index > 0) {
+                    Log.i(AI_TAG, "Waiting 90s before processing transcript chunk ${index + 1}/${chunks.size} to respect TPM quota")
+                    updateLiveProgress(
+                        title = "${category.labelHi} — लाइव प्रोग्रेस",
+                        message = "कोटा सुरक्षित रखने के लिए अगले भाग (${index + 1}/${chunks.size}) से पहले 90 सेकंड प्रतीक्षा...",
+                        currentStep = index,
+                        totalSteps = chunks.size
+                    )
+                    delay(90_000L)
+                }
+                updateLiveProgress(
+                    title = "${category.labelHi} — लाइव प्रोग्रेस",
+                    message = if (chunks.size > 1) {
+                        "भाग ${index + 1} / ${chunks.size} से प्रश्न-उत्तर और नोट्स तैयार हो रहे हैं..."
+                    } else {
+                        "Gemini AI से प्रश्न-उत्तर और नोट्स तैयार हो रहे हैं..."
+                    },
+                    currentStep = index + 1,
+                    totalSteps = chunks.size
+                )
             val userPrompt = buildString {
                 appendLine("तारीख: $date")
                 appendLine("श्रेणी: $categoryScope")
@@ -476,6 +527,9 @@ object CurrentAffairsAiEngine {
             }
 
             allItems += parseStructuredQaJson(jsonString, date, category)
+            }
+        } finally {
+            clearLiveProgress()
         }
 
         return allItems

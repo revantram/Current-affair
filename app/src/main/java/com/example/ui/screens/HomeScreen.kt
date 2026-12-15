@@ -22,6 +22,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -30,7 +31,13 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -39,6 +46,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.CurrentAffairCategory
+import com.example.data.CurrentAffairsAiEngine
 import com.example.data.DailyRecord
 import com.example.data.PinnedItem
 import com.example.data.QaItem
@@ -86,6 +94,50 @@ fun HomeScreen(
     onTogglePin: (QaItem, DailyRecord) -> Unit
 ) {
     val palette = LocalAppPalette.current
+    val liveProgress by CurrentAffairsAiEngine.liveProgress.collectAsState()
+    var hideProgressDialog by remember { mutableStateOf(false) }
+
+    if (liveProgress == null && hideProgressDialog) {
+        hideProgressDialog = false
+    }
+
+    if (liveProgress != null && !hideProgressDialog) {
+        val progress = liveProgress!!
+        AlertDialog(
+            onDismissRequest = { hideProgressDialog = true },
+            title = {
+                Text(
+                    text = progress.title,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    if (progress.totalSteps > 0) {
+                        LinearProgressIndicator(
+                            progress = {
+                                (progress.currentStep.toFloat() / progress.totalSteps.toFloat())
+                                    .coerceIn(0f, 1f)
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    } else {
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    }
+                    Text(
+                        text = progress.message,
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { hideProgressDialog = true }) {
+                    Text("बैकग्राउंड में चलने दें")
+                }
+            }
+        )
+    }
     val allRecords = (recordsState as? DataUiState.Success)?.data.orEmpty()
     val pinnedIds = ((pinnedItemsState as? DataUiState.Success)?.data.orEmpty())
         .flatMap { listOf(it.itemId, it.id) }
