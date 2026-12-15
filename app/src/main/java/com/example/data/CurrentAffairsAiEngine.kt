@@ -29,6 +29,7 @@ import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withTimeout
 
@@ -239,7 +240,31 @@ object CurrentAffairsAiEngine {
             }
             Log.w(AI_TAG, "Primary model hit transient error; falling back", e)
         }
-        return withTimeout(fallbackTimeoutMs) { block(fallback) }
+        try {
+            return withTimeout(fallbackTimeoutMs) { block(fallback) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            val msg = e.message.orEmpty()
+            val isQuotaError = e is QuotaExceededException ||
+                ("429" in msg || "quota" in msg.lowercase() || "rate limit" in msg.lowercase())
+            if (!isQuotaError || isAppCheckFailure(e)) {
+                throw e
+            }
+            val retrySeconds = Regex("""retry in ([0-9]+(?:\.[0-9]+)?)s""", RegexOption.IGNORE_CASE)
+                .find(msg)
+                ?.groupValues
+                ?.getOrNull(1)
+                ?.toDoubleOrNull()
+            val waitMs = if (retrySeconds != null) {
+                ((retrySeconds + 1.5) * 1000.0).toLong().coerceIn(5_000L, 65_000L)
+            } else {
+                35_000L
+            }
+            Log.w(AI_TAG, "Fallback model hit quota/rate-limit; waiting ${waitMs}ms before retry", e)
+            delay(waitMs)
+            return withTimeout(fallbackTimeoutMs) { block(fallback) }
+        }
     }
 
     private fun formatAiErrorDiagnostic(rawMsg: String): String {
