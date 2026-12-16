@@ -2,12 +2,14 @@ name: Auto-Sync Daily Web Current Affairs
 
 on:
   schedule:
-    # 8:20 AM IST & 8:50 AM IST (National & International)
-    - cron: "50 2 * * *"
+    # 8:05 AM, 8:25 AM & 8:50 AM IST (National & International)
+    - cron: "35 2 * * *"
+    - cron: "55 2 * * *"
     - cron: "20 3 * * *"
-    # 7:20 PM IST & 7:50 PM IST (Rajasthan Current Affairs)
-    - cron: "50 13 * * *"
-    - cron: "20 14 * * *"
+    # 7:10 PM, 7:35 PM & 8:15 PM IST (Rajasthan Current Affairs)
+    - cron: "40 13 * * *"
+    - cron: "5 14 * * *"
+    - cron: "45 14 * * *"
   workflow_dispatch:
 
 permissions:
