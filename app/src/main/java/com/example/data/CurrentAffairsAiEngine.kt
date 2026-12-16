@@ -25,6 +25,7 @@ import com.squareup.moshi.JsonClass
 import com.squareup.moshi.Moshi
 import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -34,12 +35,13 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 
 private const val AI_TAG = "CurrentAffairsAI"
 private const val PRIMARY_TIMEOUT_MS = 60_000L
 private const val FALLBACK_TIMEOUT_MS = 75_000L
-private const val VIDEO_PRIMARY_TIMEOUT_MS = 60_000L
+private const val VIDEO_PRIMARY_TIMEOUT_MS = 70_000L
 private const val VIDEO_FALLBACK_TIMEOUT_MS = 75_000L
 
 private val TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:429|503|504)\\b")
@@ -355,9 +357,23 @@ object CurrentAffairsAiEngine {
         date: String,
         category: CurrentAffairCategory
     ): List<QaItem> {
-        if (jsonString.isBlank()) return emptyList()
+        val cleanedJson = jsonString.trim()
+            .removePrefix("```json")
+            .removePrefix("```")
+            .removeSuffix("```")
+            .trim()
+            .let { raw ->
+                val firstBrace = raw.indexOf('{')
+                val lastBrace = raw.lastIndexOf('}')
+                if (firstBrace >= 0 && lastBrace > firstBrace) {
+                    raw.substring(firstBrace, lastBrace + 1)
+                } else {
+                    raw
+                }
+            }
+        if (cleanedJson.isBlank()) return emptyList()
         val adapter = moshi.adapter(AiQaBatchPayload::class.java)
-        val payload = adapter.fromJson(jsonString) ?: return emptyList()
+        val payload = runCatching { adapter.fromJson(cleanedJson) }.getOrNull() ?: return emptyList()
         val result = mutableListOf<QaItem>()
         for (item in payload.items) {
             val rawTitle = item.title.trim()
@@ -466,20 +482,20 @@ object CurrentAffairsAiEngine {
             .trim()
             .take(transcriptLimit)
 
-        val chunks = splitTranscriptIntoChunks(transcriptBlock, maxChunkChars = 10_000)
+        val chunks = splitTranscriptIntoChunks(transcriptBlock, maxChunkChars = 18_000)
         val allItems = mutableListOf<QaItem>()
 
         try {
             chunks.forEachIndexed { index, chunkText ->
                 if (index > 0) {
-                    Log.i(AI_TAG, "Waiting 35s before processing transcript chunk ${index + 1}/${chunks.size} to respect TPM quota")
+                    Log.i(AI_TAG, "Waiting 10s before processing transcript chunk ${index + 1}/${chunks.size} to respect TPM quota")
                     updateLiveProgress(
                         title = "${category.labelHi} — लाइव प्रोग्रेस",
-                        message = "कोटा सुरक्षित रखने के लिए अगले भाग (${index + 1}/${chunks.size}) से पहले 35 सेकंड प्रतीक्षा...",
+                        message = "कोटा सुरक्षित रखने के लिए अगले भाग (${index + 1}/${chunks.size}) से पहले 10 सेकंड प्रतीक्षा...",
                         currentStep = index,
                         totalSteps = chunks.size
                     )
-                    delay(35_000L)
+                    delay(10_000L)
                 }
                 updateLiveProgress(
                     title = "${category.labelHi} — लाइव प्रोग्रेस",
@@ -684,20 +700,28 @@ object CurrentAffairsAiEngine {
             appendLine("विवरण: • **प्रमुख तथ्य 1** • **प्रमुख तथ्य 2**")
         }
 
-        val rawResponse = runWithFallback(
-            primary = primarySearchModel,
-            fallback = fallbackSearchModel,
-            primaryTimeoutMs = 35_000L,
-            fallbackTimeoutMs = 40_000L
-        ) { model ->
-            val buffer = StringBuilder()
-            model.generateContentStream(searchPrompt).collect { chunk ->
-                val delta = chunk.text
-                if (!delta.isNullOrEmpty()) {
-                    buffer.append(delta)
+        updateLiveProgress(
+            title = "${category.labelHi} — लाइव प्रोग्रेस",
+            message = "Google Search से ${date} की क्लास के सत्यापित प्रश्न खोजे जा रहे हैं..."
+        )
+        val rawResponse = try {
+            runWithFallback(
+                primary = primarySearchModel,
+                fallback = fallbackSearchModel,
+                primaryTimeoutMs = 45_000L,
+                fallbackTimeoutMs = 45_000L
+            ) { model ->
+                val buffer = StringBuilder()
+                model.generateContentStream(searchPrompt).collect { chunk ->
+                    val delta = chunk.text
+                    if (!delta.isNullOrEmpty()) {
+                        buffer.append(delta)
+                    }
                 }
+                buffer.toString()
             }
-            buffer.toString()
+        } finally {
+            clearLiveProgress()
         }
 
         return GeminiShareSyncEngine.parseFlexibleHindiQaBlocks(rawResponse)
@@ -716,8 +740,8 @@ object CurrentAffairsAiEngine {
      * Executes our 3-tier grounded Gemini AI pipeline for a discovered YouTube class:
      * Path A: Fast timestamped Hindi transcript (20-min offset for regular National; 00:00 for Rajasthan & Revision)
      * Path B: Direct YouTube video understanding via `fileData(uri = watchUrl, mimeType = "video/mp4")`
-     * Path C: Google Search grounded Gemini AI (`Tool.googleSearch()`) if Path B fails due to video length/URI limits
-     * Always propagates App Check & Cancellation errors transparently.
+     * Path C: Google Search grounded Gemini AI (`Tool.googleSearch()`) if Path A/B fail or time out
+     * Always propagates App Check & parent job Cancellation errors transparently.
      */
     private suspend fun extractGroundedQaItemsForVideo(
         videoContext: YouTubeVideoContext,
@@ -726,34 +750,13 @@ object CurrentAffairsAiEngine {
         isRevisionClass: Boolean
     ): List<QaItem> {
         var items: List<QaItem> = emptyList()
-        var directVideoError: Exception? = null
-        try {
-            items = generateStructuredNotesFromYouTubeUrl(
-                videoContext = videoContext,
-                date = date,
-                category = category,
-                isRevisionClass = isRevisionClass
-            )
-        } catch (e: CancellationException) {
-            if (e is TimeoutCancellationException) {
-                currentCoroutineContext().ensureActive()
-                directVideoError = e
-                Log.w(AI_TAG, "Direct YouTube video AI timed out; trying transcript/search fallback", e)
-            } else {
-                throw e
-            }
-        } catch (e: Exception) {
-            if (isAppCheckFailure(e)) {
-                throw e
-            }
-            directVideoError = e
-            Log.w(AI_TAG, "Direct YouTube fileData failed (${e.message}); trying transcript/search fallback", e)
-        }
+        var lastError: Exception? = null
 
-        if (!SyncAndVersionEngine.isValidCurrentAffairsItems(items) && videoContext.transcriptText.length >= 250) {
+        // Path A (Fastest — ~5-15s): Timestamped Hindi transcript when available
+        if (videoContext.transcriptText.length >= 250) {
             Log.i(
                 AI_TAG,
-                "Direct YouTube AI unavailable/invalid for ${videoContext.videoId}; falling back to transcript (${videoContext.transcriptText.length} chars)"
+                "Running Path A (Transcript ${videoContext.transcriptText.length} chars) for ${videoContext.videoId}"
             )
             try {
                 items = generateStructuredNotesFromVideo(
@@ -762,16 +765,72 @@ object CurrentAffairsAiEngine {
                     category = category,
                     isRevisionClass = isRevisionClass
                 )
+            } catch (e: TimeoutCancellationException) {
+                currentCoroutineContext().ensureActive()
+                lastError = e
+                Log.w(AI_TAG, "Path A transcript AI timed out; trying video/search fallback", e)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 if (isAppCheckFailure(e)) throw e
-                Log.w(AI_TAG, "Transcript fallback failed (${e.message}); trying Google Search grounded Gemini AI", e)
+                lastError = e
+                Log.w(AI_TAG, "Path A transcript AI failed (${e.message}); trying video/search fallback", e)
+            }
+        }
+
+        // Path B (Multimodal video): Direct YouTube `fileData` when captions are missing or Path A failed
+        if (!SyncAndVersionEngine.isValidCurrentAffairsItems(items)) {
+            updateLiveProgress(
+                title = "${category.labelHi} — लाइव प्रोग्रेस",
+                message = "YouTube वीडियो से सीधे प्रश्न-उत्तर तैयार किए जा रहे हैं..."
+            )
+            try {
+                items = generateStructuredNotesFromYouTubeUrl(
+                    videoContext = videoContext,
+                    date = date,
+                    category = category,
+                    isRevisionClass = isRevisionClass
+                )
+            } catch (e: TimeoutCancellationException) {
+                currentCoroutineContext().ensureActive()
+                lastError = e
+                Log.w(AI_TAG, "Path B direct YouTube video AI timed out; trying Google Search fallback", e)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (isAppCheckFailure(e)) throw e
+                lastError = e
+                Log.w(AI_TAG, "Path B direct YouTube fileData failed (${e.message}); trying Google Search fallback", e)
+            } finally {
+                clearLiveProgress()
+            }
+        }
+
+        // Path C (Grounded Google Search): Used whenever YouTube captions & direct video both failed/timed out
+        if (!SyncAndVersionEngine.isValidCurrentAffairsItems(items)) {
+            Log.i(AI_TAG, "Running Path C (Google Search grounded Gemini AI) for ${videoContext.videoId}")
+            try {
+                items = generateGroundedNotesWithSearch(
+                    videoContext = videoContext,
+                    date = date,
+                    category = category,
+                    isRevisionClass = isRevisionClass
+                )
+            } catch (e: TimeoutCancellationException) {
+                currentCoroutineContext().ensureActive()
+                lastError = e
+                Log.w(AI_TAG, "Path C Google Search fallback timed out", e)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (isAppCheckFailure(e)) throw e
+                lastError = e
+                Log.w(AI_TAG, "Path C Google Search fallback failed (${e.message})", e)
             }
         }
 
         if (!SyncAndVersionEngine.isValidCurrentAffairsItems(items)) {
-            throw (directVideoError ?: IllegalStateException(
+            throw (lastError ?: IllegalStateException(
                 "YouTube वीडियो से ट्रांसक्रिप्ट या सीधा डेटा नहीं मिल सका। गलत प्रश्न सेव न हों इसके लिए ऑटो-सिंक रोका गया — कृपया 'YouTube लिंक / नोट्स' से नोट्स पेस्ट करें।"
             ))
         }
@@ -831,8 +890,8 @@ object CurrentAffairsAiEngine {
             val response = runWithFallback(
                 primary = primarySearchModel,
                 fallback = fallbackSearchModel,
-                primaryTimeoutMs = 45_000L,
-                fallbackTimeoutMs = 45_000L
+                primaryTimeoutMs = 35_000L,
+                fallbackTimeoutMs = 35_000L
             ) { model ->
                 model.generateContent(verifyPrompt)
             }
@@ -842,11 +901,17 @@ object CurrentAffairsAiEngine {
                 category = category
             )
             if (verified.isNotEmpty()) verified else items
+        } catch (e: TimeoutCancellationException) {
+            currentCoroutineContext().ensureActive()
+            Log.w(AI_TAG, "Second-pass fact verification timed out; keeping generated draft items")
+            items
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             Log.w(AI_TAG, "Second-pass fact verification skipped: ${e.localizedMessage}")
             items
+        } finally {
+            clearLiveProgress()
         }
     }
 
@@ -857,13 +922,13 @@ object CurrentAffairsAiEngine {
     suspend fun syncDailyClassAutomatically(
         targetDate: String,
         category: CurrentAffairCategory
-    ): AutoSyncCategoryResult {
+    ): AutoSyncCategoryResult = withContext(Dispatchers.IO) {
         updateLiveProgress(
             title = "${category.labelHi} — लाइव प्रोग्रेस",
             message = "YouTube पर आज की क्लास खोजी जा रही है..."
         )
         if (!SyncAndVersionEngine.isCategoryScheduledOnDate(category, targetDate)) {
-            return AutoSyncCategoryResult.NoClassFound(
+            return@withContext AutoSyncCategoryResult.NoClassFound(
                 date = targetDate,
                 category = category,
                 messageHi = "रविवार ($targetDate) को राजस्थान करंट अफेयर की क्लास नहीं होती है।"
@@ -871,14 +936,14 @@ object CurrentAffairsAiEngine {
         }
         val todayIst = SyncAndVersionEngine.todayDateIst()
         if (targetDate > todayIst) {
-            return AutoSyncCategoryResult.NoClassFound(
+            return@withContext AutoSyncCategoryResult.NoClassFound(
                 date = targetDate,
                 category = category,
                 messageHi = "$targetDate भविष्य की तारीख है — अभी इसकी क्लास उपलब्ध नहीं है।"
             )
         }
         if (!SyncAndVersionEngine.isCategoryEligibleToSyncNow(category, targetDate)) {
-            return AutoSyncCategoryResult.NoClassFound(
+            return@withContext AutoSyncCategoryResult.NoClassFound(
                 date = targetDate,
                 category = category,
                 messageHi = "${category.labelHi} की क्लास ${category.classTimeLabelHi} चलती है — ${category.syncTimeLabelHi} ऑटो-सिंक होगी।"
@@ -887,7 +952,7 @@ object CurrentAffairsAiEngine {
         var discoveredUrl = ""
         var discoveredTitle = ""
         var discoveredRevision = false
-        return try {
+        try {
             val (appCheckErr, discoveryResult) = coroutineScope {
                 val appCheckDeferred = async { warmUpAppCheckToken(forceRefresh = false) }
                 val discoveryDeferred = async {
@@ -943,7 +1008,7 @@ object CurrentAffairsAiEngine {
                     category = category,
                     isRevisionClass = isSundayRevision
                 )
-                return if (SyncAndVersionEngine.isValidCurrentAffairsItems(groundedItems)) {
+                return@withContext if (SyncAndVersionEngine.isValidCurrentAffairsItems(groundedItems)) {
                     AutoSyncCategoryResult.Synced(
                         date = targetDate,
                         category = category,
@@ -1078,15 +1143,15 @@ object CurrentAffairsAiEngine {
         youtubeUrl: String,
         fallbackDate: String,
         fallbackCategory: CurrentAffairCategory
-    ): AutoSyncCategoryResult {
+    ): AutoSyncCategoryResult = withContext(Dispatchers.IO) {
         val watchUrl = SyncAndVersionEngine.extractYouTubeWatchUrl(youtubeUrl)
-            ?: return AutoSyncCategoryResult.Failure(
+            ?: return@withContext AutoSyncCategoryResult.Failure(
                 date = fallbackDate,
                 category = fallbackCategory,
                 errorMessageHi = "मान्य YouTube वीडियो लिंक नहीं मिला।"
             )
 
-        return try {
+        try {
             // Step 1: Lightweight metadata lookup to detect title, channel, date, and Revision/Maha-Revision status
             val metaCtx = SyncAndVersionEngine.fetchYouTubeVideoContext(
                 videoUrl = watchUrl,

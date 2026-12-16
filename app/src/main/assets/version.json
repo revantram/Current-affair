@@ -1,13 +1,13 @@
 {
-  "currentVersion": "2.1.11",
-  "latestVersion": "2.1.11",
-  "releaseTag": "v2.1.11",
+  "currentVersion": "2.1.13",
+  "latestVersion": "2.1.13",
+  "releaseTag": "v2.1.13",
   "githubRepo": "revantram/Current-affair",
-  "releaseTitle": "नया अपडेट v2.1.11 उपलब्ध है",
+  "releaseTitle": "नया अपडेट v2.1.13 उपलब्ध है",
   "changelog": [
-    "Firebase App Check बैकग्राउंड रीट्राई सीमा (Too many attempts) ठीक की गई",
-    "APK का असली SHA-1 और SHA-256 सीधे त्रुटि कार्ड में दिखेगा",
-    "धीमे नेटवर्क पर तेज़ सिंक और 'Gemini ऐप में खोलें' 1-टैप बैकअप"
+    "डेटा कॉपी कार्ड में नया 'कॉपी + Gemini खोलें' बटन जोड़ा गया — क्लिक करते ही डेटा कॉपी होकर सीधी Gemini चैट खुलती है",
+    "ऐप के अंदर ही iOS (iPhone / Safari) व Android यूज़र के लिए लाइव शेयर लिंक जनरेटर",
+    "ऑटो-सिंक त्रुटि कार्ड में 1-टैप 'SHA-1 / 256 कॉपी' बटन"
   ],
   "downloadUrl": ""
 }

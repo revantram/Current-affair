@@ -140,6 +140,10 @@ private suspend fun fetchAppCheckTokenOnce(forceRefresh: Boolean): Result<String
  * RetryManager "Too many attempts." backoff that masks the real HTTP/reCAPTCHA cause).
  */
 suspend fun warmUpAppCheckToken(forceRefresh: Boolean = false): String? {
+    if (!isAppCheckInstalled.get()) {
+        lastAppCheckFailureCause = null
+        return null
+    }
     val first = fetchAppCheckTokenOnce(forceRefresh)
     if (first.isSuccess) {
         lastAppCheckFailureCause = null

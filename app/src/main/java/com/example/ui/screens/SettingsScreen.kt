@@ -7,6 +7,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -51,6 +53,7 @@ import com.example.ui.theme.OceanTop
 import com.example.ui.theme.OledBlack
 import com.example.ui.theme.SlateBgTop
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(
     backgroundTheme: AppBackgroundTheme,
@@ -64,7 +67,9 @@ fun SettingsScreen(
     onCopyPinnedItem: (PinnedItem) -> Unit,
     onUnpinItem: (String) -> Unit,
     onCheckUpdate: () -> Unit,
-    onOpenUpdateModal: () -> Unit
+    onOpenUpdateModal: () -> Unit,
+    onOpenAppShareDialog: () -> Unit,
+    onQuickCopyIosShareLink: () -> Unit
 ) {
     val palette = LocalAppPalette.current
     val pinnedItems = (pinnedItemsState as? DataUiState.Success)?.data.orEmpty()
@@ -268,6 +273,48 @@ fun SettingsScreen(
                                     }
                                 }
                             }
+                        }
+                    }
+                }
+            }
+
+            // 4.5 In-App Link Generator & iOS Share
+            item(key = "app_share_link") {
+                SettingsSectionCard(
+                    title = "ऐप लिंक जनरेटर व iOS शेयर",
+                    icon = AppIcons.Share,
+                    iconTint = palette.accentNational
+                ) {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.testTag("settings_app_share_card")
+                    ) {
+                        Text(
+                            text = "किसी भी iPhone (iOS) या Android यूज़र को भेजने के लिए सीधे ऐप का लिंक जनरेट व शेयर करें।",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = palette.textSecondary
+                        )
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            GlassChipButton(
+                                label = "लिंक जनरेट / शेयर करें",
+                                icon = AppIcons.Share,
+                                highlighted = true,
+                                accentOverride = palette.accentPrimary,
+                                testTag = "settings_open_share_dialog_button",
+                                onClick = onOpenAppShareDialog
+                            )
+                            GlassChipButton(
+                                label = "iOS लिंक कॉपी",
+                                icon = AppIcons.ContentCopy,
+                                highlighted = false,
+                                accentOverride = palette.accentNational,
+                                testTag = "settings_quick_copy_ios_link",
+                                onClick = onQuickCopyIosShareLink
+                            )
                         }
                     }
                 }

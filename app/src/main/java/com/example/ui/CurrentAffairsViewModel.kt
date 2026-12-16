@@ -55,6 +55,21 @@ private const val DEFAULT_GITHUB_REPO = "revantram/Current-affair"
 
 enum class BottomNavTab { HOME, SETTINGS }
 
+enum class SharePlatformTarget(val wireValue: String, val labelHi: String) {
+    IOS("ios", "iOS / iPhone"),
+    ANDROID("android", "Android APK")
+}
+
+data class GeneratedAppShareLink(
+    val target: SharePlatformTarget,
+    val primaryUrl: String,
+    val fallbackUrl: String,
+    val shareMessage: String,
+    val versionLabel: String,
+    val generatedAtLabel: String,
+    val includesTodayDigest: Boolean
+)
+
 sealed interface DataUiState<out T> {
     data object Loading : DataUiState<Nothing>
     data class Success<T>(val data: T) : DataUiState<T>
@@ -140,6 +155,24 @@ class CurrentAffairsViewModel(
 
     private val _geminiShareUrl = MutableStateFlow(GeminiShareSyncEngine.DEFAULT_GEMINI_SHARE_URL)
     val geminiShareUrl: StateFlow<String> = _geminiShareUrl.asStateFlow()
+
+    private val _customIosShareUrl = MutableStateFlow("")
+    val customIosShareUrl: StateFlow<String> = _customIosShareUrl.asStateFlow()
+
+    private val _showAppShareDialog = MutableStateFlow(false)
+    val showAppShareDialog: StateFlow<Boolean> = _showAppShareDialog.asStateFlow()
+
+    private val _shareTarget = MutableStateFlow(SharePlatformTarget.IOS)
+    val shareTarget: StateFlow<SharePlatformTarget> = _shareTarget.asStateFlow()
+
+    private val _includeTodayQaInShare = MutableStateFlow(false)
+    val includeTodayQaInShare: StateFlow<Boolean> = _includeTodayQaInShare.asStateFlow()
+
+    private val _isGeneratingShareLink = MutableStateFlow(false)
+    val isGeneratingShareLink: StateFlow<Boolean> = _isGeneratingShareLink.asStateFlow()
+
+    private val _generatedShareLink = MutableStateFlow<GeneratedAppShareLink?>(null)
+    val generatedShareLink: StateFlow<GeneratedAppShareLink?> = _generatedShareLink.asStateFlow()
 
     private val _toastMessage = MutableStateFlow<String?>(null)
     val toastMessage: StateFlow<String?> = _toastMessage.asStateFlow()
@@ -262,12 +295,18 @@ class CurrentAffairsViewModel(
             }
         }
         viewModelScope.launch {
+            localPrefs.customIosShareUrl.collect { savedCustomIos ->
+                _customIosShareUrl.value = savedCustomIos
+            }
+        }
+        viewModelScope.launch {
             repository.purgeCorruptedRecords()
             repository.seedInitial10DecIfMissing()
             val savedRepo = localPrefs.githubRepo.first()
             if (savedRepo.isNotBlank()) _githubRepo.value = savedRepo
             val savedShareUrl = localPrefs.geminiShareUrl.first()
             _geminiShareUrl.value = savedShareUrl
+            _customIosShareUrl.value = localPrefs.customIosShareUrl.first()
 
             checkForAppUpdates(manual = false)
             runAutomaticScheduleSync()
@@ -400,6 +439,147 @@ class CurrentAffairsViewModel(
 
     fun closeUpdateModal() {
         _showUpdateModal.value = false
+    }
+
+    fun openAppShareDialog(initialTarget: SharePlatformTarget = SharePlatformTarget.IOS) {
+        _shareTarget.value = initialTarget
+        _showAppShareDialog.value = true
+        generateAppShareLink(target = initialTarget)
+    }
+
+    fun closeAppShareDialog() {
+        _showAppShareDialog.value = false
+    }
+
+    fun selectShareTarget(target: SharePlatformTarget) {
+        _shareTarget.value = target
+        generateAppShareLink(target = target)
+    }
+
+    fun toggleIncludeTodayQaInShare() {
+        val next = !_includeTodayQaInShare.value
+        _includeTodayQaInShare.value = next
+        generateAppShareLink(includeTodayQa = next)
+    }
+
+    fun saveCustomIosShareUrl(url: String) {
+        val cleaned = url.trim().let { raw ->
+            when {
+                raw.isBlank() -> ""
+                raw.startsWith("http://", ignoreCase = true) ||
+                    raw.startsWith("https://", ignoreCase = true) -> raw
+                else -> "https://$raw"
+            }
+        }
+        _customIosShareUrl.value = cleaned
+        viewModelScope.launch {
+            localPrefs.saveCustomIosShareUrl(cleaned)
+            showToast(
+                if (cleaned.isBlank()) "डिफ़ॉल्ट iOS वेब लिंक चालू किया गया"
+                else "कस्टम iOS लिंक सेव हो गया ✓"
+            )
+            generateAppShareLink(target = SharePlatformTarget.IOS)
+        }
+    }
+
+    fun quickIosShareUrlNow(): String {
+        val custom = _customIosShareUrl.value.trim()
+        if (custom.startsWith("http://", ignoreCase = true) ||
+            custom.startsWith("https://", ignoreCase = true)
+        ) {
+            return custom
+        }
+        return _geminiShareUrl.value.trim()
+            .ifBlank { GeminiShareSyncEngine.DEFAULT_GEMINI_SHARE_URL }
+    }
+
+    fun generateAppShareLink(
+        target: SharePlatformTarget = _shareTarget.value,
+        includeTodayQa: Boolean = _includeTodayQaInShare.value
+    ) {
+        viewModelScope.launch {
+            _isGeneratingShareLink.value = true
+            try {
+                val repo = _githubRepo.value
+                    .ifBlank { versionConfig.githubRepo }
+                    .ifBlank { DEFAULT_GITHUB_REPO }
+
+                val latestCfg = runCatching {
+                    SyncAndVersionEngine.checkGitHubReleaseUpdate(
+                        githubRepo = repo,
+                        installedConfig = versionConfig
+                    )
+                }.getOrNull() ?: _availableUpdateConfig.value
+
+                if (latestCfg.latestVersion != _availableUpdateConfig.value.latestVersion ||
+                    latestCfg.downloadUrl.isNotBlank()
+                ) {
+                    _availableUpdateConfig.value = latestCfg
+                }
+
+                val releasePageUrl = if (latestCfg.releaseTag.isNotBlank()) {
+                    "https://github.com/$repo/releases/tag/${latestCfg.releaseTag}"
+                } else {
+                    "https://github.com/$repo/releases/latest"
+                }
+
+                val primaryUrl = when (target) {
+                    SharePlatformTarget.IOS -> quickIosShareUrlNow()
+                    SharePlatformTarget.ANDROID -> latestCfg.downloadUrl.trim().ifBlank { releasePageUrl }
+                }
+                val fallbackUrl = releasePageUrl
+
+                val records = (dailyRecordsState.value as? DataUiState.Success)?.data.orEmpty()
+                val activeDate = _selectedDate.value.ifBlank { SyncAndVersionEngine.todayDateIst() }
+                val activeCat = _selectedCategory.value
+                val todayRec = records.firstOrNull {
+                    it.date == activeDate && it.categoryEnum() == activeCat && it.items.isNotEmpty()
+                } ?: records.firstOrNull { it.date == activeDate && it.items.isNotEmpty() }
+
+                val digestBlock = if (includeTodayQa && todayRec != null) {
+                    val previewLines = todayRec.items.take(5).mapIndexed { idx, qa ->
+                        "${idx + 1}. ${qa.title}\nप्रश्न: ${qa.question}\nउत्तर: ${qa.answer}"
+                    }.joinToString("\n\n")
+                    "\n\n📌 आज के प्रमुख प्रश्न (${todayRec.date} • ${todayRec.categoryEnum().labelHi}):\n$previewLines"
+                } else {
+                    ""
+                }
+
+                val versionTag = "v${latestCfg.latestVersion.ifBlank { versionConfig.currentVersion }}"
+                val shareMessage = when (target) {
+                    SharePlatformTarget.IOS -> buildString {
+                        append("📲 *करंट अफेयर ऐप — iPhone (iOS) वेब लिंक*\n")
+                        append("iPhone / iPad पर बिना APK के Safari या Gemini ऐप में सीधे आज के करंट अफेयर खोलें:\n")
+                        append(primaryUrl)
+                        append("\n\nऐप जानकारी व रिलीज़ ($versionTag):\n")
+                        append(fallbackUrl)
+                        append(digestBlock)
+                    }
+                    SharePlatformTarget.ANDROID -> buildString {
+                        append("📲 *करंट अफेयर Android ऐप ($versionTag)*\n")
+                        append("सीधे डाउनलोड व इंस्टॉल लिंक:\n")
+                        append(primaryUrl)
+                        if (primaryUrl != fallbackUrl) {
+                            append("\n\nसभी वर्ज़न पेज:\n")
+                            append(fallbackUrl)
+                        }
+                        append(digestBlock)
+                    }
+                }
+
+                _generatedShareLink.value = GeneratedAppShareLink(
+                    target = target,
+                    primaryUrl = primaryUrl,
+                    fallbackUrl = fallbackUrl,
+                    shareMessage = shareMessage,
+                    versionLabel = versionTag,
+                    generatedAtLabel = SyncAndVersionEngine.currentIstTimeLabel(),
+                    includesTodayDigest = includeTodayQa && todayRec != null
+                )
+            } finally {
+                _isGeneratingShareLink.value = false
+            }
+        }
     }
 
     fun checkForAppUpdates(manual: Boolean) {

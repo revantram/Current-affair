@@ -19,6 +19,7 @@ class LocalPreferencesStore(private val context: Context) {
     private val keyCustomGeminiApiKey = stringPreferencesKey("custom_gemini_api_key")
     private val keyGithubRepo = stringPreferencesKey("github_update_repo")
     private val keyGeminiShareUrl = stringPreferencesKey("gemini_share_chat_url")
+    private val keyCustomIosShareUrl = stringPreferencesKey("custom_ios_share_url")
 
     val backgroundTheme: Flow<AppBackgroundTheme> = context.appSettingsDataStore.data.map { prefs ->
         AppBackgroundTheme.fromWire(prefs[keyBg])
@@ -46,6 +47,10 @@ class LocalPreferencesStore(private val context: Context) {
         }
     }
 
+    val customIosShareUrl: Flow<String> = context.appSettingsDataStore.data.map { prefs ->
+        prefs[keyCustomIosShareUrl]?.trim().orEmpty()
+    }
+
     suspend fun saveBackgroundTheme(theme: AppBackgroundTheme) {
         context.appSettingsDataStore.edit { it[keyBg] = theme.wireValue }
     }
@@ -66,6 +71,12 @@ class LocalPreferencesStore(private val context: Context) {
     suspend fun saveGeminiShareUrl(url: String) {
         context.appSettingsDataStore.edit {
             it[keyGeminiShareUrl] = url.trim()
+        }
+    }
+
+    suspend fun saveCustomIosShareUrl(url: String) {
+        context.appSettingsDataStore.edit {
+            it[keyCustomIosShareUrl] = url.trim()
         }
     }
 }

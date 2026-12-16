@@ -58,6 +58,7 @@ sealed interface GeminiFetchResult {
 object GeminiShareSyncEngine {
 
     const val DEFAULT_GEMINI_SHARE_URL = "https://share.gemini.google/gqng4O7Qce8k"
+    const val GEMINI_REFINE_CHAT_URL = "https://share.gemini.google/9ieZTwSLKKkB"
     const val LEGACY_GEMINI_SHARE_URL = "https://share.gemini.google/mQgNBiz3fsjG"
     val LEGACY_GEMINI_SHARE_URLS = setOf(
         "https://share.gemini.google/mQgNBiz3fsjG",

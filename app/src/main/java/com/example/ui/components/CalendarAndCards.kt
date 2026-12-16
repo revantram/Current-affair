@@ -679,6 +679,7 @@ private fun LegendDotItem(color: Color, label: String) {
 fun DateMetaAndShareCard(
     record: DailyRecord,
     onCopyAllNotes: () -> Unit,
+    onCopyAllAndOpenGemini: () -> Unit = {},
     onShareWhatsApp: () -> Unit,
     onResyncDate: () -> Unit = {},
     isSyncing: Boolean = false,
@@ -736,7 +737,7 @@ fun DateMetaAndShareCard(
 
             Spacer(modifier = Modifier.height(10.dp))
 
-            // Clean 1-Tap Copy & WhatsApp Bar
+            // Clean 1-Tap Copy, Copy+Gemini & WhatsApp Bar
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
@@ -747,6 +748,14 @@ fun DateMetaAndShareCard(
                     highlighted = true,
                     testTag = "copy_all_notes_button",
                     onClick = onCopyAllNotes
+                )
+                GlassChipButton(
+                    label = "कॉपी + Gemini खोलें",
+                    icon = AppIcons.AutoAwesome,
+                    highlighted = true,
+                    accentOverride = palette.accentNational,
+                    testTag = "copy_all_and_open_gemini_button",
+                    onClick = onCopyAllAndOpenGemini
                 )
                 GlassChipButton(
                     label = "WhatsApp",

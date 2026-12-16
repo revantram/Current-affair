@@ -45,11 +45,14 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.data.CurrentAffairCategory
 import com.example.data.CurrentAffairsRepository
+import com.example.data.GeminiShareSyncEngine
 import com.example.data.LocalPreferencesStore
 import com.example.data.SyncAndVersionEngine
 import com.example.ui.BottomNavTab
 import com.example.ui.CurrentAffairsViewModel
+import com.example.ui.SharePlatformTarget
 import com.example.ui.UpdateDownloadState
+import com.example.ui.components.AppShareLinkDialog
 import com.example.ui.components.CleanUpdateDialog
 import com.example.ui.components.GeminiLiveImportDialog
 import com.example.ui.components.LiquidGlassBottomNavBar
@@ -139,6 +142,12 @@ private fun CurrentAffairShell(
     val syncProgressLabel by viewModel.syncProgressLabel.collectAsStateWithLifecycle()
     val syncErrorMessage by viewModel.syncErrorMessage.collectAsStateWithLifecycle()
     val staleSnapshotLatestDate by viewModel.staleSnapshotLatestDate.collectAsStateWithLifecycle()
+    val showAppShareDialog by viewModel.showAppShareDialog.collectAsStateWithLifecycle()
+    val shareTarget by viewModel.shareTarget.collectAsStateWithLifecycle()
+    val includeTodayQaInShare by viewModel.includeTodayQaInShare.collectAsStateWithLifecycle()
+    val isGeneratingShareLink by viewModel.isGeneratingShareLink.collectAsStateWithLifecycle()
+    val generatedShareLink by viewModel.generatedShareLink.collectAsStateWithLifecycle()
+    val customIosShareUrl by viewModel.customIosShareUrl.collectAsStateWithLifecycle()
 
     val recordsState by viewModel.dailyRecordsState.collectAsStateWithLifecycle()
     val pinnedItemsState by viewModel.pinnedItemsState.collectAsStateWithLifecycle()
@@ -247,6 +256,12 @@ private fun CurrentAffairShell(
                                 onFeedback = viewModel::showToast
                             )
                         },
+                        onOpenAppShareDialog = { viewModel.openAppShareDialog(SharePlatformTarget.IOS) },
+                        onCopyErrorFingerprints = { errorMsg ->
+                            val extracted = extractFingerprintsForClipboard(errorMsg)
+                            copyToClipboard(context, extracted)
+                            viewModel.showToast("SHA-1 व SHA-256 कॉपी हो गए — Firebase में पेस्ट करें")
+                        },
                         onSelectDate = viewModel::selectDateAndFocusMonth,
                         onJumpToSyncedDate = viewModel::selectDateAndFocusMonth,
                         onCopyAllNotes = { rec ->
@@ -259,6 +274,22 @@ private fun CurrentAffairShell(
                                 date = rec.date,
                                 category = rec.categoryEnum(),
                                 toastMsg = "सभी ${rec.items.size} प्रश्न-उत्तर कॉपी हो गए"
+                            )
+                        },
+                        onCopyAllAndOpenGemini = { rec ->
+                            val export = SyncAndVersionEngine.formatFullExport(
+                                rec.date, rec.videoUrl, rec.items
+                            )
+                            copyToClipboard(context, export)
+                            viewModel.logCopyAction(
+                                text = export,
+                                date = rec.date,
+                                category = rec.categoryEnum(),
+                                toastMsg = "पूरा डेटा कॉपी हो गया — Gemini चैट में पेस्ट करें ✓"
+                            )
+                            openGeminiShareChatUrl(
+                                context = context,
+                                shareUrl = GeminiShareSyncEngine.GEMINI_REFINE_CHAT_URL
                             )
                         },
                         onCopySingleItem = { item, rec ->
@@ -327,7 +358,13 @@ private fun CurrentAffairShell(
                         },
                         onUnpinItem = viewModel::unpinById,
                         onCheckUpdate = { viewModel.checkForAppUpdates(manual = true) },
-                        onOpenUpdateModal = viewModel::openUpdateModal
+                        onOpenUpdateModal = viewModel::openUpdateModal,
+                        onOpenAppShareDialog = { viewModel.openAppShareDialog(SharePlatformTarget.IOS) },
+                        onQuickCopyIosShareLink = {
+                            val url = viewModel.quickIosShareUrlNow()
+                            copyToClipboard(context, url)
+                            viewModel.showToast("iOS वेब लिंक कॉपी हो गया ✓")
+                        }
                     )
                 }
             }
@@ -432,6 +469,30 @@ private fun CurrentAffairShell(
                     }
                 )
             }
+
+            // In-App iOS & Android App Link Generator Dialog
+            if (showAppShareDialog) {
+                AppShareLinkDialog(
+                    selectedTarget = shareTarget,
+                    includeTodayQa = includeTodayQaInShare,
+                    isGenerating = isGeneratingShareLink,
+                    generatedLink = generatedShareLink,
+                    customIosShareUrl = customIosShareUrl,
+                    onSelectTarget = viewModel::selectShareTarget,
+                    onToggleIncludeTodayQa = viewModel::toggleIncludeTodayQaInShare,
+                    onRegenerateLink = { viewModel.generateAppShareLink() },
+                    onSaveCustomIosUrl = viewModel::saveCustomIosShareUrl,
+                    onCopyLinkOnly = { url ->
+                        copyToClipboard(context, url)
+                        viewModel.showToast("शेयर लिंक कॉपी हो गया ✓")
+                    },
+                    onShareFullInvite = { fullMessage ->
+                        copyToClipboard(context, fullMessage)
+                        sharePlainTextChooser(context, fullMessage, "iOS / Android ऐप लिंक शेयर करें")
+                    },
+                    onDismiss = viewModel::closeAppShareDialog
+                )
+            }
         }
     }
 }
@@ -489,6 +550,15 @@ private fun launchDirectApkInstall(
     }
 }
 
+private fun extractFingerprintsForClipboard(errorMsg: String): String {
+    val sha1 = Regex("SHA-1:\\s*([0-9A-Fa-f:]{59})").find(errorMsg)?.groupValues?.getOrNull(1)
+    val sha256 = Regex("SHA-256:\\s*([0-9A-Fa-f:]{95})").find(errorMsg)?.groupValues?.getOrNull(1)
+    return listOfNotNull(
+        sha1?.let { "SHA-1: $it" },
+        sha256?.let { "SHA-256: $it" }
+    ).joinToString("\n").ifBlank { errorMsg }
+}
+
 private fun copyToClipboard(context: Context, text: String) {
     val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
     clipboard?.setPrimaryClip(ClipData.newPlainText("करंट अफेयर", text))
@@ -496,11 +566,22 @@ private fun copyToClipboard(context: Context, text: String) {
 
 private fun openExternalUrl(context: Context, url: String) {
     try {
-        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
         context.startActivity(intent)
     } catch (_: Exception) {
         // Gracefully ignore if no browser handles the URL
     }
+}
+
+private fun openGeminiShareChatUrl(context: Context, shareUrl: String) {
+    val geminiIntent = Intent(Intent.ACTION_VIEW, Uri.parse(shareUrl)).apply {
+        setPackage("com.google.android.apps.bard")
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+    if (runCatching { context.startActivity(geminiIntent) }.isSuccess) return
+    openExternalUrl(context, shareUrl)
 }
 
 private fun openGeminiAppOrWeb(context: Context) {

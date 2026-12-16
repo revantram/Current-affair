@@ -63,6 +63,11 @@ class SyncEngineUnitTest {
             GeminiShareSyncEngine.DEFAULT_GEMINI_SHARE_URL
         )
         assertEquals(
+            "https://share.gemini.google/9ieZTwSLKKkB",
+            GeminiShareSyncEngine.GEMINI_REFINE_CHAT_URL
+        )
+        assertTrue(GeminiShareSyncEngine.isGeminiShareUrl(GeminiShareSyncEngine.GEMINI_REFINE_CHAT_URL))
+        assertEquals(
             "https://share.gemini.google/gqng4O7Qce8k",
             GeminiShareSyncEngine.extractGeminiShareUrl(
                 "आज का चैट https://share.gemini.google/gqng4O7Qce8k देखें"
