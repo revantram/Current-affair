@@ -167,7 +167,7 @@ class CurrentAffairsViewModel(
     private val _shareTarget = MutableStateFlow(SharePlatformTarget.IOS)
     val shareTarget: StateFlow<SharePlatformTarget> = _shareTarget.asStateFlow()
 
-    private val _includeTodayQaInShare = MutableStateFlow(false)
+    private val _includeTodayQaInShare = MutableStateFlow(true)
     val includeTodayQaInShare: StateFlow<Boolean> = _includeTodayQaInShare.asStateFlow()
 
     private val _isGeneratingShareLink = MutableStateFlow(false)
@@ -541,11 +541,24 @@ class CurrentAffairsViewModel(
                 val dayRecords = records
                     .filter { it.date == activeDate && it.items.isNotEmpty() }
                     .sortedByDescending { it.categoryEnum() == activeCat }
-                val todayRec = dayRecords.firstOrNull()
+                val shareRecords = buildList {
+                    addAll(dayRecords)
+                    records
+                        .filter { it.date != activeDate && it.items.isNotEmpty() }
+                        .sortedWith(
+                            compareByDescending<DailyRecord> { it.date }
+                                .thenByDescending { it.categoryEnum() == activeCat }
+                        )
+                        .forEach { add(it) }
+                }.take(4)
+                val todayRec = shareRecords.firstOrNull()
 
                 val baseIosUrl = quickIosShareUrlNow().substringBefore("#")
-                val iosPayloadFragment = if (target == SharePlatformTarget.IOS && includeTodayQa && dayRecords.isNotEmpty()) {
-                    SyncAndVersionEngine.buildShareableWebPayloadFragment(dayRecords)
+                val iosPayloadFragment = if (target == SharePlatformTarget.IOS && includeTodayQa && shareRecords.isNotEmpty()) {
+                    SyncAndVersionEngine.buildShareableWebPayloadFragment(
+                        records = shareRecords,
+                        maxEncodedLength = 4500
+                    )
                 } else {
                     ""
                 }

@@ -1839,13 +1839,12 @@ object SyncAndVersionEngine {
             return encodeBase64UrlNoPadding(baos.toByteArray())
         }
 
-        val fullEncoded = encodeSubset(valid)
-        if (fullEncoded.length <= maxEncodedLength) return "#s=$fullEncoded"
+        for (count in valid.size downTo 1) {
+            val enc = encodeSubset(valid.take(count))
+            if (enc.length <= maxEncodedLength) return "#s=$enc"
+        }
 
         val primary = valid.first()
-        val singleEncoded = encodeSubset(listOf(primary))
-        if (singleEncoded.length <= maxEncodedLength) return "#s=$singleEncoded"
-
         for (count in (primary.items.size - 1) downTo 1) {
             val trimmed = primary.copy(items = primary.items.take(count))
             val enc = encodeSubset(listOf(trimmed))

@@ -669,7 +669,7 @@
 
     .toast {
       position: fixed;
-      top: calc(14px + env(safe-area-inset-top));
+      bottom: calc(84px + env(safe-area-inset-bottom));
       left: 50%;
       transform: translateX(-50%);
       background: var(--elevated);
@@ -689,6 +689,8 @@
     }
 
     .toast.show { opacity: 1; }
+    .svg-ic { width: 17px; height: 17px; vertical-align: -3px; flex-shrink: 0; }
+    .svg-ic-lg { width: 32px; height: 32px; color: var(--primary); }
   </style>
 </head>
 <body class="font-medium">
@@ -699,7 +701,7 @@
     <header class="app-header" id="homeHeader">
       <h1>करंट अफेयर</h1>
       <button class="auto-sync-pill" id="btnTopAutoSync" type="button">
-        <span>✨</span>
+        <svg class="svg-ic" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2l2.1 5.9L20 10l-5.9 2.1L12 18l-2.1-5.9L4 10l5.9-2.1L12 2zm7 12l1.1 3.1L23 18.2l-2.9 1.1L19 22.4l-1.1-3.1L15 18.2l2.9-1.1L19 14z"/></svg>
         <span id="topSyncLabel">ऑटो Gemini • 7:00 PM</span>
       </button>
     </header>
@@ -724,7 +726,10 @@
       <!-- Horizontal Scrollable Dual-Dot Calendar Card -->
       <section class="card" style="margin-top: 12px;">
         <div class="cal-header">
-          <div class="cal-month">📅 <span id="monthHeading">दिसंबर 2026</span></div>
+          <div class="cal-month">
+            <svg class="svg-ic" style="color:var(--primary);" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M19 4h-1V2h-2v2H8V2H6v2H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2zm0 16H5V10h14v10zm0-12H5V6h14v2z"/></svg>
+            <span id="monthHeading">दिसंबर 2026</span>
+          </div>
           <div class="cal-scroll-hint">← स्क्रॉल कर तारीख चुनें →</div>
         </div>
         <div class="cal-strip" id="calStrip"></div>
@@ -741,8 +746,8 @@
           <span class="days-left-badge" id="daysLeftBadge">⏱ 5 दिन शेष</span>
         </div>
         <div class="chip-row">
-          <button class="chip-btn primary" id="btnCopyAll" type="button">📋 पूरा डेटा कॉपी</button>
-          <button class="chip-btn green" id="btnCopyOpenGemini" type="button">✨ कॉपी + Gemini खोलें</button>
+          <button class="chip-btn primary" id="btnCopyAll" type="button">पूरा डेटा कॉपी</button>
+          <button class="chip-btn green" id="btnCopyOpenGemini" type="button">कॉपी + Gemini खोलें</button>
           <button class="chip-btn" id="btnShareWa" type="button">WhatsApp</button>
           <button class="chip-btn" id="btnResyncDate" type="button">↻ री-सिंक</button>
         </div>
@@ -766,7 +771,7 @@
         </p>
         <div class="chip-row" style="margin-top:0;">
           <button class="chip-btn primary" id="btnShareWebApp" type="button">📤 वेब ऐप शेयर करें</button>
-          <button class="chip-btn" id="btnCopyWebAppLink" type="button">📋 iOS लिंक कॉपी</button>
+          <button class="chip-btn" id="btnCopyWebAppLink" type="button"><svg class="svg-ic" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M16 1H4c-1.1 0-2 .9-2 2v14h2V3h12V1zm3 4H8c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h11c1.1 0 2-.9 2-2V7c0-1.1-.9-2-2-2zm0 16H8V7h11v14z"/></svg>iOS लिंक कॉपी</button>
           <a class="chip-btn green" id="apkDownloadLink" href="https://github.com/revantram/Current-affair/releases/latest" target="_blank" rel="noopener">⬇ Android APK डाउनलोड</a>
         </div>
       </div>
@@ -818,8 +823,14 @@
 
   <!-- Floating Liquid Glass Bottom Nav matching Android App -->
   <nav class="bottom-nav">
-    <button class="nav-item active" id="navHome" type="button">📅 मुख्य मेनू</button>
-    <button class="nav-item" id="navSettings" type="button">⚙ सेटिंग्स</button>
+    <button class="nav-item active" id="navHome" type="button" style="display:inline-flex;align-items:center;justify-content:center;gap:6px;">
+      <svg class="svg-ic" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M19 4h-1V2h-2v2H8V2H6v2H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2zm0 16H5V10h14v10z"/></svg>
+      <span>मुख्य मेनू</span>
+    </button>
+    <button class="nav-item" id="navSettings" type="button" style="display:inline-flex;align-items:center;justify-content:center;gap:6px;">
+      <svg class="svg-ic" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M19.14 12.94c.04-.31.06-.63.06-.94s-.02-.63-.06-.94l2.03-1.58a.5.5 0 00.12-.64l-1.92-3.32a.5.5 0 00-.6-.22l-2.39.96a7.1 7.1 0 00-1.62-.94l-.36-2.54A.49.49 0 0014.37 2h-3.84a.49.49 0 00-.49.42l-.36 2.54c-.59.24-1.13.56-1.62.94l-2.39-.96a.5.5 0 00-.6.22L3.15 8.48a.49.49 0 00.12.64l2.03 1.58c-.04.31-.06.63-.06.94s.02.63.06.94L3.27 14.52a.5.5 0 00-.12.64l1.92 3.32c.12.22.38.3.6.22l2.39-.96c.49.38 1.03.7 1.62.94l.36 2.54c.04.24.25.42.49.42h3.84c.24 0 .45-.18.49-.42l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.48 0 .6-.22l1.92-3.32a.49.49 0 00-.12-.64l-2.03-1.58zM12 15.5a3.5 3.5 0 110-7 3.5 3.5 0 010 7z"/></svg>
+      <span>सेटिंग्स</span>
+    </button>
   </nav>
 
   <!-- Manual Paste / YouTube Link Modal matching Android ManualPasteDialog -->
@@ -874,6 +885,7 @@
       category: 'rajasthan',
       selectedDate: todayDateIst(),
       records: [],
+      classCatalog: {},
       pins: [],
       theme: 'slate',
       font: 'medium',
@@ -977,49 +989,77 @@
       }
     }
 
+    function buildPromptForClass(targetDate, category) {
+      const catKey = `${targetDate}_${category}`;
+      const cls = state.classCatalog[catKey];
+      const videoUrl = cls && cls.videoUrl ? cls.videoUrl : '';
+      const prompt = category === 'rajasthan'
+        ? 'इस क्लास में दिए गए सभी करंट अफेयर्स प्रश्नों की सूची दो थोड़ी डिटेल में।'
+        : 'इस वीडियो में 20 मिनट के बाद चर्चा किए गए प्रमुख करंट अफेयर्स प्रश्नों को पूरी डिटेल के साथ बना कर दो।';
+      return videoUrl ? `${videoUrl}\n\n${prompt}` : `${targetDate} ${category === 'rajasthan' ? 'Utkarsh Rajasthan Current Affairs' : 'Utkarsh Classes Kumar Gaurav Sir Current Affairs'}\n\n${prompt}`;
+    }
+
     async function syncWithUserGeminiKey(targetDate, category) {
       const apiKey = (localStorage.getItem(STORAGE_USER_KEY) || '').trim();
       if (!apiKey) return 0;
+      const cls = state.classCatalog[`${targetDate}_${category}`] || {};
       const catLabel = category === 'rajasthan'
         ? 'राजस्थान करंट अफेयर्स (Utkarsh Classes / Narendra Sir)'
         : 'राष्ट्रीय एवं अंतर्राष्ट्रीय करंट अफेयर्स (Utkarsh Classes / Kumar Gaurav Sir)';
-      const prompt = `Search for ${targetDate} ${catLabel} daily class questions and answers in Hindi.
-Return ONLY valid JSON matching:
-{"videoUrl":"https://www.youtube.com/watch?v=...","items":[{"title":"1. संक्षिप्त शीर्षक","question":"स्पष्ट परीक्षा-उपयोगी प्रश्न?","answer":"सटीक उत्तर","detail":"• मुख्य बिंदु एवं नोट्स\\n• मुख्य तथ्य"}]}
-Include 6 to 10 accurate Hindi Q&As for ${targetDate} only.`;
+      const transcript = (cls.transcriptSnippet || '').trim();
+      const prompt = `तारीख: ${targetDate} | श्रेणी: ${catLabel}\n` +
+        (cls.title ? `क्लास: ${cls.title}\n` : '') +
+        (cls.videoUrl ? `लिंक: ${cls.videoUrl}\n` : '') +
+        (transcript ? `ट्रांसक्रिप्ट:\n${transcript}\n\n` : '\nGoogle Search से इस Utkarsh क्लास के सभी मुख्य करंट अफेयर्स प्रश्न-उत्तर निकालें।\n') +
+        'आउटपुट केवल मान्य JSON में दें:\n{"items":[{"title":"1. संक्षिप्त शीर्षक","question":"स्पष्ट प्रश्न?","answer":"सटीक उत्तर (1-5 शब्द)","detail":"• मुख्य बिंदु एवं नोट्स\\n• मुख्य तथ्य"}]}';
+      const body = {
+        contents: [{ parts: [{ text: prompt }] }],
+        generationConfig: { temperature: 0.0 }
+      };
+      if (transcript) {
+        body.generationConfig.responseMimeType = 'application/json';
+      } else {
+        body.tools = [{ google_search: {} }];
+      }
       try {
         const resp = await fetch(
           `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`,
           {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              contents: [{ parts: [{ text: prompt }] }],
-              tools: [{ google_search: {} }],
-              generationConfig: { responseMimeType: 'application/json' }
-            })
+            body: JSON.stringify(body)
           }
         );
-        if (!resp.ok) return 0;
+        if (!resp.ok) {
+          console.warn('Gemini REST HTTP error', resp.status);
+          return 0;
+        }
         const payload = await resp.json();
         const text = payload?.candidates?.[0]?.content?.parts?.map(p => p.text || '').join('\n') || '';
+        let items = [];
         const jsonMatch = text.match(/\{[\s\S]*\}/);
-        if (!jsonMatch) return 0;
-        const parsed = JSON.parse(jsonMatch[0]);
-        const items = (parsed.items || [])
-          .filter(it => it && it.question && it.answer)
-          .map((it, idx) => ({
-            id: `ai_${targetDate}_${category}_${idx + 1}`,
-            title: String(it.title || `${idx + 1}. करंट अफेयर प्रश्न`),
-            question: String(it.question).trim(),
-            answer: String(it.answer).trim(),
-            detail: String(it.detail || '').trim()
-          }));
+        if (jsonMatch) {
+          try {
+            const parsed = JSON.parse(jsonMatch[0]);
+            items = (parsed.items || [])
+              .filter(it => it && it.question && it.answer)
+              .map((it, idx) => ({
+                id: `ai_${targetDate}_${category}_${idx + 1}`,
+                title: String(it.title || `${idx + 1}. करंट अफेयर प्रश्न`),
+                question: String(it.question).trim(),
+                answer: String(it.answer).trim(),
+                detail: String(it.detail || '').trim()
+              }));
+          } catch (_) {}
+        }
+        if (items.length === 0 && text.includes('प्रश्न') && text.includes('उत्तर')) {
+          items = parsePastedNotes(text);
+        }
         if (items.length === 0) return 0;
         return mergeIncomingRecords([{
           date: targetDate,
           category,
-          videoUrl: String(parsed.videoUrl || '').trim(),
+          videoUrl: String(cls.videoUrl || '').trim(),
           createdAt: Date.now(),
           items
         }]);
@@ -1037,6 +1077,9 @@ Include 6 to 10 accurate Hindi Q&As for ${targetDate} only.`;
         if (!resp.ok) throw new Error('HTTP ' + resp.status);
         const data = await resp.json();
         if (data.updatedAtIst) state.feedUpdatedAt = data.updatedAtIst;
+        if (data.classes && typeof data.classes === 'object') {
+          state.classCatalog = data.classes;
+        }
         let importedCount = mergeIncomingRecords(data.records || []);
 
         const targetDate = state.selectedDate || todayDateIst();
@@ -1047,19 +1090,20 @@ Include 6 to 10 accurate Hindi Q&As for ${targetDate} only.`;
           hasSelected = state.records.some(r => r.date === targetDate && r.category === state.category && r.items.length > 0);
         }
 
-        if (!hasSelected && showUserFeedback) {
-          const hasAnyToday = state.records.find(r => r.date === targetDate && r.items.length > 0);
-          if (hasAnyToday) {
-            state.category = hasAnyToday.category;
-            hasSelected = true;
-          }
-        }
-
         if (showUserFeedback) {
-          if (hasSelected || importedCount > 0) {
-            showToast('ताज़ा करंट अफेयर अपडेट हो गए ✓');
+          if (hasSelected) {
+            showToast(`${targetDate} के करंट अफेयर अपडेट हो गए ✓`);
           } else {
-            showToast('आज का लाइव डेटा अभी अपलोड नहीं हुआ — नोट्स पेस्ट करें या Gemini खोलें');
+            const latestAny = state.records
+              .filter(r => r.category === state.category && r.items.length > 0)
+              .sort((a, b) => b.date.localeCompare(a.date))[0];
+            if (state.classCatalog[`${targetDate}_${state.category}`]) {
+              showToast(`${targetDate} क्लास मिल गई — नीचे 'कॉपी + Gemini खोलें' या Gemini Key से प्रश्न बनाएं`);
+            } else if (latestAny) {
+              showToast(`${targetDate} अभी अपलोड नहीं — नवीनतम ${latestAny.date} उपलब्ध है`);
+            } else {
+              showToast(`${targetDate} का डेटा अभी उपलब्ध नहीं है`);
+            }
           }
         }
       } catch (e) {
@@ -1201,16 +1245,19 @@ Include 6 to 10 accurate Hindi Q&As for ${targetDate} only.`;
       tabRaj.className = 'cat-tab' + (state.category === 'rajasthan' ? ' active-raj' : '');
       tabNat.className = 'cat-tab' + (state.category === 'national_international' ? ' active-nat' : '');
 
-      // Scrollable Calendar Strip (today - 15 to today + 15)
+      // Scrollable Calendar Strip (±21 days around today or selectedDate)
       const today = todayDateIst();
+      const stripAnchor = Math.abs((new Date(state.selectedDate) - new Date(today)) / 86400000) > 21
+        ? state.selectedDate
+        : today;
       const [selY, selM] = state.selectedDate.split('-').map(Number);
       document.getElementById('monthHeading').textContent = `${HINDI_MONTHS[(selM - 1) || 0]} ${selY}`;
 
       const strip = document.getElementById('calStrip');
       strip.innerHTML = '';
       let selectedEl = null;
-      for (let offset = -15; offset <= 15; offset++) {
-        const dStr = shiftDate(today, offset);
+      for (let offset = -21; offset <= 21; offset++) {
+        const dStr = shiftDate(stripAnchor, offset);
         const dt = new Date(dStr + 'T00:00:00Z');
         const weekdayIdx = (dt.getUTCDay() + 6) % 7; // Mon=0..Sun=6
         const hasRaj = state.records.some(r => r.date === dStr && r.category === 'rajasthan' && r.items.length > 0);
@@ -1230,7 +1277,7 @@ Include 6 to 10 accurate Hindi Q&As for ${targetDate} only.`;
       }
       if (selectedEl && !strip.dataset.scrolledOnce) {
         strip.dataset.scrolledOnce = '1';
-        requestAnimationFrame(() => selectedEl.scrollIntoView({ inline: 'center', behavior: 'auto' }));
+        requestAnimationFrame(() => selectedEl.scrollIntoView({ inline: 'center', block: 'nearest', behavior: 'auto' }));
       }
 
       const rec = currentRecord();
@@ -1297,19 +1344,20 @@ Include 6 to 10 accurate Hindi Q&As for ${targetDate} only.`;
         const latestInCat = state.records
           .filter(r => r.category === state.category && r.items.length > 0 && r.date !== state.selectedDate)
           .sort((a, b) => b.date.localeCompare(a.date))[0];
+        const discoveredCls = state.classCatalog[`${state.selectedDate}_${state.category}`];
 
         const empty = document.createElement('div');
         empty.className = 'card empty-card';
         empty.innerHTML = `
-          <div style="font-size:2rem;">📅</div>
+          <svg class="svg-ic-lg" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M19 4h-1V2h-2v2H8V2H6v2H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2zm0 16H5V10h14v10z"/></svg>
           <strong style="font-size:1.05rem;">${state.selectedDate} — अभी कोई प्रश्न-उत्तर सेव नहीं हैं</strong>
           <p class="empty-desc">
-            राष्ट्रीय एवं अंतर्राष्ट्रीय रोज़ सुबह 8:00 AM के बाद और राजस्थान करंट अफेयर रोज़ शाम 7:00 PM के बाद Utkarsh क्लास से अपने-आप तैयार होते हैं।
+            ${discoveredCls ? `✓ आज की Utkarsh क्लास मिल गई है (${discoveredCls.title})। नीचे 1 टैप में Gemini में खोलें या सेटिंग्स में Gemini Key सेव कर लाइव प्रश्न बनाएं।` : 'राष्ट्रीय एवं अंतर्राष्ट्रीय रोज़ सुबह 8:00 AM के बाद और राजस्थान करंट अफेयर रोज़ शाम 7:00 PM के बाद Utkarsh क्लास से अपने-आप तैयार होते हैं।'}
           </p>
           <div class="chip-row" style="justify-content:center; margin-top:4px;">
-            ${latestInCat ? `<button class="chip-btn" id="btnJumpLatest" type="button">📅 नवीनतम सेव तारीख देखें: ${latestInCat.date}</button>` : ''}
-            <button class="chip-btn primary" id="btnEmptySync" type="button">✨ अभी ऑटो-सिंक करें</button>
-            <button class="chip-btn" id="btnEmptyPaste" type="button">📋 YouTube लिंक / नोट्स</button>
+            ${latestInCat ? `<button class="chip-btn primary" id="btnJumpLatest" type="button">नवीनतम सेव तारीख देखें: ${latestInCat.date}</button>` : ''}
+            <button class="chip-btn green" id="btnEmptyCopyGemini" type="button">${discoveredCls ? 'क्लास कॉपी + Gemini खोलें' : 'अभी ऑटो-सिंक करें'}</button>
+            <button class="chip-btn" id="btnEmptyPaste" type="button">YouTube लिंक / नोट्स</button>
           </div>
         `;
         qaList.appendChild(empty);
@@ -1322,9 +1370,20 @@ Include 6 to 10 accurate Hindi Q&As for ${targetDate} only.`;
             render();
           };
         }
-        document.getElementById('btnEmptySync').onclick = () => fetchDailyJsonFeed(true);
+        document.getElementById('btnEmptyCopyGemini').onclick = () => {
+          if (discoveredCls && !(localStorage.getItem(STORAGE_USER_KEY) || '').trim()) {
+            const bundle = buildPromptForClass(state.selectedDate, state.category);
+            copyText(bundle, 'क्लास लिंक व प्रॉम्प्ट कॉपी हो गया — Gemini में पेस्ट करें ✓');
+            window.open(GEMINI_REFINE_URL, '_blank', 'noopener');
+          } else {
+            fetchDailyJsonFeed(true);
+          }
+        };
         document.getElementById('btnEmptyPaste').onclick = () => {
           document.getElementById('importDateLabel').textContent = state.selectedDate;
+          if (discoveredCls && discoveredCls.videoUrl) {
+            document.getElementById('importVideoInput').value = discoveredCls.videoUrl;
+          }
           document.getElementById('importModal').classList.add('open');
         };
       }
