@@ -148,6 +148,7 @@ private fun CurrentAffairShell(
     val isGeneratingShareLink by viewModel.isGeneratingShareLink.collectAsStateWithLifecycle()
     val generatedShareLink by viewModel.generatedShareLink.collectAsStateWithLifecycle()
     val customIosShareUrl by viewModel.customIosShareUrl.collectAsStateWithLifecycle()
+    val lastBgSyncStatus by viewModel.lastBgSyncStatus.collectAsStateWithLifecycle()
 
     val recordsState by viewModel.dailyRecordsState.collectAsStateWithLifecycle()
     val pinnedItemsState by viewModel.pinnedItemsState.collectAsStateWithLifecycle()
@@ -338,6 +339,7 @@ private fun CurrentAffairShell(
                         versionConfig = availableUpdateConfig,
                         isUpdateAvailable = isUpdateAvailable,
                         isCheckingUpdate = isCheckingUpdate,
+                        lastBgSyncStatus = lastBgSyncStatus,
                         onSelectBackground = viewModel::setBackgroundTheme,
                         onSelectFontSize = viewModel::setFontSize,
                         onCopyPinnedItem = { pin ->
@@ -364,6 +366,17 @@ private fun CurrentAffairShell(
                             val url = viewModel.quickIosShareUrlNow()
                             copyToClipboard(context, url)
                             viewModel.showToast("iOS वेब लिंक कॉपी हो गया ✓")
+                        },
+                        onOpenBatterySettings = {
+                            val intent = Intent(
+                                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                Uri.parse("package:${context.packageName}")
+                            ).apply {
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            }
+                            if (runCatching { context.startActivity(intent) }.isFailure) {
+                                viewModel.showToast("फ़ोन की Settings > Apps > करंट अफेयर > Battery खोलें")
+                            }
                         }
                     )
                 }

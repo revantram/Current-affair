@@ -42,6 +42,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.AppBackgroundTheme
 import com.example.data.AppFontSize
+import com.example.data.DailyGeminiSyncJobService
 import com.example.data.PinnedItem
 import com.example.data.VersionConfig
 import com.example.ui.DataUiState
@@ -62,6 +63,7 @@ fun SettingsScreen(
     versionConfig: VersionConfig,
     isUpdateAvailable: Boolean,
     isCheckingUpdate: Boolean,
+    lastBgSyncStatus: String,
     onSelectBackground: (AppBackgroundTheme) -> Unit,
     onSelectFontSize: (AppFontSize) -> Unit,
     onCopyPinnedItem: (PinnedItem) -> Unit,
@@ -69,7 +71,8 @@ fun SettingsScreen(
     onCheckUpdate: () -> Unit,
     onOpenUpdateModal: () -> Unit,
     onOpenAppShareDialog: () -> Unit,
-    onQuickCopyIosShareLink: () -> Unit
+    onQuickCopyIosShareLink: () -> Unit,
+    onOpenBatterySettings: () -> Unit
 ) {
     val palette = LocalAppPalette.current
     val pinnedItems = (pinnedItemsState as? DataUiState.Success)?.data.orEmpty()
@@ -316,6 +319,50 @@ fun SettingsScreen(
                                 onClick = onQuickCopyIosShareLink
                             )
                         }
+                    }
+                }
+            }
+
+            // 4.7 Background Auto-Sync Schedule & OEM Battery Optimization Card
+            item(key = "background_auto_sync") {
+                val nextWindowLabel = DailyGeminiSyncJobService.formatNextSyncWindowLabelIst()
+                SettingsSectionCard(
+                    title = "बैकग्राउंड ऑटो-सिंक (8:05 AM व 7:05 PM IST)",
+                    icon = AppIcons.Schedule,
+                    iconTint = palette.accentPrimary
+                ) {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.testTag("settings_background_sync_card")
+                    ) {
+                        Text(
+                            text = "अगला तय समय: $nextWindowLabel",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = palette.textPrimary,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = if (lastBgSyncStatus.isNotBlank()) {
+                                "पिछला बैकग्राउंड प्रयास: $lastBgSyncStatus"
+                            } else {
+                                "पिछला बैकग्राउंड प्रयास: तय समय होते ही ऐप बंद रहने पर भी प्रश्न अपने-आप तैयार होंगे।"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = palette.textSecondary
+                        )
+                        Text(
+                            text = "नोट: OnePlus, Xiaomi या Realme फ़ोन में बैकग्राउंड सिंक बिना रुके चलाने के लिए बैटरी सेटिंग में 'Allow background activity / Unrestricted' चालू रखें।",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = palette.textMuted
+                        )
+                        GlassChipButton(
+                            label = "बैटरी सेटिंग खोलें",
+                            icon = AppIcons.Sync,
+                            highlighted = true,
+                            accentOverride = palette.accentNational,
+                            testTag = "open_battery_settings_button",
+                            onClick = onOpenBatterySettings
+                        )
                     }
                 }
             }

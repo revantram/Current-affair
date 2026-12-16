@@ -180,6 +180,9 @@ class CurrentAffairsViewModel(
     private val _lastSyncSummary = MutableStateFlow<SyncCheckSummary?>(null)
     val lastSyncSummary: StateFlow<SyncCheckSummary?> = _lastSyncSummary.asStateFlow()
 
+    private val _lastBgSyncStatus = MutableStateFlow("")
+    val lastBgSyncStatus: StateFlow<String> = _lastBgSyncStatus.asStateFlow()
+
     private val _isSyncing = MutableStateFlow(false)
     val isSyncing: StateFlow<Boolean> = _isSyncing.asStateFlow()
 
@@ -297,6 +300,11 @@ class CurrentAffairsViewModel(
         viewModelScope.launch {
             localPrefs.customIosShareUrl.collect { savedCustomIos ->
                 _customIosShareUrl.value = savedCustomIos
+            }
+        }
+        viewModelScope.launch {
+            localPrefs.lastBgSyncStatus.collect { status ->
+                _lastBgSyncStatus.value = status
             }
         }
         viewModelScope.launch {

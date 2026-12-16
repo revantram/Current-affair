@@ -513,6 +513,11 @@ class SyncEngineUnitTest {
         val delayFrom8Pm = DailyGeminiSyncJobService.computeMillisUntilNextSyncWindowIst(istTime(14, 20, 0))
         assertTrue("Expected ~12h5m until tomorrow 8:05 AM IST, got $delayFrom8Pm", delayFrom8Pm in 43_400_000L..43_600_000L)
 
+        assertTrue(DailyGeminiSyncJobService.formatNextSyncWindowLabelIst(istTime(14, 7, 0)).contains("8:05 AM IST"))
+        assertTrue(DailyGeminiSyncJobService.formatNextSyncWindowLabelIst(istTime(14, 9, 0)).contains("7:05 PM IST"))
+        assertTrue(DailyGeminiSyncJobService.formatNextSyncWindowLabelIst(istTime(13, 9, 0)).contains("कल सुबह 8:05 AM IST"))
+        assertTrue(DailyGeminiSyncJobService.formatNextSyncWindowLabelIst(istTime(14, 20, 0)).contains("कल सुबह 8:05 AM IST"))
+
         assertEquals("13 December 2026", SyncAndVersionEngine.formatDateForYouTubeSearch("2026-12-13"))
     }
 
