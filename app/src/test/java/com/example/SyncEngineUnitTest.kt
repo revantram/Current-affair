@@ -806,24 +806,50 @@ class SyncEngineUnitTest {
         assertEquals(2, mergedRecords[0].items.size)
         assertEquals("https://www.youtube.com/watch?v=vidNew", mergedRecords[0].videoUrl)
 
+        val localPinKeep = com.example.data.PinnedItem(
+            id = "pin_1",
+            itemId = "q_new",
+            date = "2026-12-15",
+            category = CurrentAffairCategory.NATIONAL_INTERNATIONAL.wireValue,
+            title = "2. नया अंतर्राष्ट्रीय समझौता",
+            question = "भारत ने किस देश के साथ ऊर्जा समझौते पर हस्ताक्षर किए?",
+            answer = "जापान",
+            detail = "• प्रमुख तथ्य: स्वच्छ ऊर्जा क्षेत्र में सहयोग बढ़ेगा।",
+            videoUrl = "https://www.youtube.com/watch?v=vidNew",
+            createdAtMillis = now
+        )
+        val remoteUnpinned = localPinKeep.copy(
+            id = "pin_unpinned",
+            itemId = "q_old",
+            title = "1. पुराना राष्ट्रीय करंट अफेयर",
+            answer = "नई दिल्ली",
+            createdAtMillis = now - 50_000L
+        )
+        val repinnedNewer = remoteUnpinned.copy(
+            id = "pin_repin",
+            itemId = "q_repin",
+            createdAtMillis = now + 20_000L
+        )
+        val pinTombstones = mapOf(
+            "pin_unpinned" to (now - 10_000L),
+            "pin_repin" to (now - 10_000L)
+        )
+        val mergedPins = SyncAndVersionEngine.mergePins(
+            localPins = listOf(localPinKeep, repinnedNewer),
+            remotePins = listOf(remoteUnpinned),
+            deletedPins = pinTombstones
+        )
+        assertEquals(2, mergedPins.size)
+        assertFalse(mergedPins.any { it.id == "pin_unpinned" })
+        assertTrue(mergedPins.any { it.id == "pin_1" })
+        assertTrue(mergedPins.any { it.id == "pin_repin" })
+
         val snapshot = SyncAndVersionEngine.CloudSyncSnapshot(
             updatedAt = now,
             records = mergedRecords,
-            pins = listOf(
-                com.example.data.PinnedItem(
-                    id = "pin_1",
-                    itemId = "q_new",
-                    date = "2026-12-15",
-                    category = CurrentAffairCategory.NATIONAL_INTERNATIONAL.wireValue,
-                    title = "2. नया अंतर्राष्ट्रीय समझौता",
-                    question = "भारत ने किस देश के साथ ऊर्जा समझौते पर हस्ताक्षर किए?",
-                    answer = "जापान",
-                    detail = "• प्रमुख तथ्य: स्वच्छ ऊर्जा क्षेत्र में सहयोग बढ़ेगा।",
-                    videoUrl = "https://www.youtube.com/watch?v=vidNew",
-                    createdAtMillis = now
-                )
-            ),
+            pins = mergedPins,
             deletedRecords = mergedTombstones,
+            deletedPins = pinTombstones,
             theme = "emerald",
             font = "noto"
         )
@@ -833,10 +859,11 @@ class SyncEngineUnitTest {
         assertEquals(now, parsed!!.updatedAt)
         assertEquals(1, parsed.records.size)
         assertEquals(2, parsed.records[0].items.size)
-        assertEquals(1, parsed.pins.size)
-        assertEquals("जापान", parsed.pins[0].answer)
+        assertEquals(2, parsed.pins.size)
+        assertTrue(parsed.pins.any { it.answer == "जापान" })
         assertEquals("emerald", parsed.theme)
         assertEquals("noto", parsed.font)
         assertEquals(mergedTombstones, parsed.deletedRecords)
+        assertEquals(pinTombstones, parsed.deletedPins)
     }
 }

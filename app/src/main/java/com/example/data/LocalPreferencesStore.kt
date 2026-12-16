@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
@@ -23,6 +24,8 @@ class LocalPreferencesStore(private val context: Context) {
     private val keyLastBgSyncStatus = stringPreferencesKey("last_bg_sync_status")
     private val keyCloudSyncToken = stringPreferencesKey("cloud_sync_github_token")
     private val keyCloudDeletedTombstones = stringPreferencesKey("cloud_deleted_tombstones_json")
+    private val keyCloudDeletedPins = stringPreferencesKey("cloud_deleted_pins_json")
+    private val keyCloudSettingsUpdatedAt = longPreferencesKey("cloud_settings_updated_at")
     private val keyCloudLastSyncStatus = stringPreferencesKey("cloud_last_sync_status")
 
     val backgroundTheme: Flow<AppBackgroundTheme> = context.appSettingsDataStore.data.map { prefs ->
@@ -65,6 +68,14 @@ class LocalPreferencesStore(private val context: Context) {
 
     val cloudDeletedTombstonesJson: Flow<String> = context.appSettingsDataStore.data.map { prefs ->
         prefs[keyCloudDeletedTombstones]?.trim().orEmpty()
+    }
+
+    val cloudDeletedPinsJson: Flow<String> = context.appSettingsDataStore.data.map { prefs ->
+        prefs[keyCloudDeletedPins]?.trim().orEmpty()
+    }
+
+    val cloudSettingsUpdatedAt: Flow<Long> = context.appSettingsDataStore.data.map { prefs ->
+        prefs[keyCloudSettingsUpdatedAt] ?: 0L
     }
 
     val cloudLastSyncStatus: Flow<String> = context.appSettingsDataStore.data.map { prefs ->
@@ -115,6 +126,18 @@ class LocalPreferencesStore(private val context: Context) {
     suspend fun saveCloudDeletedTombstonesJson(json: String) {
         context.appSettingsDataStore.edit {
             it[keyCloudDeletedTombstones] = json.trim()
+        }
+    }
+
+    suspend fun saveCloudDeletedPinsJson(json: String) {
+        context.appSettingsDataStore.edit {
+            it[keyCloudDeletedPins] = json.trim()
+        }
+    }
+
+    suspend fun saveCloudSettingsUpdatedAt(timestamp: Long) {
+        context.appSettingsDataStore.edit {
+            it[keyCloudSettingsUpdatedAt] = timestamp
         }
     }
 

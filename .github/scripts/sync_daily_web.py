@@ -928,7 +928,7 @@ def call_gemini_parts(
             targets.append((url, headers, p_copy, f"Firebase:{model}"))
 
     if gemini_key:
-        for model in ["gemini-2.5-flash", "gemini-3-flash-preview", "gemini-3.5-flash-lite"]:
+        for model in ["gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash"]:
             url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={urllib.parse.quote(gemini_key)}"
             p_copy = json.loads(json.dumps(base_payload))
             targets.append((url, {}, p_copy, f"GeminiAPI:{model}"))
@@ -1144,10 +1144,16 @@ def generate_via_gemini_ai(
             + tail_rule
         )
         parts = [
-            {"fileData": {"mimeType": "video/mp4", "fileUri": video_url}},
+            {"fileData": {"fileUri": video_url}},
             {"text": direct_video_prompt},
         ]
         raw = call_gemini_parts(parts, fb_cfg, gemini_key, use_json_schema=True, timeout=110)
+        if not raw:
+            parts_with_mime = [
+                {"fileData": {"mimeType": "video/mp4", "fileUri": video_url}},
+                {"text": direct_video_prompt},
+            ]
+            raw = call_gemini_parts(parts_with_mime, fb_cfg, gemini_key, use_json_schema=True, timeout=110)
         items = parse_structured_qa_response(raw, target_date, category)
 
     # Path C: Grounded Google Search ONLY scoped to this Utkarsh class (if Path A & B failed)

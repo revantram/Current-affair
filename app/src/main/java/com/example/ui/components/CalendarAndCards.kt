@@ -492,7 +492,7 @@ fun MonthlyDualDotCalendar(
                     IconButton(
                         onClick = onPrevMonth,
                         modifier = Modifier
-                            .size(40.dp)
+                            .size(48.dp)
                             .testTag("calendar_prev_month")
                     ) {
                         Icon(
@@ -518,7 +518,7 @@ fun MonthlyDualDotCalendar(
                     IconButton(
                         onClick = onNextMonth,
                         modifier = Modifier
-                            .size(40.dp)
+                            .size(48.dp)
                             .testTag("calendar_next_month")
                     ) {
                         Icon(

@@ -810,13 +810,22 @@ fun HomeScreen(
                                     onResyncDate = onSyncGeminiChat,
                                     isSyncing = isSyncing
                                 )
-                                Row(
+                                FlowRow(
                                     modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
                                     GlassChipButton(
                                         label = "इस तारीख के नोट्स हटाएं",
                                         onClick = { recordToDelete = currentRecord }
+                                    )
+                                    GlassChipButton(
+                                        label = "YouTube लिंक / नोट्स",
+                                        icon = AppIcons.ContentCopy,
+                                        highlighted = false,
+                                        accentOverride = palette.accentPrimary,
+                                        testTag = "loaded_date_open_paste_button",
+                                        onClick = onOpenPasteModal
                                     )
                                 }
                             }

@@ -24,6 +24,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -32,10 +33,12 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -46,10 +49,13 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.AppBackgroundTheme
 import com.example.data.AppFontSize
+import com.example.data.CopyHistoryEntry
+import com.example.data.CurrentAffairCategory
 import com.example.data.DailyGeminiSyncJobService
 import com.example.data.PinnedItem
 import com.example.data.VersionConfig
@@ -68,6 +74,7 @@ fun SettingsScreen(
     backgroundTheme: AppBackgroundTheme,
     fontSize: AppFontSize,
     pinnedItemsState: DataUiState<List<PinnedItem>>,
+    copyHistoryState: DataUiState<List<CopyHistoryEntry>> = DataUiState.Loading,
     versionConfig: VersionConfig,
     isUpdateAvailable: Boolean,
     isCheckingUpdate: Boolean,
@@ -75,20 +82,26 @@ fun SettingsScreen(
     cloudSyncToken: String = "",
     cloudLastSyncStatus: String = "",
     isCloudSyncing: Boolean = false,
+    isTriggeringServerSync: Boolean = false,
     onSelectBackground: (AppBackgroundTheme) -> Unit,
     onSelectFontSize: (AppFontSize) -> Unit,
     onCopyPinnedItem: (PinnedItem) -> Unit,
     onUnpinItem: (String) -> Unit,
+    onCopyHistoryEntry: (CopyHistoryEntry) -> Unit = {},
+    onDeleteCopyHistoryEntry: (String) -> Unit = {},
+    onClearCopyHistory: () -> Unit = {},
     onCheckUpdate: () -> Unit,
     onOpenUpdateModal: () -> Unit,
     onOpenAppShareDialog: () -> Unit,
     onQuickCopyIosShareLink: () -> Unit,
     onOpenBatterySettings: () -> Unit,
     onSaveCloudSyncToken: (String) -> Unit = {},
-    onTriggerCloudSyncNow: () -> Unit = {}
+    onTriggerCloudSyncNow: () -> Unit = {},
+    onTriggerServerSync: () -> Unit = {}
 ) {
     val palette = LocalAppPalette.current
     val pinnedItems = (pinnedItemsState as? DataUiState.Success)?.data.orEmpty()
+    val copyHistoryEntries = (copyHistoryState as? DataUiState.Success)?.data.orEmpty()
 
     Box(
         modifier = Modifier.fillMaxSize(),
@@ -307,7 +320,7 @@ fun SettingsScreen(
                                         Column(horizontalAlignment = Alignment.End) {
                                             IconButton(
                                                 onClick = { onCopyPinnedItem(pin) },
-                                                modifier = Modifier.size(36.dp)
+                                                modifier = Modifier.size(48.dp)
                                             ) {
                                                 Icon(
                                                     imageVector = AppIcons.ContentCopy,
@@ -318,7 +331,7 @@ fun SettingsScreen(
                                             }
                                             IconButton(
                                                 onClick = { onUnpinItem(pin.id) },
-                                                modifier = Modifier.size(36.dp)
+                                                modifier = Modifier.size(48.dp)
                                             ) {
                                                 Icon(
                                                     imageVector = Icons.Rounded.Delete,
@@ -336,9 +349,120 @@ fun SettingsScreen(
                 }
             }
 
+            // 4.5 Copy History (5-day auto retention)
+            item(key = "copy_history") {
+                SettingsSectionCard(
+                    title = "कॉपी हिस्ट्री (5-दिन तक सुरक्षित)",
+                    icon = AppIcons.Schedule,
+                    iconTint = palette.accentPrimary
+                ) {
+                    if (copyHistoryEntries.isEmpty()) {
+                        Text(
+                            text = "अभी कोई कॉपी हिस्ट्री नहीं है।",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = palette.textMuted
+                        )
+                    } else {
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.testTag("settings_copy_history_list")
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "हाल ही में कॉपी किए गए (${copyHistoryEntries.size})",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = palette.textMuted
+                                )
+                                TextButton(
+                                    onClick = onClearCopyHistory,
+                                    modifier = Modifier.testTag("clear_copy_history_button")
+                                ) {
+                                    Text(
+                                        text = "सभी साफ़ करें",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = palette.accentRajasthan,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                            }
+                            copyHistoryEntries.take(12).forEach { entry ->
+                                val catLabel = if (entry.category == CurrentAffairCategory.RAJASTHAN.wireValue) {
+                                    "राजस्थान"
+                                } else {
+                                    "राष्ट्रीय"
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = palette.surfaceElevated,
+                                    border = BorderStroke(1.dp, palette.borderSubtle)
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(start = 12.dp, top = 8.dp, bottom = 8.dp, end = 4.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .padding(end = 6.dp),
+                                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                                        ) {
+                                            Text(
+                                                text = "${entry.date} • $catLabel",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = palette.accentPrimary,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                            Text(
+                                                text = entry.preview,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = palette.textPrimary,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            IconButton(
+                                                onClick = { onCopyHistoryEntry(entry) },
+                                                modifier = Modifier.size(48.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = AppIcons.ContentCopy,
+                                                    contentDescription = "दोबारा कॉपी करें",
+                                                    tint = palette.accentPrimary,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                            }
+                                            IconButton(
+                                                onClick = { onDeleteCopyHistoryEntry(entry.id) },
+                                                modifier = Modifier.size(48.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Close,
+                                                    contentDescription = "हिस्ट्री हटाएं",
+                                                    tint = palette.textMuted,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             // 4.6 Cross-Device Bidirectional Cloud Sync (Android <-> iOS/Web)
             item(key = "cross_device_sync") {
                 var tokenDraft by rememberSaveable { mutableStateOf(cloudSyncToken) }
+                var showToken by remember { mutableStateOf(false) }
                 LaunchedEffect(cloudSyncToken) {
                     if (cloudSyncToken != tokenDraft) {
                         tokenDraft = cloudSyncToken
@@ -366,12 +490,29 @@ fun SettingsScreen(
                                 fontWeight = FontWeight.SemiBold
                             )
                         }
+                        if (cloudSyncToken.isNotBlank()) {
+                            Text(
+                                text = "✓ GitHub Sync Token सेव है",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = palette.answerGreen,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
                         OutlinedTextField(
                             value = tokenDraft,
                             onValueChange = { tokenDraft = it },
                             placeholder = { Text("GitHub Fine-grained PAT (Contents: Read & Write)") },
                             singleLine = true,
-                            visualTransformation = PasswordVisualTransformation(),
+                            visualTransformation = if (showToken) VisualTransformation.None else PasswordVisualTransformation(),
+                            trailingIcon = {
+                                TextButton(onClick = { showToken = !showToken }) {
+                                    Text(
+                                        text = if (showToken) "छुपाएं" else "दिखाएं",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = palette.accentPrimary
+                                    )
+                                }
+                            },
                             shape = RoundedCornerShape(12.dp),
                             colors = OutlinedTextFieldDefaults.colors(
                                 focusedTextColor = palette.textPrimary,
@@ -407,6 +548,14 @@ fun SettingsScreen(
                                 accentOverride = palette.accentNational,
                                 testTag = "trigger_cloud_sync_now_button",
                                 onClick = onTriggerCloudSyncNow
+                            )
+                            GlassChipButton(
+                                label = if (isTriggeringServerSync) "सर्वर सिंक चालू..." else "सर्वर YouTube सिंक चलाएं",
+                                icon = AppIcons.AutoAwesome,
+                                highlighted = false,
+                                accentOverride = palette.accentRajasthan,
+                                testTag = "trigger_server_sync_button",
+                                onClick = onTriggerServerSync
                             )
                         }
                     }

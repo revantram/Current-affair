@@ -209,6 +209,9 @@ class CurrentAffairsViewModel(
     private val _isCloudSyncing = MutableStateFlow(false)
     val isCloudSyncing: StateFlow<Boolean> = _isCloudSyncing.asStateFlow()
 
+    private val _isTriggeringServerSync = MutableStateFlow(false)
+    val isTriggeringServerSync: StateFlow<Boolean> = _isTriggeringServerSync.asStateFlow()
+
     val dailyRecordsState: StateFlow<DataUiState<List<DailyRecord>>> =
         repository.observeDailyRecords()
             .map<List<DailyRecord>, DataUiState<List<DailyRecord>>> { records ->
@@ -289,6 +292,9 @@ class CurrentAffairsViewModel(
     private var lastFailedIsRevision: Boolean = false
     private var cloudPushJob: Job? = null
     private var localTombstones: MutableMap<String, Long> = mutableMapOf()
+    private var localPinTombstones: MutableMap<String, Long> = mutableMapOf()
+    private var lastCloudSettingsAppliedAt: Long = 0L
+    private var lastAutoCloudSyncMillis: Long = 0L
 
     init {
         DailyGeminiSyncJobService.scheduleNextSync(appContext)
@@ -342,6 +348,10 @@ class CurrentAffairsViewModel(
             localTombstones = SyncAndVersionEngine
                 .parseTombstonesJson(localPrefs.cloudDeletedTombstonesJson.first())
                 .toMutableMap()
+            localPinTombstones = SyncAndVersionEngine
+                .parseTombstonesJson(localPrefs.cloudDeletedPinsJson.first())
+                .toMutableMap()
+            lastCloudSettingsAppliedAt = localPrefs.cloudSettingsUpdatedAt.first()
 
             checkForAppUpdates(manual = false)
             runAutomaticScheduleSync()
@@ -1707,16 +1717,22 @@ class CurrentAffairsViewModel(
 
     fun setBackgroundTheme(theme: AppBackgroundTheme) {
         _backgroundTheme.value = theme
+        val now = System.currentTimeMillis()
+        lastCloudSettingsAppliedAt = now
         viewModelScope.launch {
             localPrefs.saveBackgroundTheme(theme)
+            localPrefs.saveCloudSettingsUpdatedAt(now)
             scheduleCloudPush()
         }
     }
 
     fun setFontSize(fontSize: AppFontSize) {
         _fontSize.value = fontSize
+        val now = System.currentTimeMillis()
+        lastCloudSettingsAppliedAt = now
         viewModelScope.launch {
             localPrefs.saveFontSize(fontSize)
+            localPrefs.saveCloudSettingsUpdatedAt(now)
             scheduleCloudPush()
         }
     }
@@ -1734,17 +1750,35 @@ class CurrentAffairsViewModel(
 
     fun togglePin(item: QaItem, date: String, category: CurrentAffairCategory, videoUrl: String) {
         val currentPins = (pinnedItemsState.value as? DataUiState.Success)?.data.orEmpty()
-        val existing = currentPins.firstOrNull { it.itemId == item.id || it.id == item.id }
+        val safeId = item.id.replace(Regex("[^a-zA-Z0-9_\\-]"), "_").take(120)
+        val existing = currentPins.firstOrNull {
+            it.itemId == item.id || it.id == item.id || it.itemId == safeId || it.id == safeId
+        }
         viewModelScope.launch {
+            val now = System.currentTimeMillis()
             if (existing != null) {
                 val res = repository.unpinItem(existing.id)
                 if (res.isSuccess) {
+                    val key = existing.id.ifBlank { existing.itemId }
+                    if (key.isNotBlank()) localPinTombstones[key] = now
+                    if (existing.itemId.isNotBlank()) localPinTombstones[existing.itemId] = now
+                    localPrefs.saveCloudDeletedPinsJson(
+                        SyncAndVersionEngine.serializeTombstonesJson(localPinTombstones)
+                    )
                     showToast("महत्वपूर्ण संग्रह से हटाया गया")
                     scheduleCloudPush()
                 }
             } else {
                 val res = repository.pinItem(item, date, category, videoUrl)
                 if (res.isSuccess) {
+                    var removedTomb = false
+                    if (localPinTombstones.remove(item.id) != null) removedTomb = true
+                    if (localPinTombstones.remove(safeId) != null) removedTomb = true
+                    if (removedTomb) {
+                        localPrefs.saveCloudDeletedPinsJson(
+                            SyncAndVersionEngine.serializeTombstonesJson(localPinTombstones)
+                        )
+                    }
                     showToast("पिन किया गया (5-दिन डिलीट से सुरक्षित)")
                     scheduleCloudPush()
                 }
@@ -1771,8 +1805,18 @@ class CurrentAffairsViewModel(
 
     fun unpinById(pinDocId: String) {
         viewModelScope.launch {
+            val now = System.currentTimeMillis()
+            val existing = (pinnedItemsState.value as? DataUiState.Success)?.data
+                ?.firstOrNull { it.id == pinDocId }
             val res = repository.unpinItem(pinDocId)
             if (res.isSuccess) {
+                if (pinDocId.isNotBlank()) localPinTombstones[pinDocId] = now
+                if (!existing?.itemId.isNullOrBlank()) {
+                    localPinTombstones[existing!!.itemId] = now
+                }
+                localPrefs.saveCloudDeletedPinsJson(
+                    SyncAndVersionEngine.serializeTombstonesJson(localPinTombstones)
+                )
                 showToast("महत्वपूर्ण संग्रह से हटाया गया")
                 scheduleCloudPush()
             }
@@ -1827,6 +1871,7 @@ class CurrentAffairsViewModel(
             records = localRecs,
             pins = localPins,
             deletedRecords = localTombstones.toMap(),
+            deletedPins = localPinTombstones.toMap(),
             theme = _backgroundTheme.value.wireValue,
             font = _fontSize.value.wireValue
         )
@@ -1835,8 +1880,12 @@ class CurrentAffairsViewModel(
             val merged = res.getOrNull()
             if (merged != null) {
                 localTombstones = merged.deletedRecords.toMutableMap()
+                localPinTombstones = merged.deletedPins.toMutableMap()
                 localPrefs.saveCloudDeletedTombstonesJson(
                     SyncAndVersionEngine.serializeTombstonesJson(localTombstones)
+                )
+                localPrefs.saveCloudDeletedPinsJson(
+                    SyncAndVersionEngine.serializeTombstonesJson(localPinTombstones)
                 )
             }
             val label = "अंतिम क्लाउड सिंक: ${SyncAndVersionEngine.currentIstTimeLabel()} ✓"
@@ -1852,6 +1901,9 @@ class CurrentAffairsViewModel(
 
     fun syncCloudNow(manual: Boolean = true) {
         if (_isCloudSyncing.value) return
+        val now = System.currentTimeMillis()
+        if (!manual && now - lastAutoCloudSyncMillis < 20_000L) return
+        lastAutoCloudSyncMillis = now
         viewModelScope.launch {
             _isCloudSyncing.value = true
             try {
@@ -1873,6 +1925,15 @@ class CurrentAffairsViewModel(
                 localTombstones = mergedTombstones
                 localPrefs.saveCloudDeletedTombstonesJson(
                     SyncAndVersionEngine.serializeTombstonesJson(mergedTombstones)
+                )
+
+                val mergedPinTombstones = SyncAndVersionEngine.mergeTombstones(
+                    local = localPinTombstones,
+                    remote = cloudSnap?.deletedPins.orEmpty()
+                ).toMutableMap()
+                localPinTombstones = mergedPinTombstones
+                localPrefs.saveCloudDeletedPinsJson(
+                    SyncAndVersionEngine.serializeTombstonesJson(mergedPinTombstones)
                 )
 
                 val localRecs = repository.observeDailyRecords().first()
@@ -1902,15 +1963,53 @@ class CurrentAffairsViewModel(
                     }
                 }
 
-                // Merge pins
+                // Apply pin tombstones to local pins, then add non-deleted remote pins
+                val localPins = repository.observePinnedItems().first()
+                for (lp in localPins) {
+                    val key = lp.id.ifBlank { lp.itemId }
+                    val delAt = maxOf(
+                        mergedPinTombstones[key] ?: 0L,
+                        if (lp.itemId.isNotBlank()) mergedPinTombstones[lp.itemId] ?: 0L else 0L
+                    )
+                    if (delAt > 0L && delAt >= lp.createdAtMillis) {
+                        if (repository.unpinItem(lp.id).isSuccess) {
+                            changedCount++
+                        }
+                    }
+                }
                 if (cloudSnap != null && cloudSnap.pins.isNotEmpty()) {
-                    val existingPins = repository.observePinnedItems().first().map { it.id }.toSet()
-                    for (pin in cloudSnap.pins) {
-                        if (pin.id !in existingPins) {
+                    val existingPinIds = repository.observePinnedItems().first().map { it.id }.toSet()
+                    val filteredRemotePins = SyncAndVersionEngine.mergePins(
+                        localPins = emptyList(),
+                        remotePins = cloudSnap.pins,
+                        deletedPins = mergedPinTombstones
+                    )
+                    for (pin in filteredRemotePins) {
+                        if (pin.id !in existingPinIds) {
                             repository.upsertSyncedPinnedItem(pin)
                             changedCount++
                         }
                     }
+                }
+
+                // Apply newer remote theme & font from iOS/Web cleanly without push loop
+                if (cloudSnap != null && cloudSnap.updatedAt > lastCloudSettingsAppliedAt) {
+                    if (cloudSnap.theme.isNotBlank()) {
+                        val remoteTheme = AppBackgroundTheme.fromWire(cloudSnap.theme)
+                        if (remoteTheme != _backgroundTheme.value) {
+                            _backgroundTheme.value = remoteTheme
+                            localPrefs.saveBackgroundTheme(remoteTheme)
+                        }
+                    }
+                    if (cloudSnap.font.isNotBlank()) {
+                        val remoteFont = AppFontSize.fromWire(cloudSnap.font)
+                        if (remoteFont != _fontSize.value) {
+                            _fontSize.value = remoteFont
+                            localPrefs.saveFontSize(remoteFont)
+                        }
+                    }
+                    lastCloudSettingsAppliedAt = cloudSnap.updatedAt
+                    localPrefs.saveCloudSettingsUpdatedAt(cloudSnap.updatedAt)
                 }
 
                 // If write token is configured, push combined snapshot back so iOS receives Android edits too
@@ -1938,6 +2037,45 @@ class CurrentAffairsViewModel(
             } finally {
                 _isCloudSyncing.value = false
             }
+        }
+    }
+
+    fun triggerServerWebSync() {
+        val token = _cloudSyncToken.value.trim()
+        if (token.isBlank()) {
+            showToast("कृपया पहले ऊपर GitHub Sync Token सेव करें")
+            return
+        }
+        if (_isTriggeringServerSync.value) return
+        viewModelScope.launch {
+            _isTriggeringServerSync.value = true
+            try {
+                val repo = _githubRepo.value.ifBlank { versionConfig.githubRepo }.ifBlank { DEFAULT_GITHUB_REPO }
+                val res = SyncAndVersionEngine.triggerServerWebSyncWorkflow(repo, token)
+                if (res.isSuccess) {
+                    showToast("सर्वर YouTube सिंक चालू हो गया — ~1 मिनट बाद ताज़ा डेटा आ जाएगा ✓")
+                } else {
+                    showToast(res.exceptionOrNull()?.message ?: "सर्वर सिंक चालू करने में त्रुटि")
+                }
+            } finally {
+                _isTriggeringServerSync.value = false
+            }
+        }
+    }
+
+    fun deleteCopyHistoryEntry(historyId: String) {
+        viewModelScope.launch {
+            if (repository.deleteCopyHistory(historyId).isSuccess) {
+                showToast("हिस्ट्री एंट्री हटाई गई")
+            }
+        }
+    }
+
+    fun clearAllCopyHistory() {
+        viewModelScope.launch {
+            val entries = repository.observeCopyHistory().first()
+            entries.forEach { repository.deleteCopyHistory(it.id) }
+            showToast("कॉपी हिस्ट्री साफ़ हो गई")
         }
     }
 

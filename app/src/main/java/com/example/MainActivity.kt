@@ -152,9 +152,11 @@ private fun CurrentAffairShell(
     val cloudSyncToken by viewModel.cloudSyncToken.collectAsStateWithLifecycle()
     val cloudLastSyncStatus by viewModel.cloudLastSyncStatus.collectAsStateWithLifecycle()
     val isCloudSyncing by viewModel.isCloudSyncing.collectAsStateWithLifecycle()
+    val isTriggeringServerSync by viewModel.isTriggeringServerSync.collectAsStateWithLifecycle()
 
     val recordsState by viewModel.dailyRecordsState.collectAsStateWithLifecycle()
     val pinnedItemsState by viewModel.pinnedItemsState.collectAsStateWithLifecycle()
+    val copyHistoryState by viewModel.copyHistoryState.collectAsStateWithLifecycle()
 
     var pendingInstallUri by remember { mutableStateOf<Uri?>(null) }
 
@@ -181,6 +183,7 @@ private fun CurrentAffairShell(
         }
         viewModel.checkForAppUpdates(manual = false)
         viewModel.runAutomaticScheduleSync()
+        viewModel.syncCloudNow(manual = false)
     }
 
     // Handle back navigation cleanly from Settings to Home
@@ -338,6 +341,7 @@ private fun CurrentAffairShell(
                         backgroundTheme = backgroundTheme,
                         fontSize = fontSize,
                         pinnedItemsState = pinnedItemsState,
+                        copyHistoryState = copyHistoryState,
                         versionConfig = availableUpdateConfig,
                         isUpdateAvailable = isUpdateAvailable,
                         isCheckingUpdate = isCheckingUpdate,
@@ -345,6 +349,7 @@ private fun CurrentAffairShell(
                         cloudSyncToken = cloudSyncToken,
                         cloudLastSyncStatus = cloudLastSyncStatus,
                         isCloudSyncing = isCloudSyncing,
+                        isTriggeringServerSync = isTriggeringServerSync,
                         onSelectBackground = viewModel::setBackgroundTheme,
                         onSelectFontSize = viewModel::setFontSize,
                         onCopyPinnedItem = { pin ->
@@ -364,6 +369,12 @@ private fun CurrentAffairShell(
                             )
                         },
                         onUnpinItem = viewModel::unpinById,
+                        onCopyHistoryEntry = { entry ->
+                            copyToClipboard(context, entry.fullText)
+                            viewModel.showToast("हिस्ट्री से दोबारा कॉपी हो गया ✓")
+                        },
+                        onDeleteCopyHistoryEntry = viewModel::deleteCopyHistoryEntry,
+                        onClearCopyHistory = viewModel::clearAllCopyHistory,
                         onCheckUpdate = { viewModel.checkForAppUpdates(manual = true) },
                         onOpenUpdateModal = viewModel::openUpdateModal,
                         onOpenAppShareDialog = { viewModel.openAppShareDialog(SharePlatformTarget.IOS) },
@@ -384,7 +395,8 @@ private fun CurrentAffairShell(
                             }
                         },
                         onSaveCloudSyncToken = viewModel::saveCloudSyncToken,
-                        onTriggerCloudSyncNow = { viewModel.syncCloudNow(manual = true) }
+                        onTriggerCloudSyncNow = { viewModel.syncCloudNow(manual = true) },
+                        onTriggerServerSync = viewModel::triggerServerWebSync
                     )
                 }
             }

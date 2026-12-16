@@ -1969,6 +1969,7 @@ object SyncAndVersionEngine {
         val records: List<CloudSyncRecordDto>? = null,
         val pins: List<CloudSyncPinDto>? = null,
         val deletedRecords: Map<String, Long>? = null,
+        val deletedPins: Map<String, Long>? = null,
         val theme: String? = null,
         val font: String? = null
     )
@@ -1978,6 +1979,7 @@ object SyncAndVersionEngine {
         val records: List<DailyRecord> = emptyList(),
         val pins: List<PinnedItem> = emptyList(),
         val deletedRecords: Map<String, Long> = emptyMap(),
+        val deletedPins: Map<String, Long> = emptyMap(),
         val theme: String = "",
         val font: String = ""
     )
@@ -2050,6 +2052,30 @@ object SyncAndVersionEngine {
         return byId.values.sortedWith(compareByDescending<DailyRecord> { it.date }.thenByDescending { it.category })
     }
 
+    fun mergePins(
+        localPins: List<PinnedItem>,
+        remotePins: List<PinnedItem>,
+        deletedPins: Map<String, Long>
+    ): List<PinnedItem> {
+        val byKey = linkedMapOf<String, PinnedItem>()
+        fun acceptPin(pin: PinnedItem) {
+            val key = pin.id.ifBlank { pin.itemId }.trim()
+            if (key.isBlank()) return
+            val delTs = maxOf(
+                deletedPins[key] ?: 0L,
+                if (pin.itemId.isNotBlank()) deletedPins[pin.itemId] ?: 0L else 0L
+            )
+            if (delTs > 0L && delTs >= pin.createdAtMillis) return
+            val existing = byKey[key]
+            if (existing == null || pin.createdAtMillis > existing.createdAtMillis) {
+                byKey[key] = pin
+            }
+        }
+        localPins.forEach(::acceptPin)
+        remotePins.forEach(::acceptPin)
+        return byKey.values.sortedByDescending { it.createdAtMillis }
+    }
+
     fun parseCloudSyncSnapshotJson(rawJson: String): CloudSyncSnapshot? {
         if (rawJson.isBlank()) return null
         return runCatching {
@@ -2109,11 +2135,14 @@ object SyncAndVersionEngine {
             }
             val deletedMap = dto.deletedRecords.orEmpty()
                 .filter { (k, v) -> k.isNotBlank() && v > 0L }
+            val deletedPinsMap = dto.deletedPins.orEmpty()
+                .filter { (k, v) -> k.isNotBlank() && v > 0L }
             CloudSyncSnapshot(
                 updatedAt = dto.updatedAt ?: 0L,
                 records = records,
                 pins = pins,
                 deletedRecords = deletedMap,
+                deletedPins = deletedPinsMap,
                 theme = dto.theme.orEmpty().trim(),
                 font = dto.font.orEmpty().trim()
             )
@@ -2160,6 +2189,7 @@ object SyncAndVersionEngine {
                 )
             },
             deletedRecords = snapshot.deletedRecords,
+            deletedPins = snapshot.deletedPins,
             theme = snapshot.theme,
             font = snapshot.font
         )
@@ -2279,19 +2309,28 @@ object SyncAndVersionEngine {
                 remote = remoteSnap?.deletedRecords.orEmpty(),
                 nowMillis = now
             )
+            val mergedPinTombstones = mergeTombstones(
+                local = localSnapshot.deletedPins,
+                remote = remoteSnap?.deletedPins.orEmpty(),
+                nowMillis = now
+            )
             val mergedRecords = mergeCloudRecords(
                 localRecords = localSnapshot.records,
                 remoteRecords = remoteSnap?.records.orEmpty(),
                 tombstones = mergedTombstones
             )
-            val mergedPins = (localSnapshot.pins + remoteSnap?.pins.orEmpty())
-                .distinctBy { it.id.ifBlank { it.itemId } }
+            val mergedPins = mergePins(
+                localPins = localSnapshot.pins,
+                remotePins = remoteSnap?.pins.orEmpty(),
+                deletedPins = mergedPinTombstones
+            )
 
             val mergedSnapshot = CloudSyncSnapshot(
                 updatedAt = now,
                 records = mergedRecords,
                 pins = mergedPins,
                 deletedRecords = mergedTombstones,
+                deletedPins = mergedPinTombstones,
                 theme = localSnapshot.theme.ifBlank { remoteSnap?.theme.orEmpty() },
                 font = localSnapshot.font.ifBlank { remoteSnap?.font.orEmpty() }
             )
@@ -2330,5 +2369,39 @@ object SyncAndVersionEngine {
             }
         }
         Result.failure(IllegalStateException("GitHub Cloud Sync retry exhausted"))
+    }
+
+    suspend fun triggerServerWebSyncWorkflow(
+        githubRepo: String,
+        githubToken: String
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        val cleanRepo = cleanRepoSlug(githubRepo)
+        val token = githubToken.trim()
+        if (token.isBlank()) {
+            return@withContext Result.failure(IllegalStateException("कृपया पहले ऊपर GitHub Sync Token सेव करें"))
+        }
+        val apiUrl = "https://api.github.com/repos/$cleanRepo/actions/workflows/daily-web-sync.yml/dispatches"
+        val body = JSONObject().put("ref", "main").toString()
+            .toRequestBody("application/json; charset=utf-8".toMediaType())
+        val req = Request.Builder()
+            .url(apiUrl)
+            .header("Authorization", "Bearer $token")
+            .header("Accept", "application/vnd.github+json")
+            .header("User-Agent", "CurrentAffairAndroidApp")
+            .post(body)
+            .build()
+        try {
+            httpClient.newCall(req).execute().use { resp ->
+                if (resp.isSuccessful || resp.code == 204) {
+                    Result.success(Unit)
+                } else {
+                    Result.failure(
+                        IllegalStateException("टोकन में Actions (Read & Write) अनुमति जांचें (HTTP ${resp.code})")
+                    )
+                }
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
     }
 }
