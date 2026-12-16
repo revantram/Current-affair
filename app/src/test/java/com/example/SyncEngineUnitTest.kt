@@ -695,4 +695,36 @@ class SyncEngineUnitTest {
         assertTrue("Dec 14 National batch must parse cleanly", dec14 != null && dec14.items.isNotEmpty())
         assertEquals("https://www.youtube.com/watch?v=xNyPJSV34oU", dec14!!.classVideoUrl)
     }
+
+    @Test
+    fun shareableWebPayloadFragmentRoundTripsAccurately() {
+        val sampleRecord = com.example.data.DailyRecord(
+            id = "2026-12-16_rajasthan",
+            date = "2026-12-16",
+            category = CurrentAffairCategory.RAJASTHAN.wireValue,
+            videoId = "abc123xyz",
+            videoUrl = "https://www.youtube.com/watch?v=abc123xyz",
+            items = listOf(
+                com.example.data.QaItem(
+                    id = "q1",
+                    title = "1. राजस्थान सोलर पार्क विस्तार",
+                    question = "राजस्थान में नया सोलर पार्क कहाँ शुरू किया गया?",
+                    answer = "जैसलमेर",
+                    detail = "• मुख्य बिंदु एवं नोट्स\n• सौर ऊर्जा क्षमता में वृद्धि।"
+                )
+            ),
+            createdAtMillis = 1797400000000L
+        )
+        val fragment = SyncAndVersionEngine.buildShareableWebPayloadFragment(listOf(sampleRecord))
+        assertTrue("Expected #s= fragment, got: $fragment", fragment.startsWith("#s="))
+
+        val encoded = fragment.removePrefix("#s=")
+        val b64 = encoded.replace('-', '+').replace('_', '/')
+        val padded = b64 + "=".repeat((4 - b64.length % 4) % 4)
+        val gzBytes = java.util.Base64.getDecoder().decode(padded)
+        val decompressed = java.util.zip.GZIPInputStream(gzBytes.inputStream()).bufferedReader(Charsets.UTF_8).readText()
+        assertTrue(decompressed.contains("2026-12-16"))
+        assertTrue(decompressed.contains("जैसलमेर"))
+        assertTrue(decompressed.contains("https://www.youtube.com/watch?v=abc123xyz"))
+    }
 }

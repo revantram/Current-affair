@@ -1747,7 +1747,7 @@ object SyncAndVersionEngine {
         }
         return@withContext try {
             val req = Request.Builder()
-                .url(url)
+                .url(url.substringBefore("#"))
                 .header("User-Agent", "CurrentAffairAndroidApp")
                 .header("Cache-Control", "no-cache")
                 .get()
@@ -1758,5 +1758,99 @@ object SyncAndVersionEngine {
         } catch (_: Exception) {
             false
         }
+    }
+
+    internal fun encodeBase64UrlNoPadding(bytes: ByteArray): String {
+        val alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+        val out = StringBuilder(((bytes.size + 2) / 3) * 4)
+        var i = 0
+        while (i < bytes.size) {
+            val b0 = bytes[i].toInt() and 0xFF
+            val hasB1 = i + 1 < bytes.size
+            val hasB2 = i + 2 < bytes.size
+            val b1 = if (hasB1) bytes[i + 1].toInt() and 0xFF else 0
+            val b2 = if (hasB2) bytes[i + 2].toInt() and 0xFF else 0
+            out.append(alphabet[b0 ushr 2])
+            out.append(alphabet[((b0 and 0x03) shl 4) or (b1 ushr 4)])
+            if (hasB1) out.append(alphabet[((b1 and 0x0F) shl 2) or (b2 ushr 6)])
+            if (hasB2) out.append(alphabet[b2 and 0x3F])
+            i += 3
+        }
+        return out.toString()
+    }
+
+    internal data class ShareWebItemPayload(
+        val id: String,
+        val title: String,
+        val question: String,
+        val answer: String,
+        val detail: String
+    )
+
+    internal data class ShareWebRecordPayload(
+        val id: String,
+        val date: String,
+        val category: String,
+        val videoUrl: String,
+        val createdAt: Long,
+        val items: List<ShareWebItemPayload>
+    )
+
+    internal data class ShareWebEnvelopePayload(
+        val records: List<ShareWebRecordPayload>
+    )
+
+    /**
+     * Compresses [records] into a `#s=<gzip-base64url>` hash fragment readable by `docs/index.html`
+     * so shared iOS links load today's Current Affairs immediately in Safari.
+     */
+    fun buildShareableWebPayloadFragment(
+        records: List<DailyRecord>,
+        maxEncodedLength: Int = 3600
+    ): String {
+        val valid = records.filter { it.items.isNotEmpty() }
+        if (valid.isEmpty()) return ""
+
+        val adapter = moshi.adapter(ShareWebEnvelopePayload::class.java)
+        fun encodeSubset(subset: List<DailyRecord>): String {
+            val payload = ShareWebEnvelopePayload(
+                records = subset.map { rec ->
+                    ShareWebRecordPayload(
+                        id = rec.id,
+                        date = rec.date,
+                        category = rec.category,
+                        videoUrl = rec.videoUrl,
+                        createdAt = rec.createdAtMillis,
+                        items = rec.items.map { item ->
+                            ShareWebItemPayload(
+                                id = item.id,
+                                title = item.title,
+                                question = item.question,
+                                answer = item.answer,
+                                detail = item.detail
+                            )
+                        }
+                    )
+                }
+            )
+            val jsonBytes = adapter.toJson(payload).toByteArray(Charsets.UTF_8)
+            val baos = java.io.ByteArrayOutputStream()
+            java.util.zip.GZIPOutputStream(baos).use { gz -> gz.write(jsonBytes) }
+            return encodeBase64UrlNoPadding(baos.toByteArray())
+        }
+
+        val fullEncoded = encodeSubset(valid)
+        if (fullEncoded.length <= maxEncodedLength) return "#s=$fullEncoded"
+
+        val primary = valid.first()
+        val singleEncoded = encodeSubset(listOf(primary))
+        if (singleEncoded.length <= maxEncodedLength) return "#s=$singleEncoded"
+
+        for (count in (primary.items.size - 1) downTo 1) {
+            val trimmed = primary.copy(items = primary.items.take(count))
+            val enc = encodeSubset(listOf(trimmed))
+            if (enc.length <= maxEncodedLength) return "#s=$enc"
+        }
+        return ""
     }
 }

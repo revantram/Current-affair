@@ -1,0 +1,77 @@
+name: Auto-Sync Daily Web Current Affairs
+
+on:
+  schedule:
+    # 8:20 AM IST & 8:50 AM IST (National & International)
+    - cron: "50 2 * * *"
+    - cron: "20 3 * * *"
+    # 7:20 PM IST & 7:50 PM IST (Rajasthan Current Affairs)
+    - cron: "50 13 * * *"
+    - cron: "20 14 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  sync-and-deploy-web:
+    name: Update Daily JSON & Deploy Pages
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Sync latest Current Affairs JSON
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: python3 .github/scripts/sync_daily_web.py
+
+      - name: Commit updated data if changed
+        id: git_diff
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if ! git diff --quiet docs/data/latest.json; then
+            git add docs/data/latest.json
+            git commit -m "chore: auto-sync daily web current affairs [skip ci]"
+            git push
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Prepare PWA launcher icons
+        run: |
+          if [ -f app/src/main/res/mipmap-xxxhdpi/ic_launcher.png ]; then
+            cp app/src/main/res/mipmap-xxxhdpi/ic_launcher.png docs/icon-512.png
+            cp app/src/main/res/mipmap-xxxhdpi/ic_launcher.png docs/apple-touch-icon.png
+          fi
+
+      - name: Setup GitHub Pages
+        uses: actions/configure-pages@v5
+        with:
+          enablement: true
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: docs
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

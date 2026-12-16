@@ -535,18 +535,26 @@ class CurrentAffairsViewModel(
                     "https://github.com/$repo/releases/latest"
                 }
 
-                val primaryUrl = when (target) {
-                    SharePlatformTarget.IOS -> quickIosShareUrlNow()
-                    SharePlatformTarget.ANDROID -> latestCfg.downloadUrl.trim().ifBlank { releasePageUrl }
-                }
-                val fallbackUrl = releasePageUrl
-
                 val records = (dailyRecordsState.value as? DataUiState.Success)?.data.orEmpty()
                 val activeDate = _selectedDate.value.ifBlank { SyncAndVersionEngine.todayDateIst() }
                 val activeCat = _selectedCategory.value
-                val todayRec = records.firstOrNull {
-                    it.date == activeDate && it.categoryEnum() == activeCat && it.items.isNotEmpty()
-                } ?: records.firstOrNull { it.date == activeDate && it.items.isNotEmpty() }
+                val dayRecords = records
+                    .filter { it.date == activeDate && it.items.isNotEmpty() }
+                    .sortedByDescending { it.categoryEnum() == activeCat }
+                val todayRec = dayRecords.firstOrNull()
+
+                val baseIosUrl = quickIosShareUrlNow().substringBefore("#")
+                val iosPayloadFragment = if (target == SharePlatformTarget.IOS && includeTodayQa && dayRecords.isNotEmpty()) {
+                    SyncAndVersionEngine.buildShareableWebPayloadFragment(dayRecords)
+                } else {
+                    ""
+                }
+
+                val primaryUrl = when (target) {
+                    SharePlatformTarget.IOS -> baseIosUrl + iosPayloadFragment
+                    SharePlatformTarget.ANDROID -> latestCfg.downloadUrl.trim().ifBlank { releasePageUrl }
+                }
+                val fallbackUrl = releasePageUrl
 
                 val digestBlock = if (includeTodayQa && todayRec != null) {
                     val previewLines = todayRec.items.take(5).mapIndexed { idx, qa ->
@@ -580,7 +588,7 @@ class CurrentAffairsViewModel(
                 }
 
                 val isLive = if (target == SharePlatformTarget.IOS) {
-                    SyncAndVersionEngine.isUrlLive(primaryUrl)
+                    SyncAndVersionEngine.isUrlLive(baseIosUrl)
                 } else {
                     true
                 }

@@ -307,6 +307,14 @@ fun AppShareLinkDialog(
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
+                            if (selectedTarget == SharePlatformTarget.IOS && generatedLink.includesTodayDigest) {
+                                Text(
+                                    text = "✓ आज के प्रश्न सीधे वेब लिंक में जुड़ चुके हैं — लिंक खोलते ही iOS में दिखेंगे",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = palette.answerGreen,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
                             if (selectedTarget == SharePlatformTarget.IOS && !generatedLink.isPrimaryUrlLive) {
                                 Surface(
                                     shape = RoundedCornerShape(12.dp),
@@ -352,7 +360,7 @@ fun AppShareLinkDialog(
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     GlassChipButton(
-                        label = if (includeTodayQa) "आज के प्रश्न: शामिल ✓" else "आज के प्रश्न भी जोड़ें",
+                        label = if (includeTodayQa) "आज के प्रश्न लिंक में शामिल ✓" else "आज के प्रश्न लिंक में जोड़ें",
                         icon = AppIcons.Description,
                         highlighted = includeTodayQa,
                         accentOverride = palette.answerGreen,

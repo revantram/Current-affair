@@ -28,6 +28,16 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Sync latest Current Affairs JSON
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: python3 .github/scripts/sync_daily_web.py || true
+
       - name: Prepare PWA launcher icons
         run: |
           if [ -f app/src/main/res/mipmap-xxxhdpi/ic_launcher.png ]; then

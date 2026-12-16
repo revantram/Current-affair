@@ -1,13 +1,13 @@
 {
-  "currentVersion": "2.1.15",
-  "latestVersion": "2.1.15",
-  "releaseTag": "v2.1.15",
+  "currentVersion": "2.1.16",
+  "latestVersion": "2.1.16",
+  "releaseTag": "v2.1.16",
   "githubRepo": "revantram/Current-affair",
-  "releaseTitle": "नया अपडेट v2.1.15 उपलब्ध है",
+  "releaseTitle": "नया अपडेट v2.1.16 उपलब्ध है",
   "changelog": [
-    "iOS यूज़र के लिए Gemini चैट लिंक की जगह सीधे इस ऐप का GitHub Pages वेब ऐप लिंक (https://revantram.github.io/Current-affair/)",
-    "iPhone / iPad Safari के लिए 'Add to Home Screen' (PWA) सपोर्ट वाला पूरा वेब ऐप तैयार",
-    "सुबह 8:05 AM व शाम 7:05 PM IST पर Doze-सुरक्षित बैकग्राउंड ऑटो-सिंक"
+    "iOS / वेब ऐप को बिल्कुल Android ऐप जैसा रूप — स्क्रॉल कैलेंडर, 4 थीम, 3 फ़ॉन्ट साइज़, पिन संग्रह व मुख्य बिंदु बुलेट्स",
+    "रोज़ सुबह 8:20 AM और शाम 7:20 PM IST पर वेबसाइट का डेटा अपने-आप अपडेट होने के लिए GitHub Actions सिंक",
+    "Android से 'आज के प्रश्न लिंक में जोड़ें' चालू करने पर iOS लिंक खोलते ही तुरंत प्रश्न लोड होने की सुविधा"
   ],
   "downloadUrl": ""
 }
