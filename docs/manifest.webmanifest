@@ -1,0 +1,25 @@
+{
+  "name": "करंट अफेयर — राजस्थान व राष्ट्रीय",
+  "short_name": "करंट अफेयर",
+  "description": "राजस्थान तथा राष्ट्रीय एवं अंतर्राष्ट्रीय दैनिक करंट अफेयर प्रश्न-उत्तर (iOS & Web App)",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#060B14",
+  "theme_color": "#0D6EFD",
+  "lang": "hi",
+  "icons": [
+    {
+      "src": "./icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}

@@ -497,8 +497,10 @@ class CurrentAffairsViewModel(
         ) {
             return custom
         }
-        return _geminiShareUrl.value.trim()
-            .ifBlank { GeminiShareSyncEngine.DEFAULT_GEMINI_SHARE_URL }
+        val repo = _githubRepo.value
+            .ifBlank { versionConfig.githubRepo }
+            .ifBlank { DEFAULT_GITHUB_REPO }
+        return SyncAndVersionEngine.buildGitHubPagesWebAppUrl(repo)
     }
 
     fun generateAppShareLink(
@@ -556,10 +558,10 @@ class CurrentAffairsViewModel(
                 val versionTag = "v${latestCfg.latestVersion.ifBlank { versionConfig.currentVersion }}"
                 val shareMessage = when (target) {
                     SharePlatformTarget.IOS -> buildString {
-                        append("📲 *करंट अफेयर ऐप — iPhone (iOS) वेब लिंक*\n")
-                        append("iPhone / iPad पर बिना APK के Safari या Gemini ऐप में सीधे आज के करंट अफेयर खोलें:\n")
+                        append("📲 *करंट अफेयर — iPhone (iOS) वेब ऐप*\n")
+                        append("iPhone / iPad में Safari ब्राउज़र में खोलें ('Add to Home Screen' से ऐप जैसा आइकन जोड़ें):\n")
                         append(primaryUrl)
-                        append("\n\nऐप जानकारी व रिलीज़ ($versionTag):\n")
+                        append("\n\nAndroid APK व रिलीज़ ($versionTag):\n")
                         append(fallbackUrl)
                         append(digestBlock)
                     }

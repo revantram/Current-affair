@@ -257,7 +257,6 @@ private fun CurrentAffairShell(
                                 onFeedback = viewModel::showToast
                             )
                         },
-                        onOpenAppShareDialog = { viewModel.openAppShareDialog(SharePlatformTarget.IOS) },
                         onCopyErrorFingerprints = { errorMsg ->
                             val extracted = extractFingerprintsForClipboard(errorMsg)
                             copyToClipboard(context, extracted)

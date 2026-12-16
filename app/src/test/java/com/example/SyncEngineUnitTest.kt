@@ -39,6 +39,15 @@ class SyncEngineUnitTest {
         assertTrue(SyncAndVersionEngine.isRemoteReleaseNewer("v2.0.0-build.16", "v2.0.0-build.15", "2.0.0"))
         assertFalse(SyncAndVersionEngine.isRemoteReleaseNewer("v2.0.0-build.15", "v2.0.0-build.15", "2.0.0"))
 
+        assertEquals(
+            "https://revantram.github.io/Current-affair/",
+            SyncAndVersionEngine.buildGitHubPagesWebAppUrl("revantram/Current-affair")
+        )
+        assertEquals(
+            "https://revantram.github.io/yuva-shakti-app/",
+            SyncAndVersionEngine.buildGitHubPagesWebAppUrl("https://github.com/Revantram/yuva-shakti-app/")
+        )
+
         // Compact numbered 4-line blocks without blank separator lines still parse into separate cards
         val compactGrounded = """
             ### 1. प्रवासी राजस्थानी दिवस 2026

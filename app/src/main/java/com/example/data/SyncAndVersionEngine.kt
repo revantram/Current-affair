@@ -1717,4 +1717,21 @@ object SyncAndVersionEngine {
         }
         null
     }
+
+    /**
+     * Converts a GitHub repository slug (e.g. `revantram/Current-affair`) into its live
+     * GitHub Pages iOS/Web PWA URL (`https://revantram.github.io/Current-affair/`).
+     */
+    fun buildGitHubPagesWebAppUrl(githubRepo: String): String {
+        val clean = githubRepo.trim()
+            .removePrefix("https://github.com/")
+            .removePrefix("http://github.com/")
+            .trim('/')
+        val parts = clean.split("/").filter { it.isNotBlank() }
+        return if (parts.size >= 2) {
+            "https://${parts[0].lowercase(Locale.US)}.github.io/${parts[1]}/"
+        } else {
+            "https://revantram.github.io/Current-affair/"
+        }
+    }
 }

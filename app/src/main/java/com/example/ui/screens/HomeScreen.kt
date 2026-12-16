@@ -103,7 +103,6 @@ fun HomeScreen(
     onOpenUpdateModal: () -> Unit,
     onStartDirectUpdateDownload: () -> Unit,
     onOpenDownloadedUpdate: () -> Unit,
-    onOpenAppShareDialog: () -> Unit,
     onCopyErrorFingerprints: (String) -> Unit,
     onSelectDate: (String) -> Unit,
     onJumpToSyncedDate: (String) -> Unit,
@@ -245,71 +244,45 @@ fun HomeScreen(
                         color = palette.textPrimary,
                         fontWeight = FontWeight.Bold
                     )
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    Surface(
+                        onClick = onSyncGeminiChat,
+                        enabled = !isSyncing,
+                        shape = RoundedCornerShape(999.dp),
+                        color = palette.accentPrimary.copy(alpha = if (isSyncing) 0.24f else 0.16f),
+                        border = BorderStroke(1.dp, palette.accentPrimary.copy(alpha = 0.42f)),
+                        modifier = Modifier.testTag("top_auto_sync_pill")
                     ) {
-                        Surface(
-                            onClick = onOpenAppShareDialog,
-                            shape = RoundedCornerShape(999.dp),
-                            color = palette.surfaceElevated,
-                            border = BorderStroke(1.dp, palette.borderSubtle),
-                            modifier = Modifier
-                                .size(48.dp)
-                                .testTag("home_share_app_button")
+                        Row(
+                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
-                            Box(
-                                modifier = Modifier.fillMaxSize(),
-                                contentAlignment = Alignment.Center
-                            ) {
+                            if (isSyncing) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(13.dp),
+                                    strokeWidth = 2.dp,
+                                    color = palette.accentPrimary
+                                )
+                            } else {
                                 Icon(
-                                    imageVector = AppIcons.Share,
-                                    contentDescription = "iOS / Android ऐप लिंक शेयर करें",
+                                    imageVector = AppIcons.AutoAwesome,
+                                    contentDescription = "ऑटो Gemini AI सिंक चलाएं",
                                     tint = palette.accentPrimary,
-                                    modifier = Modifier.size(20.dp)
+                                    modifier = Modifier.size(14.dp)
                                 )
                             }
-                        }
-                        Surface(
-                            onClick = onSyncGeminiChat,
-                            enabled = !isSyncing,
-                            shape = RoundedCornerShape(999.dp),
-                            color = palette.accentPrimary.copy(alpha = if (isSyncing) 0.24f else 0.16f),
-                            border = BorderStroke(1.dp, palette.accentPrimary.copy(alpha = 0.42f)),
-                            modifier = Modifier.testTag("top_auto_sync_pill")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp)
-                            ) {
-                                if (isSyncing) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(13.dp),
-                                        strokeWidth = 2.dp,
-                                        color = palette.accentPrimary
-                                    )
-                                } else {
-                                    Icon(
-                                        imageVector = AppIcons.AutoAwesome,
-                                        contentDescription = "ऑटो Gemini AI सिंक चलाएं",
-                                        tint = palette.accentPrimary,
-                                        modifier = Modifier.size(14.dp)
-                                    )
-                                }
-                                Text(
-                                    text = when {
-                                        isSyncing -> "ऑटो सिंक हो रहा..."
-                                        selectedCategory == CurrentAffairCategory.NATIONAL_INTERNATIONAL -> "ऑटो Gemini • 8:00 AM"
-                                        else -> "ऑटो Gemini • 7:00 PM"
-                                    },
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = palette.accentPrimary,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
-                            }
+                            Text(
+                                text = when {
+                                    isSyncing -> "ऑटो सिंक हो रहा..."
+                                    selectedCategory == CurrentAffairCategory.NATIONAL_INTERNATIONAL -> "ऑटो Gemini • 8:00 AM"
+                                    else -> "ऑटो Gemini • 7:00 PM"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = palette.accentPrimary,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                softWrap = false
+                            )
                         }
                     }
                 }

@@ -99,7 +99,49 @@ fun SettingsScreen(
                 )
             }
 
-            // 1. 4 Background Themes
+            // 1. In-App Link Generator & iOS Share (moved from Home header into Settings)
+            item(key = "app_share_link") {
+                SettingsSectionCard(
+                    title = "ऐप लिंक जनरेटर व iOS शेयर",
+                    icon = AppIcons.Share,
+                    iconTint = palette.accentNational
+                ) {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.testTag("settings_app_share_card")
+                    ) {
+                        Text(
+                            text = "किसी भी iPhone (iOS) या Android यूज़र को भेजने के लिए सीधे ऐप का वेब लिंक (GitHub Pages) जनरेट व शेयर करें।",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = palette.textSecondary
+                        )
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            GlassChipButton(
+                                label = "लिंक जनरेट / शेयर करें",
+                                icon = AppIcons.Share,
+                                highlighted = true,
+                                accentOverride = palette.accentPrimary,
+                                testTag = "settings_open_share_dialog_button",
+                                onClick = onOpenAppShareDialog
+                            )
+                            GlassChipButton(
+                                label = "iOS लिंक कॉपी",
+                                icon = AppIcons.ContentCopy,
+                                highlighted = false,
+                                accentOverride = palette.accentNational,
+                                testTag = "settings_quick_copy_ios_link",
+                                onClick = onQuickCopyIosShareLink
+                            )
+                        }
+                    }
+                }
+            }
+
+            // 2. 4 Background Themes
             item(key = "background_theme") {
                 SettingsSectionCard(
                     title = "बैकग्राउंड और ग्लास थीम",
@@ -276,48 +318,6 @@ fun SettingsScreen(
                                     }
                                 }
                             }
-                        }
-                    }
-                }
-            }
-
-            // 4.5 In-App Link Generator & iOS Share
-            item(key = "app_share_link") {
-                SettingsSectionCard(
-                    title = "ऐप लिंक जनरेटर व iOS शेयर",
-                    icon = AppIcons.Share,
-                    iconTint = palette.accentNational
-                ) {
-                    Column(
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                        modifier = Modifier.testTag("settings_app_share_card")
-                    ) {
-                        Text(
-                            text = "किसी भी iPhone (iOS) या Android यूज़र को भेजने के लिए सीधे ऐप का लिंक जनरेट व शेयर करें।",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = palette.textSecondary
-                        )
-                        FlowRow(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            GlassChipButton(
-                                label = "लिंक जनरेट / शेयर करें",
-                                icon = AppIcons.Share,
-                                highlighted = true,
-                                accentOverride = palette.accentPrimary,
-                                testTag = "settings_open_share_dialog_button",
-                                onClick = onOpenAppShareDialog
-                            )
-                            GlassChipButton(
-                                label = "iOS लिंक कॉपी",
-                                icon = AppIcons.ContentCopy,
-                                highlighted = false,
-                                accentOverride = palette.accentNational,
-                                testTag = "settings_quick_copy_ios_link",
-                                onClick = onQuickCopyIosShareLink
-                            )
                         }
                     }
                 }

@@ -1,13 +1,13 @@
 {
-  "currentVersion": "2.1.14",
-  "latestVersion": "2.1.14",
-  "releaseTag": "v2.1.14",
+  "currentVersion": "2.1.15",
+  "latestVersion": "2.1.15",
+  "releaseTag": "v2.1.15",
   "githubRepo": "revantram/Current-affair",
-  "releaseTitle": "नया अपडेट v2.1.14 उपलब्ध है",
+  "releaseTitle": "नया अपडेट v2.1.15 उपलब्ध है",
   "changelog": [
-    "ऐप बंद रहने पर भी सुबह 8:05 AM व शाम 7:05 PM IST पर Doze-सुरक्षित बैकग्राउंड ऑटो-सिंक सुधार",
-    "फोन रीस्टार्ट या ऐप अपडेट के बाद भी शेड्यूल अपने-आप सक्रिय व 15 मिनट रीट्राई सपोर्ट",
-    "सेटिंग्स में बैकग्राउंड सिंक स्टेटस कार्ड और 1-टैप बैटरी सेटिंग शॉर्टकट"
+    "iOS यूज़र के लिए Gemini चैट लिंक की जगह सीधे इस ऐप का GitHub Pages वेब ऐप लिंक (https://revantram.github.io/Current-affair/)",
+    "iPhone / iPad Safari के लिए 'Add to Home Screen' (PWA) सपोर्ट वाला पूरा वेब ऐप तैयार",
+    "सुबह 8:05 AM व शाम 7:05 PM IST पर Doze-सुरक्षित बैकग्राउंड ऑटो-सिंक"
   ],
   "downloadUrl": ""
 }

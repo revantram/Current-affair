@@ -1,0 +1,50 @@
+name: Deploy iOS & Web App to GitHub Pages
+
+on:
+  push:
+    branches:
+      - main
+      - master
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  deploy-pages:
+    name: Build & Deploy GitHub Pages Web App
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Prepare PWA launcher icons
+        run: |
+          if [ -f app/src/main/res/mipmap-xxxhdpi/ic_launcher.png ]; then
+            cp app/src/main/res/mipmap-xxxhdpi/ic_launcher.png docs/icon-512.png
+            cp app/src/main/res/mipmap-xxxhdpi/ic_launcher.png docs/apple-touch-icon.png
+          fi
+
+      - name: Setup GitHub Pages
+        uses: actions/configure-pages@v5
+        with:
+          enablement: true
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: docs
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

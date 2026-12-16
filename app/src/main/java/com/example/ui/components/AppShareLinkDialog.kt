@@ -217,7 +217,7 @@ fun AppShareLinkDialog(
                 ) {
                     Text(
                         text = if (selectedTarget == SharePlatformTarget.IOS) {
-                            "iPhone / iPad में .apk फ़ाइल नहीं चलती — इसलिए यह लिंक iOS के Safari ब्राउज़र और Gemini iOS ऐप में सीधे खुलने के लिए तैयार किया गया है।"
+                            "iPhone / iPad में .apk फ़ाइल नहीं चलती — इसलिए यह करंट अफेयर वेब ऐप लिंक (iOS PWA) तैयार किया गया है जिसे Safari में खोलकर 'Add to Home Screen' से ऐप की तरह चलाया जा सकता है।"
                         } else {
                             "Android यूज़र के लिए सीधा लेटेस्ट APK डाउनलोड लिंक तैयार किया गया है।"
                         },
@@ -341,8 +341,8 @@ fun AppShareLinkDialog(
                         OutlinedTextField(
                             value = customUrlDraft,
                             onValueChange = { customUrlDraft = it },
-                            label = { Text("अपना App Store / TestFlight / वेब लिंक (वैकल्पिक)") },
-                            placeholder = { Text("https://...") },
+                            label = { Text("कस्टम वेब / App Store / GitHub Pages लिंक (वैकल्पिक)") },
+                            placeholder = { Text("https://revantram.github.io/Current-affair/") },
                             singleLine = true,
                             colors = OutlinedTextFieldDefaults.colors(
                                 focusedTextColor = palette.textPrimary,
