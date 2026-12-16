@@ -68,6 +68,7 @@ fun AppShareLinkDialog(
     onSaveCustomIosUrl: (String) -> Unit,
     onCopyLinkOnly: (String) -> Unit,
     onShareFullInvite: (String) -> Unit,
+    onOpenPagesSetup: (String) -> Unit = {},
     onDismiss: () -> Unit
 ) {
     val palette = LocalAppPalette.current
@@ -305,6 +306,41 @@ fun AppShareLinkDialog(
                                     maxLines = 2,
                                     overflow = TextOverflow.Ellipsis
                                 )
+                            }
+                            if (selectedTarget == SharePlatformTarget.IOS && !generatedLink.isPrimaryUrlLive) {
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = palette.accentRajasthan.copy(alpha = 0.14f),
+                                    border = BorderStroke(1.dp, palette.accentRajasthan.copy(alpha = 0.40f)),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(10.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Text(
+                                            text = "⚠️ यह लिंक अभी 404 दिखा रहा है क्योंकि GitHub Pages चालू/पुश नहीं हुआ है।",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = palette.accentRajasthan,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Text(
+                                            text = "1) AI Studio से नया कोड GitHub पर Push करें\n2) नीचे बटन दबाकर Settings → Pages → Source में 'GitHub Actions' या 'Deploy from branch (main / docs)' चुनें।",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = palette.textPrimary
+                                        )
+                                        if (generatedLink.pagesSetupUrl.isNotBlank()) {
+                                            GlassChipButton(
+                                                label = "GitHub Pages सेटिंग खोलें",
+                                                icon = AppIcons.Link,
+                                                highlighted = true,
+                                                accentOverride = palette.accentRajasthan,
+                                                testTag = "open_github_pages_setup_button",
+                                                onClick = { onOpenPagesSetup(generatedLink.pagesSetupUrl) }
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
                     }

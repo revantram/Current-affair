@@ -502,6 +502,9 @@ private fun CurrentAffairShell(
                         copyToClipboard(context, fullMessage)
                         sharePlainTextChooser(context, fullMessage, "iOS / Android ऐप लिंक शेयर करें")
                     },
+                    onOpenPagesSetup = { pagesUrl ->
+                        openExternalUrl(context, pagesUrl)
+                    },
                     onDismiss = viewModel::closeAppShareDialog
                 )
             }

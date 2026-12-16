@@ -1734,4 +1734,29 @@ object SyncAndVersionEngine {
             "https://revantram.github.io/Current-affair/"
         }
     }
+
+    /**
+     * Checks whether a public web URL (such as the GitHub Pages iOS PWA URL) currently
+     * responds with HTTP 2xx/3xx rather than 404.
+     */
+    suspend fun isUrlLive(url: String): Boolean = withContext(Dispatchers.IO) {
+        if (!url.startsWith("http://", ignoreCase = true) &&
+            !url.startsWith("https://", ignoreCase = true)
+        ) {
+            return@withContext false
+        }
+        return@withContext try {
+            val req = Request.Builder()
+                .url(url)
+                .header("User-Agent", "CurrentAffairAndroidApp")
+                .header("Cache-Control", "no-cache")
+                .get()
+                .build()
+            httpClient.newCall(req).execute().use { resp ->
+                resp.isSuccessful
+            }
+        } catch (_: Exception) {
+            false
+        }
+    }
 }

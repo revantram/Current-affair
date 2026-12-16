@@ -67,7 +67,9 @@ data class GeneratedAppShareLink(
     val shareMessage: String,
     val versionLabel: String,
     val generatedAtLabel: String,
-    val includesTodayDigest: Boolean
+    val includesTodayDigest: Boolean,
+    val isPrimaryUrlLive: Boolean = true,
+    val pagesSetupUrl: String = ""
 )
 
 sealed interface DataUiState<out T> {
@@ -577,6 +579,12 @@ class CurrentAffairsViewModel(
                     }
                 }
 
+                val isLive = if (target == SharePlatformTarget.IOS) {
+                    SyncAndVersionEngine.isUrlLive(primaryUrl)
+                } else {
+                    true
+                }
+
                 _generatedShareLink.value = GeneratedAppShareLink(
                     target = target,
                     primaryUrl = primaryUrl,
@@ -584,7 +592,9 @@ class CurrentAffairsViewModel(
                     shareMessage = shareMessage,
                     versionLabel = versionTag,
                     generatedAtLabel = SyncAndVersionEngine.currentIstTimeLabel(),
-                    includesTodayDigest = includeTodayQa && todayRec != null
+                    includesTodayDigest = includeTodayQa && todayRec != null,
+                    isPrimaryUrlLive = isLive,
+                    pagesSetupUrl = "https://github.com/$repo/settings/pages"
                 )
             } finally {
                 _isGeneratingShareLink.value = false
