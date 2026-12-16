@@ -1,4 +1,4 @@
-const CACHE_NAME = 'current-affair-pwa-v2';
+const CACHE_NAME = 'current-affair-pwa-v3';
 const ASSETS = ['./', './index.html', './manifest.webmanifest', './icon.svg'];
 
 self.addEventListener('install', (event) => {
@@ -26,7 +26,7 @@ self.addEventListener('fetch', (event) => {
     return;
   }
   event.respondWith(
-    fetch(event.request)
+    fetch(event.request, { cache: 'no-store' })
       .then((resp) => {
         const clone = resp.clone();
         caches.open(CACHE_NAME).then((c) => c.put(event.request, clone)).catch(() => {});

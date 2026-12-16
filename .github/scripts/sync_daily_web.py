@@ -1,24 +1,23 @@
 #!/usr/bin/env python3
-"""Synchronizes docs/data/latest.json for the GitHub Pages web app.
+"""Synchronizes docs/data/latest.json for the GitHub Pages iOS/Web PWA so it matches
+the Android app's CurrentAffairsAiEngine & SyncAndVersionEngine 1:1.
 
-Sources:
-1. Shared Gemini chat snapshot (https://share.gemini.google/gqng4O7Qce8k)
-   via redirected WIZ tokens + batchexecute ujx1Bf RPC ([null, share_id])
-   and HTML script string extraction.
-2. Official Utkarsh YouTube RSS + /streams + youtubei/v1/search discovery
-   plus Innertube Hindi captions when accessible.
-3. Grounded web news context (Utkarsh Classes Current Affairs portal,
-   Prabhat Khabar daily Hindi Current Affairs, and date-filtered Google News
-   Hindi/Rajasthan RSS).
-4. Firebase AI Logic (gemini-4-hydrogen -> gemini-3.5-flash-lite using
-   app/google-services.json) or GEMINI_API_KEY env fallback to synthesize
-   structured 4-line Hindi Current Affairs Q&As cleanly matching the Android app.
+Pipeline (mirrors Android):
+1. Curated Gemini Share snapshot batches (when available).
+2. Official Utkarsh YouTube RSS + /streams + youtubei/v1/search + /watch metadata discovery.
+3. Exact 3-tier Grounded AI Extraction:
+   - Path A: Chunked YouTube Hindi transcript (skipping first 20 min for regular National;
+             00:00 for Rajasthan & Revision/Maha-Revision classes).
+   - Path B: Direct YouTube video understanding via `fileData` (`mimeType: "video/mp4"`)
+             with the exact Android system instruction & Hindi prompt.
+   - Path C: Grounded Google Search (`tools: [{"google_search": {}}]`) strictly scoped
+             to that discovered Utkarsh class title, channel, and watch URL.
+4. Pass 2: Fact verification via Google Search (names, villages, districts, awards, dates).
 """
 
 from __future__ import annotations
 
 import datetime as dt
-import email.utils
 import html as htmllib
 import json
 import os
@@ -39,6 +38,8 @@ DEFAULT_SHARE_URL = os.environ.get(
     "GEMINI_SHARE_URL", "https://share.gemini.google/gqng4O7Qce8k"
 )
 
+ENGINE_VERSION = 2
+
 IST_OFFSET = dt.timedelta(hours=5, minutes=30)
 IST_TZ = dt.timezone(IST_OFFSET)
 
@@ -46,10 +47,12 @@ CHANNELS = {
     "national_international": {
         "id": "UC_yuiK5r5fo4i2orrgvub5A",
         "handle": "@UTKARSHCLASSES13",
+        "labelHi": "राष्ट्रीय एवं अंतर्राष्ट्रीय",
     },
     "rajasthan": {
         "id": "UCxqCowPF4OO0AN17m12Nr0g",
-        "handle": "@utkarshrajasthanexams",
+        "handle": "@UtkarshRajasthanExams",
+        "labelHi": "राजस्थान करंट अफेयर",
     },
 }
 
@@ -83,11 +86,6 @@ ENGLISH_MONTH_NAMES = [
     "July", "August", "September", "October", "November", "December",
 ]
 
-SHORT_MONTH_NAMES = [
-    "Jan", "Feb", "Mar", "Apr", "May", "Jun",
-    "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
-]
-
 NOISE_MARKERS = (
     "python script",
     "youtube-transcript-api",
@@ -102,6 +100,15 @@ NOISE_MARKERS = (
     "वीडियो अभी उपलब्ध नहीं हुआ है",
     "लाइव/प्रोसेसिंग चरण में है",
 )
+
+# Exact copy of CurrentAffairsAiEngine.systemPrompt from Android app
+ANDROID_SYSTEM_PROMPT = """आप राजस्थान (RPSC/RAS/REET/Patwar) और राष्ट्रीय-अंतर्राष्ट्रीय (SSC/UPSC/Railway) प्रतियोगी परीक्षाओं के विशेषज्ञ हिंदी करंट अफेयर शिक्षक हैं।
+कठोर नियम (तथ्य-आधारित एवं परीक्षा-उपयोगी पैटर्न):
+1. केवल दिए गए क्लास ट्रांसक्रिप्ट या यूट्यूब क्लास वीडियो में वास्तव में पढ़ाए गए करंट अफेयर प्रश्नों और तथ्यों से ही प्रश्न-उत्तर तैयार करें।
+2. अपनी कल्पना या अनुमान से कोई भी तारीख, नाम, गाँव, जिला, पुरस्कार, योजना या आंकड़ा बिल्कुल न बनाएं। यदि वीडियो/ट्रांसक्रिप्ट में कोई तथ्य या स्थानीय नाम अस्पष्ट हो तो उसे छोड़ दें या अपनी तरफ से न जोड़ें।
+3. प्रत्येक प्रश्न का आउटपुट सटीक पैटर्न में रखें: संक्षिप्त शीर्षक, स्पष्ट प्रश्न, अति-संक्षिप्त उत्तर (केवल 1 से 5 शब्द — जैसे केवल नाम, स्थान, तिथि या संख्या, ताकि उससे आसानी से MCQ बन सके; अतिरिक्त जानकारी उत्तर में न लिखें बल्कि प्रश्न या मुख्य बिंदुओं/विवरण में डालें), और 2 से 3 संक्षिप्त मुख्य बिंदु (keyPoints — जैसे **थीम 2026**, **मुख्य तथ्य**, **अतिरिक्त परीक्षा तथ्य**)।
+4. मुख्य बिंदुओं में प्रमुख नाम, स्थान, तारीख, पुरस्कार व आंकड़ों को **डबल स्टार बोल्ड** (जैसे **जयपुर**, **14 दिसंबर 2026**) में उभारें।
+5. कोई भी टाइमस्टैम्प (00:00), YouTube लिंक, चैनल प्रमोशन, कोर्स/बैच विज्ञापन, या तकनीकी शब्द शामिल न करें। केवल शुद्ध देवनागरी हिंदी का प्रयोग करें।"""
 
 
 def now_ist() -> dt.datetime:
@@ -134,7 +141,7 @@ def http_get(url: str, headers: dict[str, str] | None = None, timeout: int = 25)
 
 
 def http_post_json(
-    url: str, payload: dict[str, Any], headers: dict[str, str] | None = None, timeout: int = 45
+    url: str, payload: dict[str, Any], headers: dict[str, str] | None = None, timeout: int = 60
 ) -> dict[str, Any]:
     body = json.dumps(payload).encode("utf-8")
     req = urllib.request.Request(
@@ -157,6 +164,10 @@ def extract_all_dates_from_text(text: str, fallback_year: int) -> list[str]:
 
     def add_valid(y: int, mo: int, d: int) -> None:
         if 2020 <= y <= 2099 and 1 <= mo <= 12 and 1 <= d <= 31:
+            try:
+                dt.date(y, mo, d)
+            except ValueError:
+                return
             val = f"{y:04d}-{mo:02d}-{d:02d}"
             if val not in found:
                 found.append(val)
@@ -469,12 +480,12 @@ def parse_share_turns_to_records(texts: list[str], default_year: int) -> list[di
             elif re.match(r"^(?:विवरण|मुख्य बिंदु|व्याख्या)\s*[:：]", cleaned) and current_item is not None:
                 tail = re.sub(r"^(?:विवरण|मुख्य बिंदु|व्याख्या)\s*[:：]\s*", "", cleaned).strip()
                 if tail and not tail.startswith("(") and not tail.startswith("*(अन्य"):
-                    current_item["detail"] = f"• मुख्य बिंदु एवं नोट्स\n• {tail}"
+                    current_item["detail"] = f"• {tail}"
             elif current_item is not None and current_item["answer"]:
                 pt = cleaned.strip()
                 if pt and not pt.startswith("(अन्य") and not yt and not ln.startswith("---"):
                     if not current_item["detail"]:
-                        current_item["detail"] = f"• मुख्य बिंदु एवं नोट्स\n• {pt}"
+                        current_item["detail"] = f"• {pt}"
                     else:
                         current_item["detail"] += f"\n• {pt}"
 
@@ -499,18 +510,56 @@ def parse_share_turns_to_records(texts: list[str], default_year: int) -> list[di
                     "category": cat,
                     "videoUrl": video_by_cat.get(cat, ""),
                     "createdAt": now_ms,
+                    "engineVersion": ENGINE_VERSION,
+                    "source": "gemini_share",
                     "items": items,
                 }
     return list(records_by_key.values())
 
 
+def is_revision_or_maha_revision_class(title: str) -> bool:
+    low = (title or "").lower()
+    return any(
+        k in low
+        for k in (
+            "रिवीजन",
+            "महारिवीजन",
+            "महा-रिवीजन",
+            "revision",
+            "maha revision",
+            "maharevision",
+            "weekly",
+            "monthly",
+            "सप्ताहिक",
+            "साप्ताहिक",
+            "मासिक",
+            "marathon",
+            "मैराथन",
+        )
+    )
+
+
 def is_eligible_utkarsh_title(title: str, category: str) -> bool:
-    low = title.lower()
+    low = (title or "").lower()
     if any(b in low for b in ("#shorts", "shorts", "promo", "trailer", "teaser", "course launch", "offer alert")):
         return False
     if category == "rajasthan":
         return any(k in low for k in ("current affair", "करंट", "करेंट", "rajasthan current"))
     return any(k in low for k in ("current affair", "करंट", "करेंट", "फूल पत्ती", "kumar gaurav"))
+
+
+def resolve_transcript_start_offset_ms(category: str, class_title: str) -> int:
+    if is_revision_or_maha_revision_class(class_title):
+        return 0
+    return 20 * 60 * 1000 if category == "national_international" else 0
+
+
+def prompt_instruction_for_category(category: str, is_revision: bool = False) -> str:
+    if is_revision:
+        return "यह एक रिवीजन / महारिवीजन क्लास है। इस पूरी क्लास में शुरुआत से अंत तक जितने भी करंट अफेयर्स प्रश्न बताए गए हैं, उन सभी प्रश्नों को बिना एक भी प्रश्न छोड़े सटीक उत्तर और संक्षिप्त मुख्य बिंदुओं (डिटेल) के साथ क्रमवार सूची बनाकर दो।"
+    if category == "national_international":
+        return "इस वीडियो में 20 मिनट के बाद चर्चा किए गए प्रमुख करंट अफेयर्स प्रश्नों को पूरी डिटेल के साथ बना कर दो।"
+    return "इस क्लास में दिए गए सभी करंट अफेयर्स प्रश्नों की सूची दो थोड़ी डिटेल में।"
 
 
 def fetch_rss_entries(channel_id: str) -> list[tuple[str, str, str, str]]:
@@ -548,7 +597,7 @@ def fetch_stream_entries(handle: str) -> list[tuple[str, str, str, str]]:
     seen: set[str] = set()
     try:
         html = http_get(f"https://www.youtube.com/{handle}/streams", timeout=20)
-        chunks = re.split(r'"(?:videoRenderer|gridVideoRenderer|videoWithContextRenderer|lockupViewModel)":\{', html)[1:40]
+        chunks = re.split(r'"(?:videoRenderer|gridVideoRenderer|videoWithContextRenderer|lockupViewModel)":\{', html)[1:45]
         for blk in chunks:
             b = blk[:5500]
             vm = re.search(r'"(?:videoId|contentId)":"([A-Za-z0-9_-]{11})"', b)
@@ -568,7 +617,7 @@ def fetch_stream_entries(handle: str) -> list[tuple[str, str, str, str]]:
 
 
 def fetch_innertube_search_entries(category: str, target_date: str) -> list[tuple[str, str, str, str]]:
-    out: list[str | tuple[str, str, str, str]] = []
+    out: list[tuple[str, str, str, str]] = []
     y, m, d = [int(x) for x in target_date.split("-")]
     human = f"{d} {ENGLISH_MONTH_NAMES[m - 1]} {y}"
     query = (
@@ -599,10 +648,58 @@ def fetch_innertube_search_entries(category: str, target_date: str) -> list[tupl
                 out.append((vm.group(1), unescape_json_string(tm.group(1)).strip(), "", ""))
     except Exception as exc:
         print(f"Search skipped for {target_date}: {exc}", file=sys.stderr)
-    return out  # type: ignore[return-value]
+    return out
 
 
-def discover_utkarsh_class(category: str, target_date: str) -> tuple[str, str, str] | None:
+def fetch_watch_metadata(vid: str) -> dict[str, Any]:
+    """Extracts broadcast date (IST), full title, author, description, live status & caption tracks."""
+    meta: dict[str, Any] = {
+        "title": "",
+        "author": "",
+        "description": "",
+        "broadcastDate": "",
+        "isLiveOrUpcoming": False,
+        "tracks": [],
+    }
+    try:
+        watch_html = http_get(f"https://www.youtube.com/watch?v={vid}", timeout=20)
+        live_now = '"isLiveNow":true' in watch_html or '"isLive":true' in watch_html
+        upcoming = '"isUpcoming":true' in watch_html
+        if live_now or upcoming:
+            meta["isLiveOrUpcoming"] = True
+
+        m = re.search(r"var\s+ytInitialPlayerResponse\s*=\s*(\{.*?\});\s*(?:</script>|var\s+)", watch_html, re.S)
+        if m:
+            pr = json.loads(m.group(1))
+            vd = pr.get("videoDetails", {}) or {}
+            if vd.get("isLive") or vd.get("isUpcoming"):
+                meta["isLiveOrUpcoming"] = True
+            meta["title"] = str(vd.get("title", "")).strip()
+            meta["author"] = str(vd.get("author", "")).strip()
+            meta["description"] = str(vd.get("shortDescription", "")).strip()
+            meta["tracks"] = (
+                pr.get("captions", {})
+                .get("playerCaptionsTracklistRenderer", {})
+                .get("captionTracks", [])
+            )
+            mf = pr.get("microformat", {}).get("playerMicroformatRenderer", {}) or {}
+            lbd = mf.get("liveBroadcastDetails", {}) or {}
+            raw_iso = str(lbd.get("startTimestamp") or mf.get("publishDate") or mf.get("uploadDate") or "").strip()
+            if raw_iso:
+                if len(raw_iso) == 10 and re.match(r"^\d{4}-\d{2}-\d{2}$", raw_iso):
+                    meta["broadcastDate"] = raw_iso
+                else:
+                    try:
+                        parsed_dt = dt.datetime.fromisoformat(raw_iso.replace("Z", "+00:00"))
+                        meta["broadcastDate"] = parsed_dt.astimezone(IST_TZ).strftime("%Y-%m-%d")
+                    except Exception:
+                        pass
+    except Exception:
+        pass
+    return meta
+
+
+def discover_utkarsh_class(category: str, target_date: str) -> tuple[str, str, str, str, list[dict[str, Any]]] | None:
     cfg = CHANNELS[category]
     pool = (
         fetch_rss_entries(cfg["id"])
@@ -611,7 +708,8 @@ def discover_utkarsh_class(category: str, target_date: str) -> tuple[str, str, s
     )
     year = int(target_date[:4])
     seen: set[str] = set()
-    best_fallback: tuple[str, str, str] | None = None
+    best_undated: tuple[str, str, str] | None = None
+    watch_checks = 0
     for vid, title, pub_date, desc_txt in pool:
         if not vid or vid in seen or not is_eligible_utkarsh_title(title, category):
             continue
@@ -619,69 +717,109 @@ def discover_utkarsh_class(category: str, target_date: str) -> tuple[str, str, s
         title_dates = extract_all_dates_from_text(title, year)
         watch_url = f"https://www.youtube.com/watch?v={vid}"
         if target_date in title_dates:
-            return title, watch_url, desc_txt
-        if not title_dates and pub_date == target_date and best_fallback is None:
-            best_fallback = (title, watch_url, desc_txt)
-    return best_fallback
+            meta = fetch_watch_metadata(vid)
+            if meta["isLiveOrUpcoming"]:
+                continue
+            return (
+                meta["title"] or title,
+                watch_url,
+                meta["description"] or desc_txt,
+                meta["author"] or cfg["handle"],
+                meta["tracks"],
+            )
+        if not title_dates and pub_date == target_date and best_undated is None:
+            best_undated = (vid, title, desc_txt)
+        elif not title_dates and not pub_date and watch_checks < 4:
+            watch_checks += 1
+            meta = fetch_watch_metadata(vid)
+            if meta["isLiveOrUpcoming"]:
+                continue
+            resolved_title = meta["title"] or title
+            m_dates = extract_all_dates_from_text(resolved_title, year)
+            exact = target_date in m_dates or (not m_dates and meta["broadcastDate"] == target_date)
+            if exact:
+                return (
+                    resolved_title,
+                    watch_url,
+                    meta["description"] or desc_txt,
+                    meta["author"] or cfg["handle"],
+                    meta["tracks"],
+                )
+
+    if best_undated is not None:
+        vid, title, desc_txt = best_undated
+        meta = fetch_watch_metadata(vid)
+        if not meta["isLiveOrUpcoming"]:
+            return (
+                meta["title"] or title,
+                f"https://www.youtube.com/watch?v={vid}",
+                meta["description"] or desc_txt,
+                meta["author"] or cfg["handle"],
+                meta["tracks"],
+            )
+    return None
 
 
-def fetch_caption_text(video_url: str, min_start_ms: int) -> str:
+def fetch_caption_text(
+    video_url: str,
+    min_start_ms: int,
+    prefetched_tracks: list[dict[str, Any]] | None = None,
+) -> str:
     vid_m = re.search(r"v=([A-Za-z0-9_-]{6,})", video_url)
     if not vid_m:
         return ""
     vid = vid_m.group(1)
-    tracks: list[dict[str, Any]] = []
-    try:
-        watch_html = http_get(f"https://www.youtube.com/watch?v={vid}", timeout=20)
-        m = re.search(r"var\s+ytInitialPlayerResponse\s*=\s*(\{.*?\});\s*(?:</script>|var\s+)", watch_html, re.S)
-        if m:
-            pr = json.loads(m.group(1))
-            tracks = (
-                pr.get("captions", {})
-                .get("playerCaptionsTracklistRenderer", {})
-                .get("captionTracks", [])
-            )
-    except Exception:
-        pass
+    tracks: list[dict[str, Any]] = list(prefetched_tracks or [])
 
     if not tracks:
-        try:
-            player = http_post_json(
-                "https://www.youtube.com/youtubei/v1/player?prettyPrint=false",
-                {
-                    "videoId": vid,
-                    "context": {
-                        "client": {
-                            "clientName": "IOS",
-                            "clientVersion": "19.45.4",
-                            "deviceMake": "Apple",
-                            "deviceModel": "iPhone16,2",
-                            "hl": "hi",
-                            "gl": "IN",
-                        }
+        meta = fetch_watch_metadata(vid)
+        tracks = meta.get("tracks", [])
+
+    if not tracks:
+        for client_name, client_ver, ua in [
+            ("ANDROID", "20.10.38", "com.google.android.youtube/20.10.38 (Linux; U; Android 15; en_US)"),
+            ("IOS", "19.45.4", "com.google.ios.youtube/19.45.4 (iPhone16,2; U; CPU iOS 18_1_0 like Mac OS X)"),
+        ]:
+            try:
+                player = http_post_json(
+                    "https://www.youtube.com/youtubei/v1/player?prettyPrint=false",
+                    {
+                        "videoId": vid,
+                        "context": {
+                            "client": {
+                                "clientName": client_name,
+                                "clientVersion": client_ver,
+                                "hl": "hi",
+                                "gl": "IN",
+                            }
+                        },
+                        "contentCheckOk": True,
+                        "racyCheckOk": True,
                     },
-                    "contentCheckOk": True,
-                    "racyCheckOk": True,
-                },
-                headers={"User-Agent": "com.google.ios.youtube/19.45.4 (iPhone16,2; U; CPU iOS 18_1_0 like Mac OS X)"},
-                timeout=20,
-            )
-            tracks = (
-                player.get("captions", {})
-                .get("playerCaptionsTracklistRenderer", {})
-                .get("captionTracks", [])
-            )
-        except Exception as exc:
-            print(f"Caption fetch skipped for {vid}: {exc}", file=sys.stderr)
+                    headers={"User-Agent": ua},
+                    timeout=20,
+                )
+                tracks = (
+                    player.get("captions", {})
+                    .get("playerCaptionsTracklistRenderer", {})
+                    .get("captionTracks", [])
+                )
+                if tracks:
+                    break
+            except Exception as exc:
+                print(f"Innertube {client_name} caption lookup skipped for {vid}: {exc}", file=sys.stderr)
 
     if not tracks:
         return ""
+
+    chosen = next((t for t in tracks if str(t.get("languageCode", "")).startswith("hi")), tracks[0])
+    cap_url = str(chosen.get("baseUrl", "")).replace("\\u0026", "&")
+    if not cap_url:
+        return ""
+
+    sep = "&" if "?" in cap_url else "?"
+    # Try JSON3 first
     try:
-        chosen = next((t for t in tracks if str(t.get("languageCode", "")).startswith("hi")), tracks[0])
-        cap_url = str(chosen.get("baseUrl", "")).replace("\\u0026", "&")
-        if not cap_url:
-            return ""
-        sep = "&" if "?" in cap_url else "?"
         json3 = json.loads(http_get(f"{cap_url}{sep}fmt=json3", timeout=20))
         words: list[str] = []
         for ev in json3.get("events", []):
@@ -691,171 +829,28 @@ def fetch_caption_text(video_url: str, min_start_ms: int) -> str:
                 w = str(seg.get("utf8", "")).replace("\n", " ").strip()
                 if w and w not in ("[संगीत]", "[Music]"):
                     words.append(w)
-        return " ".join(words)[:40000]
+        out = " ".join(words).strip()
+        if len(out) >= 100:
+            return out[:55000]
+    except Exception:
+        pass
+
+    # Fallback XML timedtext
+    try:
+        xml_raw = http_get(cap_url, timeout=20)
+        root = ET.fromstring(xml_raw)
+        words = []
+        for el in root.findall(".//text"):
+            start_ms = int(float(el.attrib.get("start", "0") or 0) * 1000)
+            if start_ms < min_start_ms:
+                continue
+            t = htmllib.unescape("".join(el.itertext())).replace("\n", " ").strip()
+            if t and t not in ("[संगीत]", "[Music]"):
+                words.append(t)
+        return " ".join(words).strip()[:55000]
     except Exception as exc:
         print(f"Caption download skipped for {vid}: {exc}", file=sys.stderr)
         return ""
-
-
-def _strip_tags(s: str) -> str:
-    txt = re.sub(r"<[^>]+>", " ", s or "")
-    return re.sub(r"\s+", " ", htmllib.unescape(txt)).strip()
-
-
-def fetch_utkarsh_portal_headlines(target_date: str, category: str) -> list[str]:
-    """Extracts official dated headlines directly from https://www.utkarsh.com/current-affairs."""
-    y, m, d = [int(x) for x in target_date.split("-")]
-    date_tokens = [
-        f"{d:02d} {SHORT_MONTH_NAMES[m - 1]} {y}",
-        f"{d} {SHORT_MONTH_NAMES[m - 1]} {y}",
-    ]
-    urls = (
-        ["https://www.utkarsh.com/current-affairs/state"]
-        if category == "rajasthan"
-        else [
-            "https://www.utkarsh.com/current-affairs/national",
-            "https://www.utkarsh.com/current-affairs/international",
-        ]
-    )
-    found: list[str] = []
-    for url in urls:
-        try:
-            raw = http_get(url, timeout=18)
-            texts = [_strip_tags(x) for x in re.findall(r">([^<]{3,220})<", raw)]
-            for idx, txt in enumerate(texts):
-                if not any(tok in txt for tok in date_tokens):
-                    continue
-                window = " | ".join(
-                    t for t in texts[max(0, idx - 1) : min(len(texts), idx + 4)]
-                    if t and not t.startswith(".css-")
-                )
-                if category == "rajasthan" and "rajasthan" not in window.lower() and "राजस्थान" not in window:
-                    continue
-                if window and window not in found:
-                    found.append(window)
-        except Exception as exc:
-            print(f"Utkarsh portal fetch skipped for {url}: {exc}", file=sys.stderr)
-    return found[:12]
-
-
-def fetch_prabhat_khabar_daily_hindi(target_date: str) -> str:
-    """Fetches Prabhat Khabar's structured Hindi 'Today Current Affairs' article for target_date."""
-    y, m, d = [int(x) for x in target_date.split("-")]
-    month_en = ENGLISH_MONTH_NAMES[m - 1].lower()
-    slug_variants = [f"{d}-{month_en}", f"{d:02d}-{month_en}"]
-    try:
-        index_html = http_get("https://www.prabhatkhabar.com/education/current-affairs", timeout=18)
-        hrefs = re.findall(
-            r'href="(https://www\.prabhatkhabar\.com/education/(?:current-affairs/)?[^"]*current-affairs[^"]*)"',
-            index_html,
-            re.I,
-        )
-        matched_url = next(
-            (h for h in hrefs if any(sv in h.lower() for sv in slug_variants)),
-            "",
-        )
-        if not matched_url:
-            return ""
-        article_html = http_get(matched_url, timeout=18)
-        chunks = re.findall(r">([^<]{30,900})<", article_html)
-        hindi_lines: list[str] = []
-        for raw_c in chunks:
-            txt = _strip_tags(raw_c)
-            if len(re.findall(r"[\u0900-\u097F]", txt)) < 12:
-                continue
-            if any(
-                skip in txt
-                for skip in (
-                    "Google पर पसंदीदा",
-                    "ताजा खबरें अपने मोबाइल",
-                    "व्हाट्सएप चैनल",
-                    "फेसबुक पेज",
-                    "देश-दुनिया में हर दिन कई महत्वपूर्ण",
-                )
-            ):
-                continue
-            if txt not in hindi_lines:
-                hindi_lines.append(txt)
-        return "\n".join(hindi_lines[:45])[:12000]
-    except Exception as exc:
-        print(f"Prabhat Khabar daily fetch skipped for {target_date}: {exc}", file=sys.stderr)
-        return ""
-
-
-def fetch_google_news_hindi_context(target_date: str, category: str) -> list[str]:
-    """Fetches date-matched Hindi headlines from Google News RSS for verified grounding."""
-    y, m, d = [int(x) for x in target_date.split("-")]
-    target_dt = dt.date(y, m, d)
-    queries = (
-        [
-            f'("राजस्थान" OR "भजनलाल शर्मा" OR "जयपुर" OR "RPSC" OR "जोधपुर" OR "उदयपुर")',
-            'site:drishtiias.com राजस्थान',
-        ]
-        if category == "rajasthan"
-        else [
-            f'("करेंट अफेयर्स" OR "Current Affairs") ("{d} {ENGLISH_MONTH_NAMES[m-1]}" OR "{d} दिसंबर")',
-            '("GK Today" OR "Drishti IAS") (भारत OR रक्षा OR विज्ञान OR पुरस्कार OR सम्मेलन OR नियुक्ति)',
-        ]
-    )
-    lines: list[str] = []
-    seen_titles: set[str] = set()
-    for q in queries:
-        url = "https://news.google.com/rss/search?q=" + urllib.parse.quote(q) + "&hl=hi&gl=IN&ceid=IN:hi"
-        try:
-            raw = http_get(url, timeout=18)
-            root = ET.fromstring(raw)
-            for it in root.findall(".//item"):
-                title = _strip_tags(it.findtext("title") or "")
-                pub_raw = (it.findtext("pubDate") or "").strip()
-                if not title or title in seen_titles:
-                    continue
-                if pub_raw:
-                    try:
-                        pub_dt = email.utils.parsedate_to_datetime(pub_raw).astimezone(IST_TZ).date()
-                        if abs((target_dt - pub_dt).days) > 2:
-                            continue
-                    except Exception:
-                        pass
-                # Skip horoscopes, weather & school holiday clickbait
-                if any(b in title.lower() for b in ("rashifal", "राशिफल", "कोहरे", "मौसम", "school holiday", "लव राशिफल")):
-                    continue
-                seen_titles.add(title)
-                lines.append(f"- {title}")
-                if len(lines) >= 22:
-                    return lines
-        except Exception as exc:
-            print(f"GNews RSS skipped: {exc}", file=sys.stderr)
-    return lines
-
-
-def gather_grounded_context(
-    target_date: str, category: str, class_info: dict[str, str]
-) -> str:
-    parts: list[str] = []
-    transcript = (class_info.get("transcriptSnippet") or "").strip()
-    if transcript:
-        parts.append(f"=== YouTube क्लास ट्रांसक्रिप्ट ===\n{transcript[:14000]}")
-    desc = (class_info.get("description") or "").strip()
-    if desc:
-        clean_desc = re.sub(r"https?://\S+", "", desc)
-        clean_desc = re.sub(r"\s+", " ", clean_desc).strip()
-        if clean_desc:
-            parts.append(f"=== YouTube क्लास विवरण ===\n{clean_desc[:1500]}")
-
-    utk = fetch_utkarsh_portal_headlines(target_date, category)
-    if utk:
-        parts.append("=== Utkarsh Classes पोर्टल मुख्य बिंदु ===\n" + "\n".join(f"- {x}" for x in utk))
-
-    if category == "national_international":
-        pk = fetch_prabhat_khabar_daily_hindi(target_date)
-        if pk:
-            parts.append(f"=== दैनिक करेंट अफेयर्स हिंदी बुलेटिन ({target_date}) ===\n{pk}")
-
-    gnews = fetch_google_news_hindi_context(target_date, category)
-    if gnews:
-        parts.append("=== सत्यापित ताज़ा समाचार हेडलाइंस ===\n" + "\n".join(gnews))
-
-    return "\n\n".join(parts)[:24000]
 
 
 def load_firebase_ai_config() -> dict[str, str] | None:
@@ -875,11 +870,13 @@ def load_firebase_ai_config() -> dict[str, str] | None:
         return None
 
 
-def call_gemini_generate(
-    prompt: str,
+def call_gemini_parts(
+    parts: list[dict[str, Any]],
     fb_cfg: dict[str, str] | None,
     gemini_key: str,
     use_json_schema: bool = True,
+    use_google_search: bool = False,
+    timeout: int = 90,
 ) -> str:
     schema = {
         "type": "OBJECT",
@@ -902,32 +899,43 @@ def call_gemini_generate(
     }
     gen_cfg: dict[str, Any] = {
         "temperature": 0.0,
-        "maxOutputTokens": 8192,
+        "maxOutputTokens": 12288,
     }
-    if use_json_schema:
+    if use_json_schema and not use_google_search:
         gen_cfg["responseMimeType"] = "application/json"
         gen_cfg["responseSchema"] = schema
 
-    targets: list[tuple[str, dict[str, str], dict[str, Any]]] = []
+    sys_inst = {"parts": [{"text": ANDROID_SYSTEM_PROMPT}]}
+    base_payload: dict[str, Any] = {
+        "systemInstruction": sys_inst,
+        "contents": [{"role": "user", "parts": parts}],
+        "generationConfig": gen_cfg,
+    }
+    if use_google_search:
+        base_payload["tools"] = [{"google_search": {}}]
+
+    targets: list[tuple[str, dict[str, str], dict[str, Any], str]] = []
     if fb_cfg:
         for model, t_level in [("gemini-4-hydrogen", "LOW"), ("gemini-3.5-flash-lite", "MINIMAL")]:
             url = f"https://firebasevertexai.googleapis.com/v1beta/projects/{fb_cfg['project_id']}/models/{model}:generateContent"
-            cfg_copy = {**gen_cfg, "thinkingConfig": {"thinkingLevel": t_level}}
+            p_copy = json.loads(json.dumps(base_payload))
+            p_copy["generationConfig"]["thinkingConfig"] = {"thinkingLevel": t_level}
             headers = {
                 "x-goog-api-key": fb_cfg["api_key"],
                 "X-Android-Package": fb_cfg["package_name"],
                 "X-Firebase-AppId": fb_cfg["app_id"],
             }
-            targets.append((url, headers, {"contents": [{"role": "user", "parts": [{"text": prompt}]}], "generationConfig": cfg_copy}))
+            targets.append((url, headers, p_copy, f"Firebase:{model}"))
 
     if gemini_key:
-        for model in ["gemini-3.5-flash-lite", "gemini-2.5-flash"]:
+        for model in ["gemini-2.5-flash", "gemini-3-flash-preview", "gemini-3.5-flash-lite"]:
             url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={urllib.parse.quote(gemini_key)}"
-            targets.append((url, {}, {"contents": [{"parts": [{"text": prompt}]}], "generationConfig": gen_cfg}))
+            p_copy = json.loads(json.dumps(base_payload))
+            targets.append((url, {}, p_copy, f"GeminiAPI:{model}"))
 
-    for idx, (url, hdrs, body) in enumerate(targets):
+    for idx, (url, hdrs, body, label) in enumerate(targets):
         try:
-            resp = http_post_json(url, body, headers=hdrs, timeout=65)
+            resp = http_post_json(url, body, headers=hdrs, timeout=timeout)
             raw_text = "\n".join(
                 p.get("text", "")
                 for p in resp.get("candidates", [{}])[0].get("content", {}).get("parts", [])
@@ -935,59 +943,37 @@ def call_gemini_generate(
             if raw_text:
                 return raw_text
         except urllib.error.HTTPError as exc:
-            err_body = exc.read().decode("utf-8", errors="replace")[:200]
-            print(f"Gemini attempt {idx + 1} HTTP {exc.code}: {err_body}", file=sys.stderr)
+            err_body = exc.read().decode("utf-8", errors="replace")[:240]
+            print(f"Gemini {label} (attempt {idx + 1}) HTTP {exc.code}: {err_body}", file=sys.stderr)
             if exc.code == 429:
-                time.sleep(4)
+                time.sleep(5)
         except Exception as exc:
-            print(f"Gemini attempt {idx + 1} skipped: {exc}", file=sys.stderr)
+            print(f"Gemini {label} (attempt {idx + 1}) skipped: {exc}", file=sys.stderr)
     return ""
 
 
-def generate_via_gemini_ai(
+def parse_structured_qa_response(
+    raw_text: str,
     target_date: str,
     category: str,
-    class_info: dict[str, str],
-    fb_cfg: dict[str, str] | None,
-    gemini_key: str,
-) -> dict[str, Any] | None:
-    if not fb_cfg and not gemini_key:
-        return None
-    video_title = class_info.get("title", "")
-    video_url = class_info.get("videoUrl", "")
-    grounded = gather_grounded_context(target_date, category, class_info)
-    if not grounded or len(grounded) < 120:
-        print(f"Insufficient grounded source text for {target_date}_{category}", file=sys.stderr)
-        return None
-
-    cat_hi = (
-        "राजस्थान करंट अफेयर्स (RPSC/RAS/REET/Patwar — केवल राजस्थान राज्य से जुड़ी योजनाएं, नियुक्तियां, परियोजनाएं, पुरस्कार व समाचार)"
-        if category == "rajasthan"
-        else "राष्ट्रीय एवं अंतर्राष्ट्रीय करंट अफेयर्स (SSC/UPSC/Railway — Utkarsh Kumar Gaurav Sir स्तर के प्रमुख प्रश्न)"
-    )
-    prompt = (
-        f"आप प्रतियोगी परीक्षाओं के विशेषज्ञ हिंदी करंट अफेयर शिक्षक हैं।\n"
-        f"तारीख: {target_date}\n"
-        f"श्रेणी: {cat_hi}\n"
-        + (f"क्लास शीर्षक: {video_title}\n" if video_title else "")
-        + "\nनियम:\n"
-        "1. नीचे दिए गए सत्यापित संदर्भ स्रोतों से ही परीक्षा-उपयोगी 8 से 10 प्रमुख करंट अफेयर प्रश्न-उत्तर बनाएं। कोई काल्पनिक या असत्यापित तथ्य न जोड़ें।\n"
-        "2. प्रत्येक प्रश्न का उत्तर अति-संक्षिप्त (1 से 5 शब्द — नाम, स्थान, तिथि या आंकड़ा) रखें ताकि आसानी से याद व MCQ बन सके।\n"
-        "3. keyPoints में 2 से 3 संक्षिप्त मुख्य बिंदु दें और प्रमुख नाम/स्थान/आंकड़े को **bold** में लिखें।\n"
-        "4. केवल शुद्ध देवनागरी हिंदी का प्रयोग करें (कोई राशिफल, मौसम या विज्ञापन शामिल न करें)।\n\n"
-        f"{grounded}"
-    )
-
-    raw_text = call_gemini_generate(prompt, fb_cfg, gemini_key, use_json_schema=True)
+) -> list[dict[str, Any]]:
     if not raw_text:
-        return None
+        return []
+    cleaned = raw_text.strip()
+    if cleaned.startswith("```json"):
+        cleaned = cleaned[7:]
+    elif cleaned.startswith("```"):
+        cleaned = cleaned[3:]
+    if cleaned.endswith("```"):
+        cleaned = cleaned[:-3]
+    cleaned = cleaned.strip()
 
     items: list[dict[str, Any]] = []
-    m = re.search(r"\{[\s\S]*\}", raw_text)
+    m = re.search(r"\{[\s\S]*\}", cleaned)
     if m:
         try:
             parsed = json.loads(m.group(0))
-            for idx, it in enumerate(parsed.get("items", []), start=1):
+            for it in parsed.get("items", []):
                 raw_t = re.sub(r"^\d{1,2}[.)]\s*", "", str(it.get("title", "")).replace("**", "").strip())
                 q = str(it.get("question", "")).strip()
                 a = str(it.get("answer", "")).replace("**", "").strip()
@@ -1001,17 +987,16 @@ def generate_via_gemini_ai(
                     if cleaned_p.count("**") % 2 == 1 and "**" in cleaned_p:
                         cleaned_p = "**" + cleaned_p if not cleaned_p.startswith("**") else cleaned_p.replace("**", "", 1)
                     kps.append(f"• {cleaned_p}")
-                detail_str = ("• मुख्य बिंदु एवं नोट्स\n" + "\n".join(kps)) if kps else (
-                    "• मुख्य बिंदु एवं नोट्स\n• " + str(it.get("detail", "")).strip()
-                    if str(it.get("detail", "")).strip()
-                    else f"• मुख्य बिंदु एवं नोट्स\n• सही उत्तर: **{a}**"
+                detail_str = "\n".join(kps) if kps else (
+                    str(it.get("detail", "")).strip() or f"• सही उत्तर: **{a}**"
                 )
+                num = len(items) + 1
                 cand_item = {
-                    "id": f"ai_{target_date}_{category}_{idx}",
-                    "title": f"{idx}. {raw_t or q[:65]}",
-                    "question": q,
-                    "answer": a,
-                    "detail": detail_str,
+                    "id": f"ai_{target_date}_{category}_{num}",
+                    "title": f"{num}. {raw_t or q.replace('?', '')[:70]}",
+                    "question": q[:1000],
+                    "answer": a[:500],
+                    "detail": detail_str[:3500],
                 }
                 if not is_corrupted_item(cand_item):
                     items.append(cand_item)
@@ -1022,22 +1007,209 @@ def generate_via_gemini_ai(
         fallback_recs = parse_share_turns_to_records([f"तारीख: {target_date}\n{raw_text}"], int(target_date[:4]))
         if fallback_recs:
             items = fallback_recs[0].get("items", [])
+    return items
+
+
+def split_transcript_chunks(text: str, max_chars: int = 18000) -> list[str]:
+    if len(text) <= max_chars:
+        return [text]
+    chunks: list[str] = []
+    start = 0
+    while start < len(text):
+        raw_end = min(start + max_chars, len(text))
+        if raw_end < len(text):
+            nl = text.rfind("\n", start + max_chars // 2, raw_end)
+            sp = text.rfind(" ", start + max_chars // 2, raw_end)
+            end = nl if nl > 0 else (sp if sp > 0 else raw_end)
+        else:
+            end = raw_end
+        piece = text[start:end].strip()
+        if piece:
+            chunks.append(piece)
+        start = raw_end if end <= start else end
+    return chunks or [text]
+
+
+def verify_qa_items_with_gemini(
+    items: list[dict[str, Any]],
+    video_url: str,
+    target_date: str,
+    category: str,
+    fb_cfg: dict[str, str] | None,
+    gemini_key: str,
+) -> list[dict[str, Any]]:
+    if not items:
+        return items
+    cat_label = CHANNELS[category]["labelHi"]
+    draft_lines = []
+    for idx, item in enumerate(items, start=1):
+        draft_lines.append(f"{idx}. शीर्षक: {item['title']}")
+        draft_lines.append(f"प्रश्न: {item['question']}")
+        draft_lines.append(f"उत्तर: {item['answer']}")
+        if item.get("detail"):
+            draft_lines.append(f"मुख्य बिंदु: {item['detail']}")
+        draft_lines.append("")
+
+    verify_prompt = (
+        f"तारीख: {target_date} | श्रेणी: {cat_label}\n"
+        "महत्वपूर्ण निर्देश: प्रत्येक प्रश्न में दिए गए गाँव, तहसील, जिला, व्यक्ति का नाम, पुरस्कार और तारीख को Google Search से अवश्य सत्यापित करें। यदि कोई गाँव गलत जिले से जुड़ा हो (जैसे लाम्पोलाई को जैसलमेर की जगह सही जिला नागौर), तो उसे सही करके ही लिखें।\n"
+        + (f"YouTube क्लास लिंक: {video_url}\n" if video_url else "")
+        + "नीचे दिए गए करंट अफेयर प्रश्न-उत्तरों के सभी तथ्यों (व्यक्ति का नाम, गाँव, जिला, स्थान, पुरस्कार, तारीख और आंकड़े) को Google Search से क्रॉस-चेक करें।\n"
+        + "यदि कोई गाँव/जिला/नाम YouTube ऑटो-कैप्शन त्रुटि के कारण गलत हो, तो उसे सही करें; अन्यथा ज्यों का त्यों रखें।\n"
+        + 'आउटपुट केवल मान्य JSON में दें: {"items":[{"title":"...","question":"...","answer":"...","keyPoints":["..."]}]}\n\n'
+        + "\n".join(draft_lines)
+    )
+    raw = call_gemini_parts(
+        parts=[{"text": verify_prompt}],
+        fb_cfg=fb_cfg,
+        gemini_key=gemini_key,
+        use_json_schema=False,
+        use_google_search=True,
+        timeout=55,
+    )
+    verified = parse_structured_qa_response(raw, target_date, category)
+    return verified if len(verified) >= max(2, len(items) // 2) else items
+
+
+def generate_via_gemini_ai(
+    target_date: str,
+    category: str,
+    class_info: dict[str, str],
+    fb_cfg: dict[str, str] | None,
+    gemini_key: str,
+) -> dict[str, Any] | None:
+    if not fb_cfg and not gemini_key:
+        return None
+    video_title = (class_info.get("title") or "").strip()
+    video_url = normalize_youtube_url(class_info.get("videoUrl") or "")
+    author = (class_info.get("author") or CHANNELS[category]["handle"]).strip()
+    desc = re.sub(r"\s+", " ", re.sub(r"https?://\S+", "", class_info.get("description") or "")).strip()[:1500]
+    transcript = (class_info.get("transcriptSnippet") or "").strip()
+    is_revision = is_revision_or_maha_revision_class(video_title)
+
+    category_scope = {
+        (True, "rajasthan"): "राजस्थान करंट अफेयर (रिवीजन / महारिवीजन क्लास — शुरुआत से अंत तक सभी प्रश्न शामिल करें)",
+        (True, "national_international"): "राष्ट्रीय एवं अंतर्राष्ट्रीय करंट अफेयर (रिवीजन / महारिवीजन क्लास — शुरुआत से अंत तक सभी पढ़ाए गए प्रश्न शामिल करें)",
+        (False, "rajasthan"): "राजस्थान करंट अफेयर (क्लास में पढ़ाए गए राजस्थान के सभी प्रमुख करंट अफेयर प्रश्न)",
+        (False, "national_international"): "राष्ट्रीय एवं अंतर्राष्ट्रीय करंट अफेयर (वीडियो में ठीक 20 मिनट के बाद चर्चा किए गए प्रमुख प्रश्न)",
+    }[(is_revision, category)]
+
+    items: list[dict[str, Any]] = []
+
+    # Path A: Chunked YouTube Hindi Transcript (exact Android logic)
+    if len(transcript) >= 250:
+        limit = 52000 if is_revision else 28000
+        chunks = split_transcript_chunks(transcript[:limit], max_chars=18000)
+        seen_qs: set[str] = set()
+        for idx, chunk in enumerate(chunks):
+            if idx > 0:
+                time.sleep(8)
+            user_prompt = (
+                f"तारीख: {target_date}\n"
+                f"श्रेणी: {category_scope}\n"
+                f"क्लास शीर्षक: {video_title}\n"
+                f"चैनल: {author}\n"
+                + (f"भाग: {idx + 1} / {len(chunks)}\n" if len(chunks) > 1 else "")
+                + f"\nमुख्य कार्य:\n{prompt_instruction_for_category(category, is_revision)}\n\n"
+                + f"--- क्लास हिंदी ट्रांसक्रिप्ट (केवल इसी से तथ्य लें) ---\n{chunk}\n\n"
+                + (
+                    "महत्वपूर्ण: चूंकि यह रिवीजन/महारिवीजन क्लास है, इसलिए ट्रांसक्रिप्ट में पढ़ाए गए प्रत्येक प्रश्न को शामिल करें। कोई अनुमानित या काल्पनिक तथ्य न जोड़ें।"
+                    if is_revision
+                    else "महत्वपूर्ण: केवल ऊपर दिए गए ट्रांसक्रिप्ट में पढ़ाए गए वास्तविक करंट अफेयर प्रश्न-उत्तर और बोल्ड मुख्य बिंदु ही बनाएं। कोई अनुमानित या काल्पनिक तथ्य न जोड़ें।"
+                )
+            )
+            raw = call_gemini_parts([{"text": user_prompt}], fb_cfg, gemini_key, use_json_schema=True, timeout=75)
+            for it in parse_structured_qa_response(raw, target_date, category):
+                qk = it["question"].strip().lower()
+                if qk not in seen_qs:
+                    seen_qs.add(qk)
+                    items.append(it)
+
+    # Path B: Direct YouTube Video Understanding via fileData (`video/mp4`) — identical to Android!
+    if not items and video_url:
+        print(f"Running Path B (Direct YouTube fileData) for {target_date}_{category}: {video_url}")
+        if is_revision:
+            tail_rule = "महत्वपूर्ण: यह रिवीजन / महारिवीजन क्लास है। वीडियो में 00:00 से अंत तक पढ़ाए गए सभी करंट अफेयर्स प्रश्नों को बिना एक भी प्रश्न छोड़े शामिल करें। केवल वीडियो में वास्तव में पढ़ाए गए तथ्य ही लिखें।"
+        elif category == "national_international":
+            tail_rule = "महत्वपूर्ण: वीडियो के शुरुआती 20 मिनट (00:00 से 20:00) का परिचय व पुराना रिवीजन छोड़कर, ठीक 20:00 के बाद पढ़ाए गए आज के सभी प्रमुख करंट अफेयर्स प्रश्नों को पूरी डिटेल के साथ बना कर दो। केवल वीडियो में पढ़ाए गए वास्तविक तथ्य ही लिखें।"
+        else:
+            tail_rule = "महत्वपूर्ण: इस राजस्थान करंट अफेयर क्लास वीडियो में शुरुआत से अंत तक पढ़ाए गए सभी प्रमुख प्रश्नों की सूची थोड़ी डिटेल में बना कर दो। केवल वीडियो में पढ़ाए गए वास्तविक तथ्य ही लिखें।"
+
+        direct_video_prompt = (
+            f"तारीख: {target_date}\n"
+            f"श्रेणी: {category_scope}\n"
+            + (f"क्लास शीर्षक: {video_title}\n" if video_title else "")
+            + (f"चैनल: {author}\n" if author else "")
+            + f"\nमुख्य कार्य:\n{prompt_instruction_for_category(category, is_revision)}\n\n"
+            + tail_rule
+        )
+        parts = [
+            {"fileData": {"mimeType": "video/mp4", "fileUri": video_url}},
+            {"text": direct_video_prompt},
+        ]
+        raw = call_gemini_parts(parts, fb_cfg, gemini_key, use_json_schema=True, timeout=110)
+        items = parse_structured_qa_response(raw, target_date, category)
+
+    # Path C: Grounded Google Search ONLY scoped to this Utkarsh class (if Path A & B failed)
+    if not items and (video_url or video_title):
+        print(f"Running Path C (Class-scoped Google Search) for {target_date}_{category}")
+        cat_label = CHANNELS[category]["labelHi"]
+        search_prompt = (
+            f"तारीख: {target_date}\n"
+            f"श्रेणी: {cat_label}\n"
+            + (f"यूट्यूब क्लास शीर्षक: {video_title}\n" if video_title else "")
+            + (f"चैनल: {author}\n" if author else "")
+            + (f"क्लास लिंक: {video_url}\n" if video_url else "")
+            + (f"क्लास विवरण: {desc}\n" if desc else "")
+            + f"\nमुख्य कार्य:\n{prompt_instruction_for_category(category, is_revision)}\n\n"
+            + f"Google Search का उपयोग करके उपरोक्त तारीख ({target_date}) और इस Utkarsh क्लास ({video_title}) के सत्यापित, वास्तविक करंट अफेयर्स प्रश्न-उत्तर ही लिखें। कोई भी काल्पनिक या असत्यापित तथ्य न लिखें।\n"
+            + "आउटपुट केवल नीचे दिए गए 4-लाइन हिंदी फ़ॉर्मेट में दें (बिना किसी अतिरिक्त भूमिका या लिंक के):\n"
+            + "1. संक्षिप्त हिंदी शीर्षक\n"
+            + "प्रश्न: स्पष्ट प्रतियोगी परीक्षा प्रश्न?\n"
+            + "उत्तर: सटीक संक्षिप्त उत्तर\n"
+            + "विवरण: • **प्रमुख तथ्य 1** • **प्रमुख तथ्य 2**"
+        )
+        raw = call_gemini_parts(
+            [{"text": search_prompt}],
+            fb_cfg,
+            gemini_key,
+            use_json_schema=False,
+            use_google_search=True,
+            timeout=70,
+        )
+        items = parse_structured_qa_response(raw, target_date, category)
 
     if not items:
         return None
+
+    # Re-number cleanly
+    for idx, it in enumerate(items, start=1):
+        clean_t = re.sub(r"^\d{1,2}[.)]\s*", "", it["title"]).strip()
+        it["id"] = f"ai_{target_date}_{category}_{idx}"
+        it["title"] = f"{idx}. {clean_t or it['question'][:70]}"
+
+    # Pass 2: Google Search fact verification
+    items = verify_qa_items_with_gemini(items, video_url, target_date, category, fb_cfg, gemini_key)
+    for idx, it in enumerate(items, start=1):
+        clean_t = re.sub(r"^\d{1,2}[.)]\s*", "", it["title"]).strip()
+        it["id"] = f"ai_{target_date}_{category}_{idx}"
+        it["title"] = f"{idx}. {clean_t or it['question'][:70]}"
+
     return {
         "id": f"{target_date}_{category}",
         "date": target_date,
         "category": category,
         "videoUrl": video_url,
         "createdAt": int(now_ist().timestamp() * 1000),
-        "items": items[:12],
+        "updatedAt": int(now_ist().timestamp() * 1000),
+        "engineVersion": ENGINE_VERSION,
+        "source": "youtube_video_ai",
+        "items": items[: (35 if is_revision else 15)],
     }
 
 
 def main() -> int:
     current = now_ist()
-    today_str = current.strftime("%Y-%m-%d")
     cutoff_date = (current.date() - dt.timedelta(days=5)).strftime("%Y-%m-%d")
     recent_dates = {
         (current.date() - dt.timedelta(days=offset)).strftime("%Y-%m-%d")
@@ -1054,11 +1226,16 @@ def main() -> int:
     by_id: dict[str, dict[str, Any]] = {}
     for rec in existing_data.get("records", []):
         if isinstance(rec, dict) and rec.get("id") and rec.get("items"):
-            by_id[rec["id"]] = rec
+            # Preserve curated gemini_share / dec 10-14 records or engineVersion >= 2 AI records;
+            # drop/replace old v1 generic web-scraped AI records so real YouTube video Q&As replace them.
+            first_id = str(rec["items"][0].get("id", "")) if rec["items"] else ""
+            is_old_ai_v1 = first_id.startswith("ai_") and int(rec.get("engineVersion", 1)) < ENGINE_VERSION
+            if not is_old_ai_v1:
+                by_id[rec["id"]] = rec
 
     classes_catalog: dict[str, dict[str, str]] = dict(existing_data.get("classes", {}) or {})
 
-    # 1. Pull curated Gemini Share snapshot batches (Dec 10–14 etc.)
+    # 1. Pull curated Gemini Share snapshot batches if still active
     share_texts = fetch_gemini_share_texts(DEFAULT_SHARE_URL, recent_dates)
     for rec in parse_share_turns_to_records(share_texts, current.year):
         prev = by_id.get(rec["id"])
@@ -1083,36 +1260,51 @@ def main() -> int:
 
     for t_date, cat in check_targets:
         key = f"{t_date}_{cat}"
-        if key not in classes_catalog:
+        existing_cls = classes_catalog.get(key)
+        needs_discovery = (
+            not existing_cls
+            or not existing_cls.get("videoUrl")
+        )
+        if needs_discovery:
             cand = discover_utkarsh_class(cat, t_date)
             if cand:
-                v_title, v_url, v_desc = cand
-                min_ms = 0 if (cat == "rajasthan" or "रिवीजन" in v_title.lower() or "revision" in v_title.lower()) else 20 * 60 * 1000
-                transcript = fetch_caption_text(v_url, min_ms)
+                v_title, v_url, v_desc, v_author, tracks = cand
+                min_ms = resolve_transcript_start_offset_ms(cat, v_title)
+                transcript = fetch_caption_text(v_url, min_ms, prefetched_tracks=tracks)
                 classes_catalog[key] = {
                     "date": t_date,
                     "category": cat,
                     "title": v_title,
                     "videoUrl": v_url,
+                    "author": v_author,
                     "description": v_desc[:1500],
-                    "transcriptSnippet": transcript[:14000],
+                    "transcriptSnippet": transcript[:55000],
                 }
+        elif not existing_cls.get("transcriptSnippet") and existing_cls.get("videoUrl"):
+            v_title = existing_cls.get("title", "")
+            v_url = existing_cls["videoUrl"]
+            min_ms = resolve_transcript_start_offset_ms(cat, v_title)
+            transcript = fetch_caption_text(v_url, min_ms)
+            if transcript:
+                existing_cls["transcriptSnippet"] = transcript[:55000]
 
-    # 3. Synthesize missing recent dates via Firebase AI Logic (or GEMINI_API_KEY)
+    # 3. Synthesize missing/outdated recent dates via Firebase AI Logic + YouTube fileData / GEMINI_API_KEY
     fb_cfg = load_firebase_ai_config()
     gemini_key = os.environ.get("GEMINI_API_KEY", "").strip()
     generated_count = 0
     for t_date, cat in check_targets:
         key = f"{t_date}_{cat}"
-        if key not in by_id:
+        existing_rec = by_id.get(key)
+        needs_gen = existing_rec is None or int(existing_rec.get("engineVersion", 1)) < ENGINE_VERSION
+        if needs_gen and key in classes_catalog:
             if generated_count > 0:
                 time.sleep(3)
-            cls_info = classes_catalog.get(key, {})
+            cls_info = classes_catalog[key]
             gen = generate_via_gemini_ai(t_date, cat, cls_info, fb_cfg, gemini_key)
             if gen:
                 by_id[gen["id"]] = gen
                 generated_count += 1
-                print(f"Generated {len(gen['items'])} Q&As for {key}")
+                print(f"Generated {len(gen['items'])} Q&As for {key} (source={gen.get('source')})")
 
     # Retain 5-day window + starter reference (2026-12-10)
     kept_records = [
@@ -1130,6 +1322,7 @@ def main() -> int:
 
     output = {
         "updatedAtIst": format_ist_label(current),
+        "engineVersion": ENGINE_VERSION,
         "records": kept_records,
         "classes": kept_classes,
     }

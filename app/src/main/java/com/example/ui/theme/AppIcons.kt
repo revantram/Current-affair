@@ -590,4 +590,18 @@ object AppIcons {
             }
         }
     }
+
+    val Check: ImageVector by lazy {
+        vectorIcon("Check") {
+            fillPath {
+                moveTo(9f, 16.17f)
+                lineTo(4.83f, 12f)
+                lineTo(3.41f, 13.41f)
+                lineTo(9f, 19f)
+                lineTo(21f, 7f)
+                lineTo(19.59f, 5.59f)
+                close()
+            }
+        }
+    }
 }

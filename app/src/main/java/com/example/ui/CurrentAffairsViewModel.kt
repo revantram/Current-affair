@@ -200,6 +200,15 @@ class CurrentAffairsViewModel(
     private val _staleSnapshotLatestDate = MutableStateFlow<String?>(null)
     val staleSnapshotLatestDate: StateFlow<String?> = _staleSnapshotLatestDate.asStateFlow()
 
+    private val _cloudSyncToken = MutableStateFlow("")
+    val cloudSyncToken: StateFlow<String> = _cloudSyncToken.asStateFlow()
+
+    private val _cloudLastSyncStatus = MutableStateFlow("")
+    val cloudLastSyncStatus: StateFlow<String> = _cloudLastSyncStatus.asStateFlow()
+
+    private val _isCloudSyncing = MutableStateFlow(false)
+    val isCloudSyncing: StateFlow<Boolean> = _isCloudSyncing.asStateFlow()
+
     val dailyRecordsState: StateFlow<DataUiState<List<DailyRecord>>> =
         repository.observeDailyRecords()
             .map<List<DailyRecord>, DataUiState<List<DailyRecord>>> { records ->
@@ -278,6 +287,8 @@ class CurrentAffairsViewModel(
     private var lastFailedVideoUrl: String = ""
     private var lastFailedCategory: CurrentAffairCategory? = null
     private var lastFailedIsRevision: Boolean = false
+    private var cloudPushJob: Job? = null
+    private var localTombstones: MutableMap<String, Long> = mutableMapOf()
 
     init {
         DailyGeminiSyncJobService.scheduleNextSync(appContext)
@@ -310,6 +321,16 @@ class CurrentAffairsViewModel(
             }
         }
         viewModelScope.launch {
+            localPrefs.cloudSyncToken.collect { token ->
+                _cloudSyncToken.value = token
+            }
+        }
+        viewModelScope.launch {
+            localPrefs.cloudLastSyncStatus.collect { status ->
+                _cloudLastSyncStatus.value = status
+            }
+        }
+        viewModelScope.launch {
             repository.purgeCorruptedRecords()
             repository.seedInitial10DecIfMissing()
             val savedRepo = localPrefs.githubRepo.first()
@@ -317,9 +338,14 @@ class CurrentAffairsViewModel(
             val savedShareUrl = localPrefs.geminiShareUrl.first()
             _geminiShareUrl.value = savedShareUrl
             _customIosShareUrl.value = localPrefs.customIosShareUrl.first()
+            _cloudSyncToken.value = localPrefs.cloudSyncToken.first()
+            localTombstones = SyncAndVersionEngine
+                .parseTombstonesJson(localPrefs.cloudDeletedTombstonesJson.first())
+                .toMutableMap()
 
             checkForAppUpdates(manual = false)
             runAutomaticScheduleSync()
+            syncCloudNow(manual = false)
         }
         startScheduledSyncWatcher()
     }
@@ -1031,6 +1057,7 @@ class CurrentAffairsViewModel(
                                 lastFailedVideoUrl = ""
                                 lastFailedCategory = null
                                 lastFailedIsRevision = false
+                                onRecordSavedClearTombstoneAndPush(result.date, result.category)
                                 repository.addCopyHistory(
                                     date = result.date,
                                     category = result.category,
@@ -1188,6 +1215,7 @@ class CurrentAffairsViewModel(
                 items = batch.items
             )
             if (saveRes.isSuccess) {
+                onRecordSavedClearTombstoneAndPush(batch.date, batch.category)
                 repository.addCopyHistory(
                     date = batch.date,
                     category = batch.category,
@@ -1346,6 +1374,7 @@ class CurrentAffairsViewModel(
                 items = batch.items
             )
             if (saveRes.isSuccess) {
+                onRecordSavedClearTombstoneAndPush(batch.date, batch.category)
                 totalQuestions += batch.items.size
                 if (batch.date == today) {
                     todayQuestions += batch.items.size
@@ -1443,6 +1472,7 @@ class CurrentAffairsViewModel(
                             items = result.items
                         )
                         if (saveRes.isSuccess) {
+                            onRecordSavedClearTombstoneAndPush(result.date, result.category)
                             repository.addCopyHistory(
                                 date = result.date,
                                 category = result.category,
@@ -1497,6 +1527,28 @@ class CurrentAffairsViewModel(
         val trimmed = sharedText.trim()
         if (trimmed.isBlank()) return
         _activeTab.value = BottomNavTab.HOME
+
+        val shareRecords = SyncAndVersionEngine.decodeShareableWebPayloadFragment(trimmed)
+        if (shareRecords.isNotEmpty()) {
+            viewModelScope.launch {
+                var imported = 0
+                for (rec in shareRecords) {
+                    if (repository.upsertSyncedDailyRecord(rec).isSuccess) {
+                        imported += rec.items.size
+                    }
+                }
+                if (imported > 0) {
+                    val newest = shareRecords.maxByOrNull { it.date }
+                    if (newest != null) {
+                        _selectedCategory.value = newest.categoryEnum()
+                        selectDateAndFocusMonth(newest.date)
+                    }
+                    showToast("शेयर लिंक से $imported प्रश्न सेव हो गए ✓")
+                    scheduleCloudPush()
+                }
+            }
+            return
+        }
 
         val geminiUrl = GeminiShareSyncEngine.extractGeminiShareUrl(trimmed)
         val youtubeUrl = SyncAndVersionEngine.extractYouTubeWatchUrl(trimmed)
@@ -1595,6 +1647,7 @@ class CurrentAffairsViewModel(
                     )
                     if (res.isSuccess) {
                         total += batch.items.size
+                        onRecordSavedClearTombstoneAndPush(batch.date, batch.category)
                         if (batch.date == today) {
                             _staleSnapshotLatestDate.value = null
                         }
@@ -1627,6 +1680,7 @@ class CurrentAffairsViewModel(
                 items = items
             )
             if (res.isSuccess) {
+                onRecordSavedClearTombstoneAndPush(selectedDateNow, selectedCatNow)
                 if (selectedDateNow == SyncAndVersionEngine.todayDateIst()) {
                     _staleSnapshotLatestDate.value = null
                 }
@@ -1655,6 +1709,7 @@ class CurrentAffairsViewModel(
         _backgroundTheme.value = theme
         viewModelScope.launch {
             localPrefs.saveBackgroundTheme(theme)
+            scheduleCloudPush()
         }
     }
 
@@ -1662,6 +1717,7 @@ class CurrentAffairsViewModel(
         _fontSize.value = fontSize
         viewModelScope.launch {
             localPrefs.saveFontSize(fontSize)
+            scheduleCloudPush()
         }
     }
 
@@ -1682,19 +1738,31 @@ class CurrentAffairsViewModel(
         viewModelScope.launch {
             if (existing != null) {
                 val res = repository.unpinItem(existing.id)
-                if (res.isSuccess) showToast("महत्वपूर्ण संग्रह से हटाया गया")
+                if (res.isSuccess) {
+                    showToast("महत्वपूर्ण संग्रह से हटाया गया")
+                    scheduleCloudPush()
+                }
             } else {
                 val res = repository.pinItem(item, date, category, videoUrl)
-                if (res.isSuccess) showToast("पिन किया गया (5-दिन डिलीट से सुरक्षित)")
+                if (res.isSuccess) {
+                    showToast("पिन किया गया (5-दिन डिलीट से सुरक्षित)")
+                    scheduleCloudPush()
+                }
             }
         }
     }
 
     fun deleteDailyRecord(record: DailyRecord) {
         viewModelScope.launch {
+            val now = System.currentTimeMillis()
             val res = repository.deleteDailyRecord(record.id)
             if (res.isSuccess) {
+                localTombstones[record.id] = now
+                localPrefs.saveCloudDeletedTombstonesJson(
+                    SyncAndVersionEngine.serializeTombstonesJson(localTombstones)
+                )
                 showToast("${record.date} के नोट्स हटा दिए गए")
+                scheduleCloudPush()
             } else {
                 showToast("नोट्स हटाने में त्रुटि आई")
             }
@@ -1704,7 +1772,172 @@ class CurrentAffairsViewModel(
     fun unpinById(pinDocId: String) {
         viewModelScope.launch {
             val res = repository.unpinItem(pinDocId)
-            if (res.isSuccess) showToast("महत्वपूर्ण संग्रह से हटाया गया")
+            if (res.isSuccess) {
+                showToast("महत्वपूर्ण संग्रह से हटाया गया")
+                scheduleCloudPush()
+            }
+        }
+    }
+
+    fun saveCloudSyncToken(token: String) {
+        val clean = token.trim()
+        _cloudSyncToken.value = clean
+        viewModelScope.launch {
+            localPrefs.saveCloudSyncToken(clean)
+            if (clean.isNotBlank()) {
+                showToast("Cloud Sync टोकन सेव हुआ — सिंक हो रहा है...")
+                syncCloudNow(manual = true)
+            } else {
+                localPrefs.saveCloudLastSyncStatus("टोकन हटाया गया (सिर्फ रीड-ओनली फीड चालू)")
+                showToast("Cloud Sync टोकन हटाया गया")
+            }
+        }
+    }
+
+    private fun onRecordSavedClearTombstoneAndPush(date: String, category: CurrentAffairCategory) {
+        val docId = "${date}_${category.wireValue}"
+        if (localTombstones.remove(docId) != null) {
+            viewModelScope.launch {
+                localPrefs.saveCloudDeletedTombstonesJson(
+                    SyncAndVersionEngine.serializeTombstonesJson(localTombstones)
+                )
+            }
+        }
+        scheduleCloudPush()
+    }
+
+    private fun scheduleCloudPush() {
+        val token = _cloudSyncToken.value.trim()
+        if (token.isBlank()) return
+        cloudPushJob?.cancel()
+        cloudPushJob = viewModelScope.launch {
+            delay(650L)
+            pushLocalChangesToCloud()
+        }
+    }
+
+    private suspend fun pushLocalChangesToCloud() {
+        val token = _cloudSyncToken.value.trim()
+        if (token.isBlank()) return
+        val repo = _githubRepo.value.ifBlank { versionConfig.githubRepo }.ifBlank { DEFAULT_GITHUB_REPO }
+        val localRecs = repository.observeDailyRecords().first()
+        val localPins = repository.observePinnedItems().first()
+        val snap = SyncAndVersionEngine.CloudSyncSnapshot(
+            updatedAt = System.currentTimeMillis(),
+            records = localRecs,
+            pins = localPins,
+            deletedRecords = localTombstones.toMap(),
+            theme = _backgroundTheme.value.wireValue,
+            font = _fontSize.value.wireValue
+        )
+        val res = SyncAndVersionEngine.pushCloudSyncSnapshot(repo, token, snap)
+        if (res.isSuccess) {
+            val merged = res.getOrNull()
+            if (merged != null) {
+                localTombstones = merged.deletedRecords.toMutableMap()
+                localPrefs.saveCloudDeletedTombstonesJson(
+                    SyncAndVersionEngine.serializeTombstonesJson(localTombstones)
+                )
+            }
+            val label = "अंतिम क्लाउड सिंक: ${SyncAndVersionEngine.currentIstTimeLabel()} ✓"
+            _cloudLastSyncStatus.value = label
+            localPrefs.saveCloudLastSyncStatus(label)
+        } else {
+            val err = res.exceptionOrNull()?.message ?: "त्रुटि"
+            val label = "क्लाउड पुश त्रुटि: ${err.take(60)}"
+            _cloudLastSyncStatus.value = label
+            localPrefs.saveCloudLastSyncStatus(label)
+        }
+    }
+
+    fun syncCloudNow(manual: Boolean = true) {
+        if (_isCloudSyncing.value) return
+        viewModelScope.launch {
+            _isCloudSyncing.value = true
+            try {
+                val repo = _githubRepo.value.ifBlank { versionConfig.githubRepo }.ifBlank { DEFAULT_GITHUB_REPO }
+                val token = _cloudSyncToken.value.trim()
+
+                val feedRecords = runCatching {
+                    SyncAndVersionEngine.fetchRemoteFeedRecords(repo)
+                }.getOrDefault(emptyList())
+
+                val (cloudSnap, _) = runCatching {
+                    SyncAndVersionEngine.fetchCloudSyncSnapshot(repo, token)
+                }.getOrDefault(null to null)
+
+                val mergedTombstones = SyncAndVersionEngine.mergeTombstones(
+                    local = localTombstones,
+                    remote = cloudSnap?.deletedRecords.orEmpty()
+                ).toMutableMap()
+                localTombstones = mergedTombstones
+                localPrefs.saveCloudDeletedTombstonesJson(
+                    SyncAndVersionEngine.serializeTombstonesJson(mergedTombstones)
+                )
+
+                val localRecs = repository.observeDailyRecords().first()
+                var changedCount = 0
+                for (rec in localRecs) {
+                    val deletedAt = mergedTombstones[rec.id] ?: 0L
+                    if (deletedAt >= rec.updatedAtMillis && deletedAt > 0L) {
+                        repository.deleteDailyRecord(rec.id)
+                        changedCount++
+                    }
+                }
+
+                // Merge shared latest.json & cloud_sync.json records respecting tombstones and timestamps
+                val allRemote = SyncAndVersionEngine.mergeCloudRecords(
+                    localRecords = feedRecords,
+                    remoteRecords = cloudSnap?.records.orEmpty(),
+                    tombstones = mergedTombstones
+                )
+                val currentById = localRecs.associateBy { it.id }
+                for (rem in allRemote) {
+                    val localExisting = currentById[rem.id]
+                    val shouldApply = localExisting == null ||
+                        rem.updatedAtMillis > localExisting.updatedAtMillis ||
+                        (rem.updatedAtMillis == localExisting.updatedAtMillis && rem.items.size > localExisting.items.size)
+                    if (shouldApply && repository.upsertSyncedDailyRecord(rem).isSuccess) {
+                        changedCount++
+                    }
+                }
+
+                // Merge pins
+                if (cloudSnap != null && cloudSnap.pins.isNotEmpty()) {
+                    val existingPins = repository.observePinnedItems().first().map { it.id }.toSet()
+                    for (pin in cloudSnap.pins) {
+                        if (pin.id !in existingPins) {
+                            repository.upsertSyncedPinnedItem(pin)
+                            changedCount++
+                        }
+                    }
+                }
+
+                // If write token is configured, push combined snapshot back so iOS receives Android edits too
+                if (token.isNotBlank()) {
+                    pushLocalChangesToCloud()
+                } else {
+                    val label = "रीड-सिंक पूर्ण: ${SyncAndVersionEngine.currentIstTimeLabel()}"
+                    _cloudLastSyncStatus.value = label
+                    localPrefs.saveCloudLastSyncStatus(label)
+                }
+
+                if (manual) {
+                    showToast(
+                        if (changedCount > 0) "क्लाउड से $changedCount बदलाव सिंक हो गए ✓"
+                        else "Android व iOS डेटा पहले से सिंक है ✓"
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "syncCloudNow skipped: ${e.message}")
+                if (manual) {
+                    showToast("क्लाउड सिंक में त्रुटि आई (${e.message?.take(40) ?: "नेटवर्क"})")
+                }
+            } finally {
+                _isCloudSyncing.value = false
+            }
         }
     }
 

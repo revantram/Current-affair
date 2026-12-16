@@ -232,6 +232,72 @@ class CurrentAffairsRepository(
         }
     }
 
+    suspend fun upsertSyncedDailyRecord(record: DailyRecord): Result<Unit> {
+        return try {
+            if (!record.date.matches(Regex("^\\d{4}-\\d{2}-\\d{2}$"))) {
+                return Result.failure(IllegalArgumentException("Invalid date format"))
+            }
+            val cleanItems = record.items.filterNot { SyncAndVersionEngine.isCorruptedNonCurrentAffairsItem(it) }
+            if (cleanItems.isEmpty()) {
+                return Result.failure(IllegalArgumentException("No valid items"))
+            }
+            val cat = record.categoryEnum()
+            val docId = record.id.ifBlank { "${record.date}_${cat.wireValue}" }
+            val existing = dao.getDailyRecordById(docId)
+            if (existing != null && existing.updatedAtMillis > record.updatedAtMillis) {
+                return Result.success(Unit)
+            }
+            val incomingLink = SyncAndVersionEngine.extractCopyableClassLink(record.videoUrl)
+            val existingLink = existing?.videoUrl?.let { SyncAndVersionEngine.extractCopyableClassLink(it) }.orEmpty()
+            val cleanUrl = incomingLink.ifBlank { existingLink }.take(500)
+            val cleanVideoId = record.videoId.trim().take(200).ifBlank {
+                SyncAndVersionEngine.extractYouTubeVideoId(cleanUrl).ifBlank { docId }
+            }
+            val now = System.currentTimeMillis()
+            val entity = DailyRecordEntity(
+                id = docId,
+                date = record.date,
+                category = cat.wireValue,
+                videoId = cleanVideoId,
+                videoUrl = cleanUrl,
+                itemsJson = serializeItems(cleanItems),
+                createdAtMillis = existing?.createdAtMillis ?: record.createdAtMillis.takeIf { it > 0L } ?: now,
+                updatedAtMillis = record.updatedAtMillis.takeIf { it > 0L } ?: now
+            )
+            dao.upsertDailyRecord(entity)
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun upsertSyncedPinnedItem(pin: PinnedItem): Result<Unit> {
+        val safeDocId = pin.id.replace(Regex("[^a-zA-Z0-9_\\-]"), "_").take(120)
+            .ifBlank { "pin_${System.currentTimeMillis()}" }
+        return try {
+            val entity = PinnedItemEntity(
+                id = safeDocId,
+                itemId = pin.itemId.ifBlank { safeDocId },
+                date = pin.date,
+                category = pin.category,
+                title = pin.title.take(300).ifBlank { "करंट अफेयर प्रश्न" },
+                question = pin.question.take(1000).ifBlank { "-" },
+                answer = pin.answer.take(500).ifBlank { "-" },
+                detail = pin.detail.take(4000),
+                videoUrl = pin.videoUrl.take(500),
+                createdAtMillis = pin.createdAtMillis.takeIf { it > 0L } ?: System.currentTimeMillis()
+            )
+            dao.upsertPinnedItem(entity)
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
     suspend fun addCopyHistory(
         date: String,
         category: CurrentAffairCategory,

@@ -1,6 +1,15 @@
 name: Auto-Sync Daily Web Current Affairs
 
 on:
+  push:
+    branches:
+      - main
+    paths:
+      - "docs/index.html"
+      - "docs/sw.js"
+      - "docs/manifest.webmanifest"
+      - ".github/scripts/sync_daily_web.py"
+      - ".github/workflows/daily-web-sync.yml"
   schedule:
     # 8:05 AM, 8:25 AM & 8:50 AM IST (National & International)
     - cron: "35 2 * * *"

@@ -149,6 +149,9 @@ private fun CurrentAffairShell(
     val generatedShareLink by viewModel.generatedShareLink.collectAsStateWithLifecycle()
     val customIosShareUrl by viewModel.customIosShareUrl.collectAsStateWithLifecycle()
     val lastBgSyncStatus by viewModel.lastBgSyncStatus.collectAsStateWithLifecycle()
+    val cloudSyncToken by viewModel.cloudSyncToken.collectAsStateWithLifecycle()
+    val cloudLastSyncStatus by viewModel.cloudLastSyncStatus.collectAsStateWithLifecycle()
+    val isCloudSyncing by viewModel.isCloudSyncing.collectAsStateWithLifecycle()
 
     val recordsState by viewModel.dailyRecordsState.collectAsStateWithLifecycle()
     val pinnedItemsState by viewModel.pinnedItemsState.collectAsStateWithLifecycle()
@@ -339,6 +342,9 @@ private fun CurrentAffairShell(
                         isUpdateAvailable = isUpdateAvailable,
                         isCheckingUpdate = isCheckingUpdate,
                         lastBgSyncStatus = lastBgSyncStatus,
+                        cloudSyncToken = cloudSyncToken,
+                        cloudLastSyncStatus = cloudLastSyncStatus,
+                        isCloudSyncing = isCloudSyncing,
                         onSelectBackground = viewModel::setBackgroundTheme,
                         onSelectFontSize = viewModel::setFontSize,
                         onCopyPinnedItem = { pin ->
@@ -376,7 +382,9 @@ private fun CurrentAffairShell(
                             if (runCatching { context.startActivity(intent) }.isFailure) {
                                 viewModel.showToast("फ़ोन की Settings > Apps > करंट अफेयर > Battery खोलें")
                             }
-                        }
+                        },
+                        onSaveCloudSyncToken = viewModel::saveCloudSyncToken,
+                        onTriggerCloudSyncNow = { viewModel.syncCloudNow(manual = true) }
                     )
                 }
             }

@@ -726,5 +726,117 @@ class SyncEngineUnitTest {
         assertTrue(decompressed.contains("2026-12-16"))
         assertTrue(decompressed.contains("जैसलमेर"))
         assertTrue(decompressed.contains("https://www.youtube.com/watch?v=abc123xyz"))
+
+        // Inverse decoder used by Android incoming share/link handler must reconstruct the exact DailyRecord
+        val decoded = SyncAndVersionEngine.decodeShareableWebPayloadFragment(
+            "https://revantram.github.io/Current-affair/$fragment"
+        )
+        assertEquals(1, decoded.size)
+        assertEquals("2026-12-16_rajasthan", decoded[0].id)
+        assertEquals("https://www.youtube.com/watch?v=abc123xyz", decoded[0].videoUrl)
+        assertEquals("जैसलमेर", decoded[0].items.first().answer)
+    }
+
+    @Test
+    fun cloudSyncSnapshotAndTombstoneMergeWorkAccurately() {
+        val now = 1797400500000L
+        val olderRecord = com.example.data.DailyRecord(
+            id = "2026-12-15_national_international",
+            date = "2026-12-15",
+            category = CurrentAffairCategory.NATIONAL_INTERNATIONAL.wireValue,
+            videoId = "vidOld",
+            videoUrl = "https://www.youtube.com/watch?v=vidOld",
+            items = listOf(
+                com.example.data.QaItem(
+                    id = "q_old",
+                    title = "1. पुराना राष्ट्रीय करंट अफेयर",
+                    question = "15 दिसंबर 2026 का प्रमुख राष्ट्रीय करंट अफेयर प्रश्न क्या है?",
+                    answer = "नई दिल्ली",
+                    detail = "• स्थान: नई दिल्ली में सम्मेलन आयोजित हुआ।"
+                )
+            ),
+            createdAtMillis = now - 500_000L,
+            updatedAtMillis = now - 400_000L
+        )
+        val newerRemoteRecord = olderRecord.copy(
+            videoId = "vidNew",
+            videoUrl = "https://www.youtube.com/watch?v=vidNew",
+            items = olderRecord.items + com.example.data.QaItem(
+                id = "q_new",
+                title = "2. नया अंतर्राष्ट्रीय समझौता",
+                question = "भारत ने किस देश के साथ ऊर्जा समझौते पर हस्ताक्षर किए?",
+                answer = "जापान",
+                detail = "• प्रमुख तथ्य: स्वच्छ ऊर्जा क्षेत्र में सहयोग बढ़ेगा।"
+            ),
+            updatedAtMillis = now - 100_000L
+        )
+        val deletedRecord = com.example.data.DailyRecord(
+            id = "2026-12-14_rajasthan",
+            date = "2026-12-14",
+            category = CurrentAffairCategory.RAJASTHAN.wireValue,
+            videoId = "vidDel",
+            videoUrl = "https://www.youtube.com/watch?v=vidDel",
+            items = olderRecord.items,
+            createdAtMillis = now - 600_000L,
+            updatedAtMillis = now - 300_000L
+        )
+
+        val localTombstones = mapOf("2026-12-14_rajasthan" to (now - 10_000L))
+        val remoteTombstones = mapOf(
+            "2026-12-14_rajasthan" to (now - 50_000L),
+            "2026-12-10_rajasthan" to (now - 8L * 24L * 60L * 60L * 1000L) // expired >7d tombstone
+        )
+        val mergedTombstones = SyncAndVersionEngine.mergeTombstones(
+            local = localTombstones,
+            remote = remoteTombstones,
+            nowMillis = now
+        )
+        assertEquals(1, mergedTombstones.size)
+        assertEquals(now - 10_000L, mergedTombstones["2026-12-14_rajasthan"])
+
+        val serializedTomb = SyncAndVersionEngine.serializeTombstonesJson(mergedTombstones)
+        assertEquals(mergedTombstones, SyncAndVersionEngine.parseTombstonesJson(serializedTomb))
+
+        val mergedRecords = SyncAndVersionEngine.mergeCloudRecords(
+            localRecords = listOf(olderRecord, deletedRecord),
+            remoteRecords = listOf(newerRemoteRecord),
+            tombstones = mergedTombstones
+        )
+        assertEquals(1, mergedRecords.size)
+        assertEquals(2, mergedRecords[0].items.size)
+        assertEquals("https://www.youtube.com/watch?v=vidNew", mergedRecords[0].videoUrl)
+
+        val snapshot = SyncAndVersionEngine.CloudSyncSnapshot(
+            updatedAt = now,
+            records = mergedRecords,
+            pins = listOf(
+                com.example.data.PinnedItem(
+                    id = "pin_1",
+                    itemId = "q_new",
+                    date = "2026-12-15",
+                    category = CurrentAffairCategory.NATIONAL_INTERNATIONAL.wireValue,
+                    title = "2. नया अंतर्राष्ट्रीय समझौता",
+                    question = "भारत ने किस देश के साथ ऊर्जा समझौते पर हस्ताक्षर किए?",
+                    answer = "जापान",
+                    detail = "• प्रमुख तथ्य: स्वच्छ ऊर्जा क्षेत्र में सहयोग बढ़ेगा।",
+                    videoUrl = "https://www.youtube.com/watch?v=vidNew",
+                    createdAtMillis = now
+                )
+            ),
+            deletedRecords = mergedTombstones,
+            theme = "emerald",
+            font = "noto"
+        )
+        val json = SyncAndVersionEngine.serializeCloudSyncSnapshotJson(snapshot)
+        val parsed = SyncAndVersionEngine.parseCloudSyncSnapshotJson(json)
+        assertTrue(parsed != null)
+        assertEquals(now, parsed!!.updatedAt)
+        assertEquals(1, parsed.records.size)
+        assertEquals(2, parsed.records[0].items.size)
+        assertEquals(1, parsed.pins.size)
+        assertEquals("जापान", parsed.pins[0].answer)
+        assertEquals("emerald", parsed.theme)
+        assertEquals("noto", parsed.font)
+        assertEquals(mergedTombstones, parsed.deletedRecords)
     }
 }

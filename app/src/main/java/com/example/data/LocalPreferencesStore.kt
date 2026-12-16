@@ -21,6 +21,9 @@ class LocalPreferencesStore(private val context: Context) {
     private val keyGeminiShareUrl = stringPreferencesKey("gemini_share_chat_url")
     private val keyCustomIosShareUrl = stringPreferencesKey("custom_ios_share_url")
     private val keyLastBgSyncStatus = stringPreferencesKey("last_bg_sync_status")
+    private val keyCloudSyncToken = stringPreferencesKey("cloud_sync_github_token")
+    private val keyCloudDeletedTombstones = stringPreferencesKey("cloud_deleted_tombstones_json")
+    private val keyCloudLastSyncStatus = stringPreferencesKey("cloud_last_sync_status")
 
     val backgroundTheme: Flow<AppBackgroundTheme> = context.appSettingsDataStore.data.map { prefs ->
         AppBackgroundTheme.fromWire(prefs[keyBg])
@@ -56,6 +59,18 @@ class LocalPreferencesStore(private val context: Context) {
         prefs[keyLastBgSyncStatus]?.trim().orEmpty()
     }
 
+    val cloudSyncToken: Flow<String> = context.appSettingsDataStore.data.map { prefs ->
+        prefs[keyCloudSyncToken]?.trim().orEmpty()
+    }
+
+    val cloudDeletedTombstonesJson: Flow<String> = context.appSettingsDataStore.data.map { prefs ->
+        prefs[keyCloudDeletedTombstones]?.trim().orEmpty()
+    }
+
+    val cloudLastSyncStatus: Flow<String> = context.appSettingsDataStore.data.map { prefs ->
+        prefs[keyCloudLastSyncStatus]?.trim().orEmpty()
+    }
+
     suspend fun saveBackgroundTheme(theme: AppBackgroundTheme) {
         context.appSettingsDataStore.edit { it[keyBg] = theme.wireValue }
     }
@@ -88,6 +103,24 @@ class LocalPreferencesStore(private val context: Context) {
     suspend fun saveLastBgSyncStatus(status: String) {
         context.appSettingsDataStore.edit {
             it[keyLastBgSyncStatus] = status.trim()
+        }
+    }
+
+    suspend fun saveCloudSyncToken(token: String) {
+        context.appSettingsDataStore.edit {
+            it[keyCloudSyncToken] = token.trim()
+        }
+    }
+
+    suspend fun saveCloudDeletedTombstonesJson(json: String) {
+        context.appSettingsDataStore.edit {
+            it[keyCloudDeletedTombstones] = json.trim()
+        }
+    }
+
+    suspend fun saveCloudLastSyncStatus(status: String) {
+        context.appSettingsDataStore.edit {
+            it[keyCloudLastSyncStatus] = status.trim()
         }
     }
 }

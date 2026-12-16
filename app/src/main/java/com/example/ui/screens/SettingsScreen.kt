@@ -28,9 +28,16 @@ import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -38,6 +45,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.AppBackgroundTheme
@@ -64,6 +72,9 @@ fun SettingsScreen(
     isUpdateAvailable: Boolean,
     isCheckingUpdate: Boolean,
     lastBgSyncStatus: String,
+    cloudSyncToken: String = "",
+    cloudLastSyncStatus: String = "",
+    isCloudSyncing: Boolean = false,
     onSelectBackground: (AppBackgroundTheme) -> Unit,
     onSelectFontSize: (AppFontSize) -> Unit,
     onCopyPinnedItem: (PinnedItem) -> Unit,
@@ -72,7 +83,9 @@ fun SettingsScreen(
     onOpenUpdateModal: () -> Unit,
     onOpenAppShareDialog: () -> Unit,
     onQuickCopyIosShareLink: () -> Unit,
-    onOpenBatterySettings: () -> Unit
+    onOpenBatterySettings: () -> Unit,
+    onSaveCloudSyncToken: (String) -> Unit = {},
+    onTriggerCloudSyncNow: () -> Unit = {}
 ) {
     val palette = LocalAppPalette.current
     val pinnedItems = (pinnedItemsState as? DataUiState.Success)?.data.orEmpty()
@@ -318,6 +331,83 @@ fun SettingsScreen(
                                     }
                                 }
                             }
+                        }
+                    }
+                }
+            }
+
+            // 4.6 Cross-Device Bidirectional Cloud Sync (Android <-> iOS/Web)
+            item(key = "cross_device_sync") {
+                var tokenDraft by rememberSaveable { mutableStateOf(cloudSyncToken) }
+                LaunchedEffect(cloudSyncToken) {
+                    if (cloudSyncToken != tokenDraft) {
+                        tokenDraft = cloudSyncToken
+                    }
+                }
+                SettingsSectionCard(
+                    title = "क्लाउड सिंक (Android ↔ iPhone / वेबसाइट)",
+                    icon = AppIcons.Sync,
+                    iconTint = palette.accentNational
+                ) {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.testTag("settings_cross_device_sync_card")
+                    ) {
+                        Text(
+                            text = "Android और iPhone वेबसाइट में अपने-आप एक जैसे प्रश्न, पिन और डिलीट सिंक रखने के लिए GitHub Sync Token डालें (वैकल्पिक — बिना टोकन भी रोज़ का डेटा दोनों जगह अपने-आप आता है)।",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = palette.textSecondary
+                        )
+                        if (cloudLastSyncStatus.isNotBlank()) {
+                            Text(
+                                text = cloudLastSyncStatus,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = palette.accentPrimary,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                        OutlinedTextField(
+                            value = tokenDraft,
+                            onValueChange = { tokenDraft = it },
+                            placeholder = { Text("GitHub Fine-grained PAT (Contents: Read & Write)") },
+                            singleLine = true,
+                            visualTransformation = PasswordVisualTransformation(),
+                            shape = RoundedCornerShape(12.dp),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedTextColor = palette.textPrimary,
+                                unfocusedTextColor = palette.textPrimary,
+                                focusedContainerColor = palette.surfaceElevated,
+                                unfocusedContainerColor = palette.surfaceElevated,
+                                focusedBorderColor = palette.accentPrimary,
+                                unfocusedBorderColor = palette.borderSubtle,
+                                focusedPlaceholderColor = palette.textMuted,
+                                unfocusedPlaceholderColor = palette.textMuted
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("cloud_sync_token_input")
+                        )
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            GlassChipButton(
+                                label = "टोकन सेव करें",
+                                icon = AppIcons.Check,
+                                highlighted = true,
+                                accentOverride = palette.accentPrimary,
+                                testTag = "save_cloud_sync_token_button",
+                                onClick = { onSaveCloudSyncToken(tokenDraft) }
+                            )
+                            GlassChipButton(
+                                label = if (isCloudSyncing) "सिंक हो रहा..." else "अभी दोनों डिवाइस सिंक करें",
+                                icon = AppIcons.Sync,
+                                highlighted = false,
+                                accentOverride = palette.accentNational,
+                                testTag = "trigger_cloud_sync_now_button",
+                                onClick = onTriggerCloudSyncNow
+                            )
                         }
                     }
                 }
