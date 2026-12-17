@@ -1,4 +1,4 @@
-const CACHE_NAME = 'current-affair-pwa-v4';
+const CACHE_NAME = 'current-affair-pwa-v5';
 const ASSETS = ['./', './index.html', './manifest.webmanifest', './icon.svg'];
 
 self.addEventListener('install', (event) => {

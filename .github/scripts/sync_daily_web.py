@@ -927,28 +927,78 @@ def call_gemini_parts(
             }
             targets.append((url, headers, p_copy, f"Firebase:{model}"))
 
+    recommended_models: list[str] = []
     if gemini_key:
-        for model in ["gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash"]:
+        for model in ["gemini-3.8-flash", "gemini-4-hydrogen", "gemini-3.5-flash-lite", "gemini-3-flash-preview", "gemini-2.5-flash"]:
             url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={urllib.parse.quote(gemini_key)}"
             p_copy = json.loads(json.dumps(base_payload))
             targets.append((url, {}, p_copy, f"GeminiAPI:{model}"))
 
-    for idx, (url, hdrs, body, label) in enumerate(targets):
-        try:
-            resp = http_post_json(url, body, headers=hdrs, timeout=timeout)
-            raw_text = "\n".join(
-                p.get("text", "")
-                for p in resp.get("candidates", [{}])[0].get("content", {}).get("parts", [])
-            ).strip()
-            if raw_text:
-                return raw_text
-        except urllib.error.HTTPError as exc:
-            err_body = exc.read().decode("utf-8", errors="replace")[:240]
-            print(f"Gemini {label} (attempt {idx + 1}) HTTP {exc.code}: {err_body}", file=sys.stderr)
-            if exc.code == 429:
-                time.sleep(5)
-        except Exception as exc:
-            print(f"Gemini {label} (attempt {idx + 1}) skipped: {exc}", file=sys.stderr)
+    idx = 0
+    seen_targets: set[str] = {t[0] for t in targets}
+    discovered_extra = False
+    while idx < len(targets):
+        url, hdrs, body, label = targets[idx]
+        idx += 1
+        retry_variants = [body]
+        if use_json_schema and not use_google_search:
+            no_schema = json.loads(json.dumps(body))
+            no_schema.get("generationConfig", {}).pop("responseMimeType", None)
+            no_schema.get("generationConfig", {}).pop("responseSchema", None)
+            retry_variants.append(no_schema)
+        for v_idx, variant_body in enumerate(retry_variants):
+            try:
+                resp = http_post_json(url, variant_body, headers=hdrs, timeout=timeout)
+                raw_text = "\n".join(
+                    p.get("text", "")
+                    for p in resp.get("candidates", [{}])[0].get("content", {}).get("parts", [])
+                ).strip()
+                if raw_text:
+                    return raw_text
+                break
+            except urllib.error.HTTPError as exc:
+                err_body = exc.read().decode("utf-8", errors="replace")[:300]
+                print(f"Gemini {label} (attempt {idx}) HTTP {exc.code}: {err_body}", file=sys.stderr)
+                if exc.code == 400 and v_idx == 0 and len(retry_variants) > 1:
+                    continue
+                if exc.code == 404 and gemini_key:
+                    m_rec = re.search(r"use\s+models/([A-Za-z0-9._-]+)", err_body, re.I)
+                    if m_rec:
+                        rec_id = m_rec.group(1)
+                        rec_url = f"https://generativelanguage.googleapis.com/v1beta/models/{rec_id}:generateContent?key={urllib.parse.quote(gemini_key)}"
+                        if rec_url not in seen_targets:
+                            seen_targets.add(rec_url)
+                            targets.insert(idx, (rec_url, {}, json.loads(json.dumps(base_payload)), f"GeminiAPI:{rec_id}"))
+                    if idx >= len(targets) and not discovered_extra:
+                        discovered_extra = True
+                        try:
+                            list_raw = http_get(
+                                f"https://generativelanguage.googleapis.com/v1beta/models?pageSize=100&key={urllib.parse.quote(gemini_key)}",
+                                timeout=20,
+                            )
+                            for mod in json.loads(list_raw).get("models", []):
+                                if "generateContent" not in (mod.get("supportedGenerationMethods") or []):
+                                    continue
+                                mid = str(mod.get("name", "")).replace("models/", "").strip()
+                                low = mid.lower()
+                                if "gemini" in low and ("flash" in low or "hydrogen" in low) and not any(
+                                    bad in low for bad in ("embedding", "imagen", "veo", "tts", "audio", "robotics", "aqa", "gemma")
+                                ):
+                                    m_url = f"https://generativelanguage.googleapis.com/v1beta/models/{mid}:generateContent?key={urllib.parse.quote(gemini_key)}"
+                                    if m_url not in seen_targets:
+                                        seen_targets.add(m_url)
+                                        recommended_models.append(mid)
+                            for mid in recommended_models[:4]:
+                                m_url = f"https://generativelanguage.googleapis.com/v1beta/models/{mid}:generateContent?key={urllib.parse.quote(gemini_key)}"
+                                targets.append((m_url, {}, json.loads(json.dumps(base_payload)), f"GeminiAPI:{mid}"))
+                        except Exception:
+                            pass
+                if exc.code == 429:
+                    time.sleep(5)
+                break
+            except Exception as exc:
+                print(f"Gemini {label} (attempt {idx}) skipped: {exc}", file=sys.stderr)
+                break
     return ""
 
 

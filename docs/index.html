@@ -1637,6 +1637,49 @@
       return out;
     }
 
+    let workingGeminiModel = '';
+    let discoveredGeminiModelsCache = null;
+
+    async function discoverAvailableGeminiModels(cleanKey, signal) {
+      if (Array.isArray(discoveredGeminiModelsCache)) return discoveredGeminiModelsCache;
+      try {
+        const resp = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models?pageSize=100&key=${encodeURIComponent(cleanKey)}`,
+          { signal }
+        );
+        if (!resp.ok) return [];
+        const data = await resp.json().catch(() => ({}));
+        const list = (data.models || [])
+          .filter(m => {
+            const methods = m.supportedGenerationMethods || [];
+            if (!methods.includes('generateContent')) return false;
+            const id = String(m.name || '').replace(/^models\//, '').toLowerCase();
+            if (!id.includes('gemini')) return false;
+            return !/embedding|imagen|veo|tts|audio|robotics|computer-use|aqa|bisect|learnlm|gemma|lite-preview-image/i.test(id);
+          })
+          .map(m => String(m.name || '').replace(/^models\//, '').trim())
+          .filter(Boolean);
+
+        const score = (id) => {
+          const low = id.toLowerCase();
+          let s = 0;
+          if (low.includes('hydrogen')) s += 400;
+          if (low.includes('flash')) s += 300;
+          if (low.includes('lite')) s += 40;
+          if (low.includes('pro')) s += 100;
+          const ver = low.match(/gemini-(\d+)(?:\.(\d+))?/);
+          if (ver) s += (Number(ver[1]) * 50) + Number(ver[2] || 0) * 5;
+          if (/exp|001|002/.test(low)) s -= 25;
+          return s;
+        };
+        list.sort((a, b) => score(b) - score(a));
+        discoveredGeminiModelsCache = list.slice(0, 6);
+        return discoveredGeminiModelsCache;
+      } catch (_) {
+        return [];
+      }
+    }
+
     async function callGeminiRestWithFallback({ apiKey, parts, useJsonSchema = true, useSearch = false, signal }) {
       const cleanKey = String(apiKey || '').trim();
       if (!cleanKey) return { text: '', error: 'Gemini API Key खाली है' };
@@ -1676,10 +1719,31 @@
         return b;
       };
 
-      const models = ['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-2.0-flash'];
+      const initialModels = [
+        ...(workingGeminiModel ? [workingGeminiModel] : []),
+        'gemini-3.8-flash',
+        'gemini-4-hydrogen',
+        'gemini-3.5-flash-lite',
+        'gemini-3-flash-preview',
+        'gemini-2.5-flash'
+      ];
+      const modelQueue = [];
+      const seenQueued = new Set();
+      const enqueue = (m, front = false) => {
+        const clean = String(m || '').replace(/^models\//, '').trim();
+        if (!clean || seenQueued.has(clean)) return;
+        seenQueued.add(clean);
+        if (front) modelQueue.unshift(clean);
+        else modelQueue.push(clean);
+      };
+      initialModels.forEach(m => enqueue(m, false));
+
+      let didDiscover = false;
       let lastErr = '';
-      for (const model of models) {
+      while (modelQueue.length > 0) {
+        const model = modelQueue.shift();
         const schemaModes = (useJsonSchema && !useSearch) ? [true, false] : [false];
+        let hitNotFound = false;
         for (const withSchema of schemaModes) {
           const resp = await fetch(
             `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(cleanKey)}`,
@@ -1693,7 +1757,10 @@
           if (resp.ok) {
             const json = await resp.json();
             const text = json?.candidates?.[0]?.content?.parts?.map(p => p.text || '').join('\n').trim() || '';
-            if (text) return { text, error: '' };
+            if (text) {
+              workingGeminiModel = model;
+              return { text, error: '' };
+            }
             const blockReason = json?.candidates?.[0]?.finishReason || json?.promptFeedback?.blockReason || '';
             lastErr = blockReason ? `Model ${model}: ${blockReason}` : `Model ${model}: खाली उत्तर`;
             break;
@@ -1704,14 +1771,24 @@
           if (resp.status === 401 || resp.status === 403 || /API_KEY_INVALID|API key not valid/i.test(rawMsg)) {
             throw new Error(`Gemini API Key अमान्य या प्रतिबंधित है (${rawMsg})`);
           }
+          if (resp.status === 404 || /no longer available|not found/i.test(rawMsg)) {
+            hitNotFound = true;
+            const suggested = rawMsg.match(/use\s+models\/([A-Za-z0-9._-]+)/i);
+            if (suggested && suggested[1]) enqueue(suggested[1], true);
+            break;
+          }
           if (resp.status === 400 && withSchema) {
-            // Retry without JSON schema (or without fileData mimeType)
             continue;
           }
           if (resp.status === 429) {
             await new Promise(r => setTimeout(r, 1200));
           }
           break;
+        }
+        if (modelQueue.length === 0 && !didDiscover && hitNotFound) {
+          didDiscover = true;
+          const liveModels = await discoverAvailableGeminiModels(cleanKey, signal);
+          liveModels.forEach(m => enqueue(m, false));
         }
       }
       if (lastErr) console.warn('Gemini REST attempts failed:', lastErr);
@@ -2086,6 +2163,61 @@
       return false;
     }
 
+    async function discoverUtkarshClassInBrowser(category, targetDate, parentSignal) {
+      const channelId = category === 'rajasthan' ? 'UCxqCowPF4OO0AN17m12Nr0g' : 'UC_yuiK5r5fo4i2orrgvub5A';
+      const channelHandle = category === 'rajasthan' ? 'Utkarsh Rajasthan Exams' : 'Utkarsh Classes';
+      const blocked = ['#shorts', 'shorts', 'short video', 'promo', 'trailer', 'teaser', 'batch launch', 'course launch', 'offer alert'];
+      const positive = ['current affairs', 'current affair', 'करंट अफेयर', 'करेंट अफेयर', 'करंट अफेयर्स', 'करेंट अफेयर्स', 'फूल पत्ती', 'कुमार गौरव', 'kumar gaurav', 'daily current', 'दैनिक करंट', 'राजस्थान करंट', 'rajasthan current'];
+      const timerCtrl = new AbortController();
+      const timeoutId = setTimeout(() => timerCtrl.abort(), 4500);
+      const onParentAbort = () => timerCtrl.abort();
+      if (parentSignal) parentSignal.addEventListener('abort', onParentAbort, { once: true });
+      try {
+        const rssUrl = `https://www.youtube.com/feeds/videos.xml?channel_id=${channelId}`;
+        const resp = await fetch(
+          `https://api.rss2json.com/v1/api.json?rss_url=${encodeURIComponent(rssUrl)}`,
+          { signal: timerCtrl.signal, cache: 'no-store' }
+        );
+        if (!resp.ok) return null;
+        const data = await resp.json().catch(() => null);
+        const items = Array.isArray(data?.items) ? data.items : [];
+        const fallbackYear = Number(targetDate.slice(0, 4)) || 2026;
+        for (const it of items) {
+          const title = String(it?.title || '').trim();
+          const watchUrl = extractYouTubeWatchUrl(it?.link || '');
+          if (!title || !watchUrl) continue;
+          const low = title.toLowerCase();
+          if (blocked.some(b => low.includes(b))) continue;
+          if (!positive.some(p => low.includes(p)) && !isRevisionOrMahaRevisionClass(title)) continue;
+          const titleDate = extractDateFromText(title, fallbackYear);
+          let pubIst = '';
+          if (it?.pubDate) {
+            try {
+              const dt = new Date(String(it.pubDate).replace(' ', 'T') + 'Z');
+              if (!isNaN(dt.getTime())) {
+                pubIst = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(dt);
+              }
+            } catch (_) {}
+          }
+          if (titleDate === targetDate || (!titleDate && pubIst === targetDate)) {
+            return {
+              date: targetDate,
+              category,
+              title,
+              videoUrl: watchUrl,
+              author: String(it?.author || channelHandle).trim(),
+              transcriptSnippet: ''
+            };
+          }
+        }
+      } catch (_) {
+      } finally {
+        clearTimeout(timeoutId);
+        if (parentSignal) parentSignal.removeEventListener('abort', onParentAbort);
+      }
+      return null;
+    }
+
     async function pullCloudAndLatestFeed() {
       // 1. Fetch official latest.json (prefer fresh raw.githubusercontent.com then Pages local)
       let feedData = null;
@@ -2173,7 +2305,14 @@
 
         let hasSelected = state.records.some(r => r.date === targetDate && r.category === state.category && r.items.length > 0);
         const apiKey = (localStorage.getItem(STORAGE_USER_KEY) || '').trim();
-        const cls = state.classCatalog[`${targetDate}_${state.category}`] || null;
+        let cls = state.classCatalog[`${targetDate}_${state.category}`] || null;
+        if ((!cls || !cls.videoUrl) && !hasSelected && isCategoryScheduledOnDate(state.category, targetDate) && isCategoryEligibleToSyncNow(state.category, targetDate)) {
+          const liveCls = await discoverUtkarshClassInBrowser(state.category, targetDate, activeAbortCtrl.signal);
+          if (liveCls) {
+            cls = liveCls;
+            state.classCatalog[`${targetDate}_${state.category}`] = liveCls;
+          }
+        }
         const shouldAttemptAi = (forceResync || !hasSelected) && apiKey.length > 0 && (showUserFeedback || forceResync || Boolean(cls && (cls.videoUrl || cls.title)));
 
         if (shouldAttemptAi || (!hasSelected && showUserFeedback)) {
