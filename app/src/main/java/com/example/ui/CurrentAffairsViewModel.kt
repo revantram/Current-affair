@@ -971,7 +971,31 @@ class CurrentAffairsViewModel(
             _staleSnapshotLatestDate.value = null
             _syncProgressLabel.value = "Utkarsh क्लास खोजी जा रही है ($targetDate)..."
             try {
-                val missingEligible = getMissingEligibleCategoriesForDate(targetDate)
+                var missingEligible = getMissingEligibleCategoriesForDate(targetDate)
+                val pulledFromCloudCats = mutableSetOf<CurrentAffairCategory>()
+                if (missingEligible.isNotEmpty()) {
+                    val repo = _githubRepo.value.ifBlank { versionConfig.githubRepo }.ifBlank { DEFAULT_GITHUB_REPO }
+                    val token = _cloudSyncToken.value.trim()
+                    val feedRecs = runCatching { SyncAndVersionEngine.fetchRemoteFeedRecords(repo) }.getOrDefault(emptyList())
+                    val (cloudSnap, _) = runCatching { SyncAndVersionEngine.fetchCloudSyncSnapshot(repo, token) }.getOrDefault(null to null)
+                    val remoteForDate = SyncAndVersionEngine.mergeCloudRecords(
+                        localRecords = feedRecs,
+                        remoteRecords = cloudSnap?.records.orEmpty(),
+                        tombstones = localTombstones
+                    ).filter {
+                        it.date == targetDate && SyncAndVersionEngine.isValidCurrentAffairsItems(it.items)
+                    }
+                    for (rem in remoteForDate) {
+                        val remCat = rem.categoryEnum()
+                        if (remCat in missingEligible && repository.upsertSyncedDailyRecord(rem).isSuccess) {
+                            pulledFromCloudCats.add(remCat)
+                        }
+                    }
+                    if (pulledFromCloudCats.isNotEmpty()) {
+                        missingEligible = getMissingEligibleCategoriesForDate(targetDate)
+                    }
+                }
+
                 val activeCat = _selectedCategory.value
                 val selectedScheduled = SyncAndVersionEngine.isCategoryScheduledOnDate(activeCat, targetDate)
                 val selectedEligibleNow = SyncAndVersionEngine.isCategoryEligibleToSyncNow(activeCat, targetDate)
@@ -999,9 +1023,9 @@ class CurrentAffairsViewModel(
 
                 val categoriesToRun = if (manual) {
                     val ordered = linkedSetOf<CurrentAffairCategory>()
-                    if (selectedEligibleNow) {
+                    if (selectedEligibleNow && activeCat !in pulledFromCloudCats) {
                         ordered.add(activeCat)
-                    } else if (!selectedScheduled && nationalEligibleNow) {
+                    } else if (!selectedScheduled && nationalEligibleNow && CurrentAffairCategory.NATIONAL_INTERNATIONAL !in pulledFromCloudCats) {
                         ordered.add(CurrentAffairCategory.NATIONAL_INTERNATIONAL)
                     }
                     missingEligible.forEach { ordered.add(it) }
@@ -1011,7 +1035,9 @@ class CurrentAffairsViewModel(
                 }
 
                 if (categoriesToRun.isEmpty()) {
-                    if (manual) {
+                    if (pulledFromCloudCats.isNotEmpty()) {
+                        showToast("क्लाउड / सर्वर से $targetDate के प्रश्न मिल गए ✓")
+                    } else if (manual) {
                         showToast("$targetDate के प्रश्न पहले से सेव हैं ✓")
                     }
                     return@launch

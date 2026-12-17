@@ -152,12 +152,24 @@ object CurrentAffairsAiEngine {
         }
     }
 
+    private fun buildPlainConfig() = generationConfig {
+        responseMimeType = "application/json"
+        responseSchema = qaBatchSchema
+        maxOutputTokens = 12288
+        temperature = 0.0f
+    }
+
     private fun buildSearchConfig(level: ThinkingLevel) = generationConfig {
         maxOutputTokens = 12288
         temperature = 0.0f
         thinkingConfig = thinkingConfig {
             thinkingLevel = level
         }
+    }
+
+    private fun buildPlainSearchConfig() = generationConfig {
+        maxOutputTokens = 12288
+        temperature = 0.0f
     }
 
     // Lazily initialized so FirebaseApp and App Check finish setup before first AI call.
@@ -199,10 +211,54 @@ object CurrentAffairsAiEngine {
 
     private val fallbackModel: GenerativeModel by lazy {
         Firebase.ai.generativeModel(
+            modelName = "gemini-3.8-flash",
+            generationConfig = buildPlainConfig(),
+            systemInstruction = systemPrompt
+        )
+    }
+
+    private val flash3PreviewModel: GenerativeModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = "gemini-3-flash-preview",
+            generationConfig = buildPlainConfig(),
+            systemInstruction = systemPrompt
+        )
+    }
+
+    private val flash31LitePreviewModel: GenerativeModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = "gemini-3.1-flash-lite-preview",
+            generationConfig = buildPlainConfig(),
+            systemInstruction = systemPrompt
+        )
+    }
+
+    private val flash35LiteModel: GenerativeModel by lazy {
+        Firebase.ai.generativeModel(
             modelName = "gemini-3.5-flash-lite",
             generationConfig = buildConfig(ThinkingLevel.MINIMAL),
             systemInstruction = systemPrompt
         )
+    }
+
+    private val flash25Model: GenerativeModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = "gemini-2.5-flash",
+            generationConfig = buildPlainConfig(),
+            systemInstruction = systemPrompt
+        )
+    }
+
+    private val flash25LiteModel: GenerativeModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = "gemini-2.5-flash-lite",
+            generationConfig = buildPlainConfig(),
+            systemInstruction = systemPrompt
+        )
+    }
+
+    private val extraStructuredFallbacks: List<GenerativeModel> by lazy {
+        listOf(flash25Model, flash3PreviewModel, flash31LitePreviewModel, flash35LiteModel, flash25LiteModel)
     }
 
     // Google Search grounded models used as Path C if YouTube blocks timedtext captions AND
@@ -218,11 +274,60 @@ object CurrentAffairsAiEngine {
 
     private val fallbackSearchModel: GenerativeModel by lazy {
         Firebase.ai.generativeModel(
+            modelName = "gemini-3.8-flash",
+            generationConfig = buildPlainSearchConfig(),
+            systemInstruction = systemPrompt,
+            tools = listOf(Tool.googleSearch())
+        )
+    }
+
+    private val flash3PreviewSearchModel: GenerativeModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = "gemini-3-flash-preview",
+            generationConfig = buildPlainSearchConfig(),
+            systemInstruction = systemPrompt,
+            tools = listOf(Tool.googleSearch())
+        )
+    }
+
+    private val flash31LitePreviewSearchModel: GenerativeModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = "gemini-3.1-flash-lite-preview",
+            generationConfig = buildPlainSearchConfig(),
+            systemInstruction = systemPrompt,
+            tools = listOf(Tool.googleSearch())
+        )
+    }
+
+    private val flash35LiteSearchModel: GenerativeModel by lazy {
+        Firebase.ai.generativeModel(
             modelName = "gemini-3.5-flash-lite",
             generationConfig = buildSearchConfig(ThinkingLevel.MINIMAL),
             systemInstruction = systemPrompt,
             tools = listOf(Tool.googleSearch())
         )
+    }
+
+    private val flash25SearchModel: GenerativeModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = "gemini-2.5-flash",
+            generationConfig = buildPlainSearchConfig(),
+            systemInstruction = systemPrompt,
+            tools = listOf(Tool.googleSearch())
+        )
+    }
+
+    private val flash25LiteSearchModel: GenerativeModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = "gemini-2.5-flash-lite",
+            generationConfig = buildPlainSearchConfig(),
+            systemInstruction = systemPrompt,
+            tools = listOf(Tool.googleSearch())
+        )
+    }
+
+    private val extraSearchFallbacks: List<GenerativeModel> by lazy {
+        listOf(flash25SearchModel, flash3PreviewSearchModel, flash31LitePreviewSearchModel, flash35LiteSearchModel, flash25LiteSearchModel)
     }
 
     private fun isAppCheckFailure(e: Throwable): Boolean {
@@ -289,82 +394,94 @@ object CurrentAffairsAiEngine {
         }
     }
 
+    private fun isQuotaFailure(e: Throwable): Boolean {
+        if (e is QuotaExceededException) return true
+        val msg = e.message.orEmpty().lowercase()
+        return "429" in msg || "quota" in msg || "rate limit" in msg || "resource exhausted" in msg || "resource_exhausted" in msg
+    }
+
     private suspend fun <T> runWithFallback(
         primary: GenerativeModel = primaryModel,
         fallback: GenerativeModel = fallbackModel,
+        extraFallbacks: List<GenerativeModel> = extraStructuredFallbacks,
         primaryTimeoutMs: Long = PRIMARY_TIMEOUT_MS,
         fallbackTimeoutMs: Long = FALLBACK_TIMEOUT_MS,
+        allowRateLimitWait: Boolean = true,
         block: suspend (GenerativeModel) -> T
     ): T {
-        // Ensure reCAPTCHA / Debug App Check finishes initializing and pre-warm DNS before Firebase AI call.
         warmUpFirebaseAiDns()
         val appCheckErr = warmUpAppCheckToken(forceRefresh = false)
         if (appCheckErr != null) {
             Log.w(AI_TAG, "App Check warmup failed ($appCheckErr); proceeding with Firebase AI call.")
         }
-        for (attempt in 0..1) {
-            try {
-                return withTimeout(primaryTimeoutMs) { block(primary) }
-            } catch (e: TimeoutCancellationException) {
-                currentCoroutineContext().ensureActive()
-                Log.w(AI_TAG, "Primary model timed out after ${primaryTimeoutMs}ms; falling back", e)
-                break
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                if (isAppCheckFailure(e) || !isTransientAiFailure(e)) {
+        val modelsToTry = buildList {
+            add(primary)
+            add(fallback)
+            addAll(extraFallbacks)
+        }
+        var lastErr: Exception? = null
+        var firstShortRetrySeconds: Double? = null
+
+        for ((idx, model) in modelsToTry.withIndex()) {
+            val timeoutMs = if (idx == 0) primaryTimeoutMs else fallbackTimeoutMs
+            val maxAttemptsForModel = if (idx == 0) 2 else 1
+            for (attempt in 0 until maxAttemptsForModel) {
+                try {
+                    return withTimeout(timeoutMs) { block(model) }
+                } catch (e: TimeoutCancellationException) {
+                    currentCoroutineContext().ensureActive()
+                    lastErr = e
+                    Log.w(AI_TAG, "Model #${idx + 1} timed out after ${timeoutMs}ms; trying next model", e)
+                    break
+                } catch (e: CancellationException) {
                     throw e
+                } catch (e: Exception) {
+                    if (isAppCheckFailure(e)) throw e
+                    lastErr = e
+                    if (attempt == 0 && maxAttemptsForModel > 1 && hasTransientNetworkCause(e)) {
+                        Log.w(AI_TAG, "Model #${idx + 1} hit transient DNS/network error; retrying after warmup", e)
+                        updateLiveProgress(message = "नेटवर्क / DNS जांचकर पुनः प्रयास किया जा रहा है...")
+                        delay(2_200L)
+                        warmUpFirebaseAiDns()
+                        continue
+                    }
+                    val msgLower = e.message.orEmpty().lowercase()
+                    val isModelOrFeatureError = "404" in msgLower ||
+                        "not found" in msgLower ||
+                        "no longer available" in msgLower ||
+                        "not supported" in msgLower ||
+                        "unsupported" in msgLower ||
+                        "invalid argument" in msgLower ||
+                        ("400" in msgLower && idx < modelsToTry.lastIndex)
+                    val canAdvance = isTransientAiFailure(e) || isQuotaFailure(e) || isModelOrFeatureError
+                    if (!canAdvance) {
+                        throw e
+                    }
+                    if (isQuotaFailure(e) && firstShortRetrySeconds == null && "limit: 0" !in msgLower) {
+                        val parsedSec = Regex("""retry in ([0-9]+(?:\.[0-9]+)?)s""", RegexOption.IGNORE_CASE)
+                            .find(e.message.orEmpty())
+                            ?.groupValues?.getOrNull(1)?.toDoubleOrNull()
+                        if (parsedSec != null && parsedSec <= 25.0) {
+                            firstShortRetrySeconds = parsedSec
+                        }
+                    }
+                    Log.w(AI_TAG, "Model #${idx + 1} failed (${e.message}); trying next fallback model")
+                    break
                 }
-                if (attempt == 0 && hasTransientNetworkCause(e)) {
-                    Log.w(AI_TAG, "Primary model hit transient DNS/network error; retrying after warmup", e)
-                    updateLiveProgress(
-                        message = "नेटवर्क / DNS जांचकर पुनः प्रयास किया जा रहा है..."
-                    )
-                    delay(2_200L)
-                    warmUpFirebaseAiDns()
-                    continue
-                }
-                Log.w(AI_TAG, "Primary model hit transient error; falling back", e)
-                break
             }
         }
-        try {
-            return withTimeout(fallbackTimeoutMs) { block(fallback) }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            if (hasTransientNetworkCause(e) && !isAppCheckFailure(e)) {
-                Log.w(AI_TAG, "Fallback model hit transient DNS/network error; waiting 3s and retrying once", e)
-                updateLiveProgress(
-                    message = "इंटरनेट / DNS स्थिर होने पर अंतिम प्रयास किया जा रहा है..."
-                )
-                delay(3_000L)
-                warmUpFirebaseAiDns()
-                return withTimeout(fallbackTimeoutMs) { block(fallback) }
-            }
-            val msg = e.message.orEmpty()
-            val isQuotaError = e is QuotaExceededException ||
-                ("429" in msg || "quota" in msg.lowercase() || "rate limit" in msg.lowercase())
-            if (!isQuotaError || isAppCheckFailure(e)) {
-                throw e
-            }
-            val retrySeconds = Regex("""retry in ([0-9]+(?:\.[0-9]+)?)s""", RegexOption.IGNORE_CASE)
-                .find(msg)
-                ?.groupValues
-                ?.getOrNull(1)
-                ?.toDoubleOrNull()
-            val waitMs = if (retrySeconds != null) {
-                ((retrySeconds + 1.5) * 1000.0).toLong().coerceIn(5_000L, 65_000L)
-            } else {
-                35_000L
-            }
-            Log.w(AI_TAG, "Fallback model hit quota/rate-limit; waiting ${waitMs}ms before retry", e)
-            updateLiveProgress(
-                message = "कोटा लिमिट के कारण ${waitMs / 1000} सेकंड बाद पुनः प्रयास किया जा रहा है..."
-            )
+
+        // Only wait & retry if a model gave an explicit short per-minute retry window (never freeze 35s on daily quota!)
+        val retrySec = if (allowRateLimitWait) firstShortRetrySeconds else null
+        if (retrySec != null) {
+            val waitMs = ((retrySec + 1.5) * 1000.0).toLong().coerceIn(4_000L, 28_000L)
+            Log.w(AI_TAG, "All models hit short rate-limit; waiting ${waitMs}ms before final retry")
+            updateLiveProgress(message = "कोटा लिमिट के कारण ${waitMs / 1000} सेकंड बाद पुनः प्रयास किया जा रहा है...")
             delay(waitMs)
             return withTimeout(fallbackTimeoutMs) { block(fallback) }
         }
+
+        throw (lastErr ?: IllegalStateException("Gemini AI के सभी उपलब्ध मॉडल इस समय अनुपलब्ध हैं"))
     }
 
     private fun formatAiErrorDiagnostic(rawMsg: String): String {
@@ -396,6 +513,9 @@ object CurrentAffairsAiEngine {
         val isAppCheck = isAppCheckFailure(e) || "app check" in rawMsg.lowercase() || "too many attempts" in rawMsg.lowercase()
         if (isDnsOrNetwork && !isAppCheck) {
             return "${category.labelHi}: नेटवर्क / DNS त्रुटि — मोबाइल डेटा या Wi-Fi 'firebasevertexai.googleapis.com' से जुड़ नहीं पाया (यदि फोन में Private DNS या Ad-blocker चालू है तो बंद करके 'पुनः प्रयास करें' दबाएं, या 'YouTube लिंक / नोट्स' से जोड़ें)। ($rawMsg)"
+        }
+        if (!isAppCheck && isQuotaFailure(e)) {
+            return "${category.labelHi}: आज का Gemini AI फ्री कोटा समाप्त हो गया है — कृपया नीचे 'Gemini ऐप में खोलें' दबाकर 1 टैप में प्रश्न बनाएं, या कुछ देर बाद 'पुनः प्रयास करें' दबाएं।"
         }
         if (!isAppCheck) {
             return "${category.labelHi}: $rawMsg"
@@ -706,7 +826,8 @@ object CurrentAffairsAiEngine {
 
         val jsonString = runWithFallback(
             primaryTimeoutMs = VIDEO_PRIMARY_TIMEOUT_MS,
-            fallbackTimeoutMs = VIDEO_FALLBACK_TIMEOUT_MS
+            fallbackTimeoutMs = VIDEO_FALLBACK_TIMEOUT_MS,
+            allowRateLimitWait = false
         ) { model ->
             val buffer = StringBuilder()
             model.generateContentStream(requestContent).collect { chunk ->
@@ -778,6 +899,7 @@ object CurrentAffairsAiEngine {
             runWithFallback(
                 primary = primarySearchModel,
                 fallback = fallbackSearchModel,
+                extraFallbacks = extraSearchFallbacks,
                 primaryTimeoutMs = 45_000L,
                 fallbackTimeoutMs = 45_000L
             ) { model ->
@@ -960,6 +1082,7 @@ object CurrentAffairsAiEngine {
             val response = runWithFallback(
                 primary = primarySearchModel,
                 fallback = fallbackSearchModel,
+                extraFallbacks = extraSearchFallbacks,
                 primaryTimeoutMs = 35_000L,
                 fallbackTimeoutMs = 35_000L
             ) { model ->

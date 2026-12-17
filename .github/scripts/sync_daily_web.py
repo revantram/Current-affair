@@ -952,7 +952,15 @@ def call_gemini_parts(
 
     recommended_models: list[str] = []
     if gemini_key:
-        for model in ["gemini-3.8-flash", "gemini-4-hydrogen", "gemini-3.5-flash-lite", "gemini-3-flash-preview", "gemini-2.5-flash"]:
+        for model in [
+            "gemini-3.8-flash",
+            "gemini-4-hydrogen",
+            "gemini-3.5-flash-lite",
+            "gemini-3-flash-preview",
+            "gemini-3.1-flash-lite-preview",
+            "gemini-2.5-flash",
+            "gemini-2.5-flash-lite",
+        ]:
             url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={urllib.parse.quote(gemini_key)}"
             p_copy = json.loads(json.dumps(base_payload))
             targets.append((url, {}, p_copy, f"GeminiAPI:{model}"))
@@ -984,7 +992,7 @@ def call_gemini_parts(
                 print(f"Gemini {label} (attempt {idx}) HTTP {exc.code}: {err_body}", file=sys.stderr)
                 if exc.code == 400 and v_idx == 0 and len(retry_variants) > 1:
                     continue
-                if exc.code == 404 and gemini_key:
+                if exc.code in (404, 429) and gemini_key:
                     m_rec = re.search(r"use\s+models/([A-Za-z0-9._-]+)", err_body, re.I)
                     if m_rec:
                         rec_id = m_rec.group(1)
@@ -1016,8 +1024,8 @@ def call_gemini_parts(
                                 targets.append((m_url, {}, json.loads(json.dumps(base_payload)), f"GeminiAPI:{mid}"))
                         except Exception:
                             pass
-                if exc.code == 429:
-                    time.sleep(5)
+                if exc.code == 429 and "limit: 0" not in err_body.lower():
+                    time.sleep(3)
                 break
             except Exception as exc:
                 print(f"Gemini {label} (attempt {idx}) skipped: {exc}", file=sys.stderr)
