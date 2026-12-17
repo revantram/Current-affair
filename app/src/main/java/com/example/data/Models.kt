@@ -46,14 +46,17 @@ enum class CurrentAffairCategory(
 }
 
 enum class AppBackgroundTheme(val wireValue: String, val displayLabel: String) {
-    OLED("oled", "Pure OLED Black"),
-    OCEAN("ocean", "Deep Ocean Blue"),
-    AURORA("aurora", "Aurora Dark"),
-    SLATE("slate", "Frosted Slate");
+    OLED("oled", "Black OLED"),
+    OCEAN("ocean", "Black OLED"),
+    AURORA("aurora", "Black OLED"),
+    SLATE("slate", "White");
+
+    val isWhiteTheme: Boolean
+        get() = this == SLATE
 
     companion object {
         fun fromWire(value: String?): AppBackgroundTheme =
-            entries.firstOrNull { it.wireValue == value } ?: OLED
+            if (value == "slate" || value == "white") SLATE else OLED
     }
 }
 

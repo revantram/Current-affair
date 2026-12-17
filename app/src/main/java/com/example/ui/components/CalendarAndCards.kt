@@ -40,6 +40,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -55,6 +56,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -69,6 +71,7 @@ import com.example.ui.BottomNavTab
 import com.example.ui.theme.DisplayOutfitFontFamily
 import com.example.ui.theme.AppIcons
 import com.example.ui.theme.LocalAppPalette
+import com.example.ui.theme.OledBlack
 import java.util.Calendar
 import java.util.Locale
 import java.util.TimeZone
@@ -825,11 +828,69 @@ fun GlassChipButton(
 }
 
 @Composable
+fun BinaryThemeTogglePill(
+    isWhiteTheme: Boolean,
+    onToggle: () -> Unit,
+    modifier: Modifier = Modifier,
+    testTag: String = "top_theme_toggle_button"
+) {
+    val palette = LocalAppPalette.current
+    Box(
+        modifier = modifier
+            .minimumInteractiveComponentSize()
+            .clip(RoundedCornerShape(999.dp))
+            .clickable(
+                role = Role.Switch,
+                onClickLabel = if (isWhiteTheme) "Black OLED थीम चालू करें" else "White थीम चालू करें",
+                onClick = onToggle
+            )
+            .testTag(testTag),
+        contentAlignment = Alignment.Center
+    ) {
+        Surface(
+            shape = RoundedCornerShape(999.dp),
+            color = palette.surfaceCard,
+            border = BorderStroke(1.dp, palette.borderSubtle),
+            shadowElevation = if (palette.isDark) 0.dp else 1.dp
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 5.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                // Black OLED swatch dot
+                Box(
+                    modifier = Modifier
+                        .size(22.dp)
+                        .clip(CircleShape)
+                        .background(OledBlack)
+                        .border(
+                            width = if (!isWhiteTheme) 2.dp else 1.dp,
+                            color = if (!isWhiteTheme) palette.accentPrimary else palette.textMuted.copy(alpha = 0.45f),
+                            shape = CircleShape
+                        )
+                )
+                // Crisp White swatch dot
+                Box(
+                    modifier = Modifier
+                        .size(22.dp)
+                        .clip(CircleShape)
+                        .background(Color.White)
+                        .border(
+                            width = if (isWhiteTheme) 2.dp else 1.dp,
+                            color = if (isWhiteTheme) palette.accentPrimary else palette.textMuted.copy(alpha = 0.45f),
+                            shape = CircleShape
+                        )
+                )
+            }
+        }
+    }
+}
+
+@Composable
 fun StudyQaCard(
     item: QaItem,
-    isPinned: Boolean,
     onCopyItem: () -> Unit,
-    onTogglePin: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val palette = LocalAppPalette.current
@@ -851,7 +912,7 @@ fun StudyQaCard(
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 15.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            // 1. Structured Note Header: Number Badge + Bold Headline + Copy & Pin Chips
+            // 1. Structured Note Header: Number Badge + Bold Headline + Copy Chip
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -889,69 +950,32 @@ fun StudyQaCard(
                     )
                 }
 
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = palette.accentPrimary.copy(alpha = if (palette.isDark) 0.16f else 0.11f),
+                    border = BorderStroke(1.dp, palette.accentPrimary.copy(alpha = if (palette.isDark) 0.40f else 0.34f)),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable(onClick = onCopyItem)
+                        .testTag("copy_item_button_${item.id}")
                 ) {
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = palette.accentPrimary.copy(alpha = if (palette.isDark) 0.16f else 0.11f),
-                        border = BorderStroke(1.dp, palette.accentPrimary.copy(alpha = if (palette.isDark) 0.40f else 0.34f)),
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(10.dp))
-                            .clickable(onClick = onCopyItem)
-                            .testTag("copy_item_button_${item.id}")
+                    Row(
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Icon(
-                                imageVector = AppIcons.ContentCopy,
-                                contentDescription = "प्रश्न कॉपी करें",
-                                tint = palette.accentPrimary,
-                                modifier = Modifier.size(14.dp)
-                            )
-                            Text(
-                                text = "कॉपी",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = palette.accentPrimary,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                    }
-
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = if (isPinned) palette.accentRajasthan.copy(alpha = if (palette.isDark) 0.20f else 0.13f) else palette.surfaceElevated,
-                        border = BorderStroke(
-                            1.dp,
-                            if (isPinned) palette.accentRajasthan else palette.borderSubtle
-                        ),
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(10.dp))
-                            .clickable(onClick = onTogglePin)
-                            .testTag("pin_button_${item.id}")
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Icon(
-                                imageVector = if (isPinned) Icons.Rounded.Star else AppIcons.StarOutline,
-                                contentDescription = if (isPinned) "पिन हटाएं" else "पिन करें",
-                                tint = if (isPinned) palette.accentRajasthan else palette.textMuted,
-                                modifier = Modifier.size(15.dp)
-                            )
-                            Text(
-                                text = if (isPinned) "पिन है" else "पिन",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = if (isPinned) palette.accentRajasthan else palette.textMuted,
-                                fontWeight = if (isPinned) FontWeight.Bold else FontWeight.SemiBold
-                            )
-                        }
+                        Icon(
+                            imageVector = AppIcons.ContentCopy,
+                            contentDescription = "प्रश्न कॉपी करें",
+                            tint = palette.accentPrimary,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Text(
+                            text = "कॉपी",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = palette.accentPrimary,
+                            fontWeight = FontWeight.Bold
+                        )
                     }
                 }
             }

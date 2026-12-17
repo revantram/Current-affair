@@ -1742,14 +1742,24 @@ class CurrentAffairsViewModel(
     }
 
     fun setBackgroundTheme(theme: AppBackgroundTheme) {
-        _backgroundTheme.value = theme
+        val normalized = if (theme.isWhiteTheme) AppBackgroundTheme.SLATE else AppBackgroundTheme.OLED
+        _backgroundTheme.value = normalized
         val now = System.currentTimeMillis()
         lastCloudSettingsAppliedAt = now
         viewModelScope.launch {
-            localPrefs.saveBackgroundTheme(theme)
+            localPrefs.saveBackgroundTheme(normalized)
             localPrefs.saveCloudSettingsUpdatedAt(now)
             scheduleCloudPush()
         }
+    }
+
+    fun toggleBinaryTheme() {
+        val next = if (_backgroundTheme.value.isWhiteTheme) {
+            AppBackgroundTheme.OLED
+        } else {
+            AppBackgroundTheme.SLATE
+        }
+        setBackgroundTheme(next)
     }
 
     fun setFontSize(fontSize: AppFontSize) {

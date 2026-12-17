@@ -70,6 +70,7 @@ import com.example.data.QaItem
 import com.example.data.SyncAndVersionEngine
 import com.example.ui.DataUiState
 import com.example.ui.UpdateDownloadState
+import com.example.ui.components.BinaryThemeTogglePill
 import com.example.ui.components.CategorySwitcherBar
 import com.example.ui.components.DateMetaAndShareCard
 import com.example.ui.components.GlassChipButton
@@ -83,8 +84,8 @@ import com.example.ui.theme.LocalAppPalette
 fun HomeScreen(
     selectedCategory: CurrentAffairCategory,
     selectedDate: String,
+    isWhiteTheme: Boolean,
     recordsState: DataUiState<List<DailyRecord>>,
-    pinnedItemsState: DataUiState<List<PinnedItem>>,
     isSyncing: Boolean,
     syncProgressLabel: String?,
     syncErrorMessage: String?,
@@ -93,6 +94,7 @@ fun HomeScreen(
     isUpdateAvailable: Boolean,
     availableUpdateVersion: String,
     updateDownloadState: UpdateDownloadState,
+    onToggleTheme: () -> Unit,
     onSelectCategory: (CurrentAffairCategory) -> Unit,
     onSyncGeminiChat: () -> Unit,
     onDismissSyncError: () -> Unit,
@@ -110,7 +112,6 @@ fun HomeScreen(
     onCopyAllAndOpenGemini: (DailyRecord) -> Unit = {},
     onCopySingleItem: (QaItem, DailyRecord) -> Unit,
     onShareWhatsApp: (DailyRecord) -> Unit,
-    onTogglePin: (QaItem, DailyRecord) -> Unit,
     onDeleteRecord: (DailyRecord) -> Unit = {}
 ) {
     val palette = LocalAppPalette.current
@@ -195,9 +196,6 @@ fun HomeScreen(
         )
     }
     val allRecords = (recordsState as? DataUiState.Success)?.data.orEmpty()
-    val pinnedIds = ((pinnedItemsState as? DataUiState.Success)?.data.orEmpty())
-        .flatMap { listOf(it.itemId, it.id) }
-        .toSet()
 
     // Map each date to which categories have saved Q&As (for Dual Dot Indicators)
     val recordsByDateAndCategory: Map<String, Set<CurrentAffairCategory>> = buildMap {
@@ -242,48 +240,63 @@ fun HomeScreen(
                         text = "करंट अफेयर",
                         style = MaterialTheme.typography.headlineSmall,
                         color = palette.textPrimary,
-                        fontWeight = FontWeight.Bold
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = 6.dp)
                     )
-                    Surface(
-                        onClick = onSyncGeminiChat,
-                        enabled = !isSyncing,
-                        shape = RoundedCornerShape(999.dp),
-                        color = palette.accentPrimary.copy(alpha = if (isSyncing) 0.24f else 0.16f),
-                        border = BorderStroke(1.dp, palette.accentPrimary.copy(alpha = 0.42f)),
-                        modifier = Modifier.testTag("top_auto_sync_pill")
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        Surface(
+                            onClick = onSyncGeminiChat,
+                            enabled = !isSyncing,
+                            shape = RoundedCornerShape(999.dp),
+                            color = palette.accentPrimary.copy(alpha = if (isSyncing) 0.24f else 0.16f),
+                            border = BorderStroke(1.dp, palette.accentPrimary.copy(alpha = 0.42f)),
+                            modifier = Modifier.testTag("top_auto_sync_pill")
                         ) {
-                            if (isSyncing) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(13.dp),
-                                    strokeWidth = 2.dp,
-                                    color = palette.accentPrimary
-                                )
-                            } else {
-                                Icon(
-                                    imageVector = AppIcons.AutoAwesome,
-                                    contentDescription = "ऑटो Gemini AI सिंक चलाएं",
-                                    tint = palette.accentPrimary,
-                                    modifier = Modifier.size(14.dp)
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                if (isSyncing) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(13.dp),
+                                        strokeWidth = 2.dp,
+                                        color = palette.accentPrimary
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = AppIcons.AutoAwesome,
+                                        contentDescription = "ऑटो Gemini AI सिंक चलाएं",
+                                        tint = palette.accentPrimary,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                }
+                                Text(
+                                    text = when {
+                                        isSyncing -> "ऑटो सिंक हो रहा..."
+                                        selectedCategory == CurrentAffairCategory.NATIONAL_INTERNATIONAL -> "ऑटो Gemini • 8:00 AM"
+                                        else -> "ऑटो Gemini • 7:00 PM"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = palette.accentPrimary,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    softWrap = false
                                 )
                             }
-                            Text(
-                                text = when {
-                                    isSyncing -> "ऑटो सिंक हो रहा..."
-                                    selectedCategory == CurrentAffairCategory.NATIONAL_INTERNATIONAL -> "ऑटो Gemini • 8:00 AM"
-                                    else -> "ऑटो Gemini • 7:00 PM"
-                                },
-                                style = MaterialTheme.typography.labelSmall,
-                                color = palette.accentPrimary,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                softWrap = false
-                            )
                         }
+                        BinaryThemeTogglePill(
+                            isWhiteTheme = isWhiteTheme,
+                            onToggle = onToggleTheme,
+                            testTag = "top_theme_toggle_button"
+                        )
                     }
                 }
             }
@@ -837,9 +850,7 @@ fun HomeScreen(
                         ) { qaItem ->
                             StudyQaCard(
                                 item = qaItem,
-                                isPinned = qaItem.id in pinnedIds,
-                                onCopyItem = { onCopySingleItem(qaItem, currentRecord) },
-                                onTogglePin = { onTogglePin(qaItem, currentRecord) }
+                                onCopyItem = { onCopySingleItem(qaItem, currentRecord) }
                             )
                         }
                     }

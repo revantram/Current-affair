@@ -24,12 +24,12 @@ val DarkTextPrimary = Color(0xFFF8FAFC)
 val DarkTextSecondary = Color(0xFFCBD5E1)
 val DarkTextMuted = Color(0xFF94A3B8)
 
-// Standard Comfortable Light Theme (Eye-Friendly Neutral Surfaces — No Blinding Glare)
-val SlateSurfaceCard = Color(0xFFFAFBFD)      // 100% opaque soft off-white card
-val SlateSurfaceElevated = Color(0xFFEDF1F7)  // Solid calm neutral container
-val SlateGlassNav = Color(0xFFFDFDFE)         // 100% opaque clean bottom bar (no text bleed-through)
+// Crisp Clean White Theme (High Contrast)
+val SlateSurfaceCard = Color(0xFFFFFFFF)      // Pure crisp white card
+val SlateSurfaceElevated = Color(0xFFF1F5F9)  // Subtle clean container
+val SlateGlassNav = Color(0xFFFCFDFF)         // Clean white bottom bar
 val SlateGlassHighlight = Color(0xFFCBD5E1)   // Crisp visible top border
-val SlateBorderSubtle = Color(0xFFCFD8E3)     // Clean Material hairline border
+val SlateBorderSubtle = Color(0xFFD5DCE6)     // Clean Material hairline border
 val SlateTextPrimary = Color(0xFF111827)      // Deep crisp ink for titles & questions
 val SlateTextSecondary = Color(0xFF273244)    // Strong readable dark slate for details
 val SlateTextMuted = Color(0xFF4B5563)        // Clear medium-dark gray (never washed out)
@@ -42,8 +42,8 @@ val OceanDeep = Color(0xFF02080F)
 val AuroraTop = Color(0xFF1E1B4B)
 val AuroraMid = Color(0xFF0F172A)
 val AuroraDeep = Color(0xFF040711)
-val SlateBgTop = Color(0xFFEBEFF5)            // Calm soft light-gray backdrop (no glare)
-val SlateBgBottom = Color(0xFFE4E9F0)
+val SlateBgTop = Color(0xFFF4F6FA)            // Clean soft white backdrop
+val SlateBgBottom = Color(0xFFFFFFFF)
 
 data class AppPalette(
     val isDark: Boolean,
@@ -64,7 +64,7 @@ data class AppPalette(
 )
 
 fun paletteForTheme(theme: AppBackgroundTheme): AppPalette = when (theme) {
-    AppBackgroundTheme.OLED -> AppPalette(
+    AppBackgroundTheme.OLED, AppBackgroundTheme.OCEAN, AppBackgroundTheme.AURORA -> AppPalette(
         isDark = true,
         backgroundBrush = Brush.verticalGradient(listOf(OledBlack, OledBlack)),
         solidBackground = OledBlack,
@@ -73,40 +73,6 @@ fun paletteForTheme(theme: AppBackgroundTheme): AppPalette = when (theme) {
         glassNavSurface = DarkGlassNav,
         glassHighlightBorder = DarkGlassHighlight,
         borderSubtle = DarkBorderSubtle,
-        textPrimary = DarkTextPrimary,
-        textSecondary = DarkTextSecondary,
-        textMuted = DarkTextMuted,
-        accentRajasthan = AccentRajasthan,
-        accentNational = AccentNational,
-        accentPrimary = AccentPrimary,
-        answerGreen = AnswerEmeraldDark
-    )
-    AppBackgroundTheme.OCEAN -> AppPalette(
-        isDark = true,
-        backgroundBrush = Brush.verticalGradient(listOf(OceanTop, OceanMid, OceanDeep)),
-        solidBackground = OceanDeep,
-        surfaceCard = Color(0xF00B1F33),
-        surfaceElevated = Color(0xF5122C46),
-        glassNavSurface = Color(0xC2071828),
-        glassHighlightBorder = Color(0x4038BDF8),
-        borderSubtle = Color(0x2838BDF8),
-        textPrimary = DarkTextPrimary,
-        textSecondary = DarkTextSecondary,
-        textMuted = DarkTextMuted,
-        accentRajasthan = AccentRajasthan,
-        accentNational = AccentNational,
-        accentPrimary = AccentPrimary,
-        answerGreen = AnswerEmeraldDark
-    )
-    AppBackgroundTheme.AURORA -> AppPalette(
-        isDark = true,
-        backgroundBrush = Brush.linearGradient(listOf(AuroraTop, AuroraMid, AuroraDeep)),
-        solidBackground = AuroraDeep,
-        surfaceCard = Color(0xF0151830),
-        surfaceElevated = Color(0xF51E2242),
-        glassNavSurface = Color(0xC4111428),
-        glassHighlightBorder = Color(0x40A78BFA),
-        borderSubtle = Color(0x28A78BFA),
         textPrimary = DarkTextPrimary,
         textSecondary = DarkTextSecondary,
         textMuted = DarkTextMuted,

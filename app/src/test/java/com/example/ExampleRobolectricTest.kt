@@ -131,8 +131,8 @@ class ExampleRobolectricTest {
     fun repositorySeeds10Dec2026Successfully() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val versionCfg = SyncAndVersionEngine.loadBundledVersionConfig(context)
-        assertEquals("2.1.16", versionCfg.currentVersion)
-        assertEquals("2.1.16", versionCfg.latestVersion)
+        assertEquals("2.1.17", versionCfg.currentVersion)
+        assertEquals("2.1.17", versionCfg.latestVersion)
 
         val repo = CurrentAffairsRepository(context)
         val seedResult = repo.seedInitial10DecIfMissing()
@@ -154,6 +154,9 @@ class ExampleRobolectricTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("update_later_button").assertDoesNotExist()
 
+        composeRule.onNodeWithTag("top_theme_toggle_button").performClick()
+        composeRule.waitForIdle()
+
         composeRule.onNodeWithTag("category_tab_national").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("category_tab_rajasthan").performClick()
@@ -161,7 +164,7 @@ class ExampleRobolectricTest {
 
         composeRule.onNodeWithTag("bottom_nav_settings").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("theme_option_slate").performClick()
+        composeRule.onNodeWithTag("settings_theme_toggle_button").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("bottom_nav_home").performClick()
         composeRule.waitForIdle()

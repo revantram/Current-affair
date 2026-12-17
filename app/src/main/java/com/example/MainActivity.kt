@@ -214,8 +214,8 @@ private fun CurrentAffairShell(
                     HomeScreen(
                         selectedCategory = selectedCategory,
                         selectedDate = selectedDate,
+                        isWhiteTheme = backgroundTheme.isWhiteTheme,
                         recordsState = recordsState,
-                        pinnedItemsState = pinnedItemsState,
                         isSyncing = isSyncing,
                         syncProgressLabel = syncProgressLabel,
                         syncErrorMessage = syncErrorMessage,
@@ -224,6 +224,7 @@ private fun CurrentAffairShell(
                         isUpdateAvailable = isUpdateAvailable,
                         availableUpdateVersion = availableUpdateConfig.latestVersion,
                         updateDownloadState = updateDownloadState,
+                        onToggleTheme = viewModel::toggleBinaryTheme,
                         onSelectCategory = viewModel::selectCategory,
                         onSyncGeminiChat = {
                             viewModel.syncTodayAutomatically(
@@ -327,9 +328,6 @@ private fun CurrentAffairShell(
                             )
                             shareTextToWhatsAppOrChooser(context, export)
                         },
-                        onTogglePin = { item, rec ->
-                            viewModel.togglePin(item, rec.date, rec.categoryEnum(), rec.videoUrl)
-                        },
                         onDeleteRecord = { rec ->
                             viewModel.deleteDailyRecord(rec)
                         }
@@ -338,10 +336,8 @@ private fun CurrentAffairShell(
 
                 BottomNavTab.SETTINGS -> {
                     SettingsScreen(
-                        backgroundTheme = backgroundTheme,
+                        isWhiteTheme = backgroundTheme.isWhiteTheme,
                         fontSize = fontSize,
-                        pinnedItemsState = pinnedItemsState,
-                        copyHistoryState = copyHistoryState,
                         versionConfig = availableUpdateConfig,
                         isUpdateAvailable = isUpdateAvailable,
                         isCheckingUpdate = isCheckingUpdate,
@@ -350,39 +346,10 @@ private fun CurrentAffairShell(
                         cloudLastSyncStatus = cloudLastSyncStatus,
                         isCloudSyncing = isCloudSyncing,
                         isTriggeringServerSync = isTriggeringServerSync,
-                        onSelectBackground = viewModel::setBackgroundTheme,
+                        onToggleTheme = viewModel::toggleBinaryTheme,
                         onSelectFontSize = viewModel::setFontSize,
-                        onCopyPinnedItem = { pin ->
-                            val formatted = SyncAndVersionEngine.formatSingleItemExport(
-                                title = pin.title,
-                                question = pin.question,
-                                answer = pin.answer,
-                                detail = pin.detail,
-                                videoUrl = pin.videoUrl
-                            )
-                            copyToClipboard(context, formatted)
-                            viewModel.logCopyAction(
-                                text = formatted,
-                                date = pin.date,
-                                category = CurrentAffairCategory.fromWire(pin.category),
-                                toastMsg = "पिन किया प्रश्न व क्लास लिंक कॉपी हो गया"
-                            )
-                        },
-                        onUnpinItem = viewModel::unpinById,
-                        onCopyHistoryEntry = { entry ->
-                            copyToClipboard(context, entry.fullText)
-                            viewModel.showToast("हिस्ट्री से दोबारा कॉपी हो गया ✓")
-                        },
-                        onDeleteCopyHistoryEntry = viewModel::deleteCopyHistoryEntry,
-                        onClearCopyHistory = viewModel::clearAllCopyHistory,
                         onCheckUpdate = { viewModel.checkForAppUpdates(manual = true) },
                         onOpenUpdateModal = viewModel::openUpdateModal,
-                        onOpenAppShareDialog = { viewModel.openAppShareDialog(SharePlatformTarget.IOS) },
-                        onQuickCopyIosShareLink = {
-                            val url = viewModel.quickIosShareUrlNow()
-                            copyToClipboard(context, url)
-                            viewModel.showToast("iOS वेब लिंक कॉपी हो गया ✓")
-                        },
                         onOpenBatterySettings = {
                             val intent = Intent(
                                 Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
