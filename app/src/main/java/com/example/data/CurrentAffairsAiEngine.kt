@@ -232,8 +232,36 @@ object CurrentAffairsAiEngine {
             "403" in msg && ("token" in msg || "attestation" in msg || "permission" in msg)
     }
 
+    private fun hasTransientNetworkCause(e: Throwable?): Boolean {
+        var cur: Throwable? = e
+        var depth = 0
+        while (cur != null && depth < 8) {
+            if (cur is java.net.UnknownHostException ||
+                cur is java.net.SocketTimeoutException ||
+                cur is java.net.ConnectException ||
+                cur is javax.net.ssl.SSLException ||
+                cur is java.io.IOException
+            ) {
+                return true
+            }
+            val msg = cur.message.orEmpty().lowercase()
+            if ("unable to resolve host" in msg ||
+                "no address associated with hostname" in msg ||
+                "failed to connect" in msg ||
+                "connection reset" in msg ||
+                "network is unreachable" in msg ||
+                "timed out" in msg
+            ) {
+                return true
+            }
+            cur = cur.cause
+            depth++
+        }
+        return false
+    }
+
     private fun isTransientAiFailure(e: Exception): Boolean {
-        if (e is RequestTimeoutException || e is QuotaExceededException) {
+        if (e is RequestTimeoutException || e is QuotaExceededException || hasTransientNetworkCause(e)) {
             return true
         }
         if (e is ServerException) {
@@ -247,6 +275,20 @@ object CurrentAffairsAiEngine {
         return false
     }
 
+    private suspend fun warmUpFirebaseAiDns() {
+        withContext(Dispatchers.IO) {
+            val ok = runCatching {
+                java.net.InetAddress.getAllByName("firebasevertexai.googleapis.com").isNotEmpty()
+            }.getOrDefault(false)
+            if (!ok) {
+                delay(800L)
+                runCatching {
+                    java.net.InetAddress.getAllByName("firebasevertexai.googleapis.com")
+                }
+            }
+        }
+    }
+
     private suspend fun <T> runWithFallback(
         primary: GenerativeModel = primaryModel,
         fallback: GenerativeModel = fallbackModel,
@@ -254,30 +296,52 @@ object CurrentAffairsAiEngine {
         fallbackTimeoutMs: Long = FALLBACK_TIMEOUT_MS,
         block: suspend (GenerativeModel) -> T
     ): T {
-        // Ensure reCAPTCHA / Debug App Check finishes initializing and caches a real token
-        // before Firebase AI Logic issues the HTTP request; fail fast if attestation itself fails.
+        // Ensure reCAPTCHA / Debug App Check finishes initializing and pre-warm DNS before Firebase AI call.
+        warmUpFirebaseAiDns()
         val appCheckErr = warmUpAppCheckToken(forceRefresh = false)
         if (appCheckErr != null) {
             Log.w(AI_TAG, "App Check warmup failed ($appCheckErr); proceeding with Firebase AI call.")
         }
-        try {
-            return withTimeout(primaryTimeoutMs) { block(primary) }
-        } catch (e: TimeoutCancellationException) {
-            currentCoroutineContext().ensureActive()
-            Log.w(AI_TAG, "Primary model timed out after ${primaryTimeoutMs}ms; falling back", e)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            if (isAppCheckFailure(e) || !isTransientAiFailure(e)) {
+        for (attempt in 0..1) {
+            try {
+                return withTimeout(primaryTimeoutMs) { block(primary) }
+            } catch (e: TimeoutCancellationException) {
+                currentCoroutineContext().ensureActive()
+                Log.w(AI_TAG, "Primary model timed out after ${primaryTimeoutMs}ms; falling back", e)
+                break
+            } catch (e: CancellationException) {
                 throw e
+            } catch (e: Exception) {
+                if (isAppCheckFailure(e) || !isTransientAiFailure(e)) {
+                    throw e
+                }
+                if (attempt == 0 && hasTransientNetworkCause(e)) {
+                    Log.w(AI_TAG, "Primary model hit transient DNS/network error; retrying after warmup", e)
+                    updateLiveProgress(
+                        message = "नेटवर्क / DNS जांचकर पुनः प्रयास किया जा रहा है..."
+                    )
+                    delay(2_200L)
+                    warmUpFirebaseAiDns()
+                    continue
+                }
+                Log.w(AI_TAG, "Primary model hit transient error; falling back", e)
+                break
             }
-            Log.w(AI_TAG, "Primary model hit transient error; falling back", e)
         }
         try {
             return withTimeout(fallbackTimeoutMs) { block(fallback) }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            if (hasTransientNetworkCause(e) && !isAppCheckFailure(e)) {
+                Log.w(AI_TAG, "Fallback model hit transient DNS/network error; waiting 3s and retrying once", e)
+                updateLiveProgress(
+                    message = "इंटरनेट / DNS स्थिर होने पर अंतिम प्रयास किया जा रहा है..."
+                )
+                delay(3_000L)
+                warmUpFirebaseAiDns()
+                return withTimeout(fallbackTimeoutMs) { block(fallback) }
+            }
             val msg = e.message.orEmpty()
             val isQuotaError = e is QuotaExceededException ||
                 ("429" in msg || "quota" in msg.lowercase() || "rate limit" in msg.lowercase())
@@ -326,7 +390,13 @@ object CurrentAffairsAiEngine {
         } else {
             baseMsg
         }
+        val isDnsOrNetwork = hasTransientNetworkCause(e) ||
+            "unable to resolve host" in rawMsg.lowercase() ||
+            "no address associated with hostname" in rawMsg.lowercase()
         val isAppCheck = isAppCheckFailure(e) || "app check" in rawMsg.lowercase() || "too many attempts" in rawMsg.lowercase()
+        if (isDnsOrNetwork && !isAppCheck) {
+            return "${category.labelHi}: नेटवर्क / DNS त्रुटि — मोबाइल डेटा या Wi-Fi 'firebasevertexai.googleapis.com' से जुड़ नहीं पाया (यदि फोन में Private DNS या Ad-blocker चालू है तो बंद करके 'पुनः प्रयास करें' दबाएं, या 'YouTube लिंक / नोट्स' से जोड़ें)। ($rawMsg)"
+        }
         if (!isAppCheck) {
             return "${category.labelHi}: $rawMsg"
         }
@@ -959,7 +1029,7 @@ object CurrentAffairsAiEngine {
                     SyncAndVersionEngine.discoverCompletedDailyClasses(
                         category = category,
                         allowedDates = setOf(targetDate),
-                        maxWatchChecks = 2
+                        maxWatchChecks = 4
                     )
                 }
                 appCheckDeferred.await() to discoveryDeferred.await()

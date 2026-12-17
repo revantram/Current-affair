@@ -701,12 +701,35 @@ def fetch_watch_metadata(vid: str) -> dict[str, Any]:
 
 def discover_utkarsh_class(category: str, target_date: str) -> tuple[str, str, str, str, list[dict[str, Any]]] | None:
     cfg = CHANNELS[category]
-    pool = (
+    raw_pool = (
         fetch_rss_entries(cfg["id"])
         + fetch_stream_entries(cfg["handle"])
         + fetch_innertube_search_entries(category, target_date)
     )
     year = int(target_date[:4])
+
+    def cand_score(item: tuple[str, str, str, str]) -> int:
+        _, title, pub_date, _ = item
+        low = (title or "").lower()
+        t_dates = extract_all_dates_from_text(title, year)
+        s = 100 if target_date in t_dates else (70 if pub_date == target_date else 10)
+        if category == "rajasthan":
+            if "narendra sir" in low or "नरेंद्र सर" in low:
+                s += 25
+            if "daily current" in low or "दैनिक करंट" in low:
+                s += 15
+            if "#" in low and "daily" not in low and "narendra" not in low:
+                s -= 20
+        else:
+            if "kumar gaurav" in low or "कुमार गौरव" in low or "फूल पत्ती" in low:
+                s += 25
+            if "episode" in low:
+                s += 15
+            if "#" in low and "kumar gaurav" not in low and "episode" not in low:
+                s -= 20
+        return s
+
+    pool = sorted(raw_pool, key=cand_score, reverse=True)
     seen: set[str] = set()
     best_undated: tuple[str, str, str] | None = None
     watch_checks = 0
@@ -982,7 +1005,7 @@ def call_gemini_parts(
                                 mid = str(mod.get("name", "")).replace("models/", "").strip()
                                 low = mid.lower()
                                 if "gemini" in low and ("flash" in low or "hydrogen" in low) and not any(
-                                    bad in low for bad in ("embedding", "imagen", "veo", "tts", "audio", "robotics", "aqa", "gemma")
+                                    bad in low for bad in ("embedding", "imagen", "image", "banana", "veo", "tts", "audio", "robotics", "aqa", "gemma", "dialog", "native", "customtools", "live")
                                 ):
                                     m_url = f"https://generativelanguage.googleapis.com/v1beta/models/{mid}:generateContent?key={urllib.parse.quote(gemini_key)}"
                                     if m_url not in seen_targets:

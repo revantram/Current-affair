@@ -1359,18 +1359,39 @@ object SyncAndVersionEngine {
             rawPool.add(candidate)
         }
 
+        fun teacherPriorityScore(title: String): Int {
+            val low = title.lowercase(Locale.ROOT)
+            return when (category) {
+                CurrentAffairCategory.RAJASTHAN -> when {
+                    ("narendra sir" in low || "नरेंद्र सर" in low) &&
+                        ("daily current" in low || "rajasthan current" in low || "december" in low || "जनवरी" in low || "दिसंबर" in low) -> 20
+                    "daily current" in low || "दैनिक करंट" in low -> 12
+                    "#" in low && "daily" !in low && "narendra" !in low -> -5
+                    else -> 0
+                }
+                CurrentAffairCategory.NATIONAL_INTERNATIONAL -> when {
+                    ("kumar gaurav" in low || "कुमार गौरव" in low) &&
+                        ("episode" in low || "फूल पत्ती" in low || "current affairs" in low) -> 20
+                    "फूल पत्ती" in low || "daily current" in low -> 12
+                    "#" in low && "kumar gaurav" !in low && "episode" !in low -> -5
+                    else -> 0
+                }
+            }
+        }
+
         val prioritized = if (!allowedDates.isNullOrEmpty()) {
             rawPool.sortedByDescending { cand ->
                 val titleDates = extractAllDatesFromTitle(cand.title)
-                when {
-                    titleDates.any { it in allowedDates } -> 4
-                    cand.publishedDateIst in allowedDates -> 3
-                    isRevisionOrMahaRevisionClass(cand.title) -> 2
-                    else -> 1
+                val baseDateScore = when {
+                    titleDates.any { it in allowedDates } -> 100
+                    cand.publishedDateIst in allowedDates -> 70
+                    isRevisionOrMahaRevisionClass(cand.title) -> 40
+                    else -> 10
                 }
+                baseDateScore + teacherPriorityScore(cand.title)
             }
         } else {
-            rawPool
+            rawPool.sortedByDescending { teacherPriorityScore(it.title) }
         }
 
         var checked = 0

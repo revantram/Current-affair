@@ -1655,7 +1655,7 @@
             if (!methods.includes('generateContent')) return false;
             const id = String(m.name || '').replace(/^models\//, '').toLowerCase();
             if (!id.includes('gemini')) return false;
-            return !/embedding|imagen|veo|tts|audio|robotics|computer-use|aqa|bisect|learnlm|gemma|lite-preview-image/i.test(id);
+            return !/embedding|imagen|image|banana|veo|tts|audio|robotics|computer-use|aqa|bisect|learnlm|gemma|dialog|native|customtools|\blive\b/i.test(id);
           })
           .map(m => String(m.name || '').replace(/^models\//, '').trim())
           .filter(Boolean);
@@ -1663,12 +1663,13 @@
         const score = (id) => {
           const low = id.toLowerCase();
           let s = 0;
-          if (low.includes('hydrogen')) s += 400;
           if (low.includes('flash')) s += 300;
-          if (low.includes('lite')) s += 40;
-          if (low.includes('pro')) s += 100;
+          else if (low.includes('hydrogen')) s += 260;
+          else if (low.includes('pro')) s += 120;
+          if (low.includes('lite')) s -= 15;
+          if (low.includes('preview')) s -= 10;
           const ver = low.match(/gemini-(\d+)(?:\.(\d+))?/);
-          if (ver) s += (Number(ver[1]) * 50) + Number(ver[2] || 0) * 5;
+          if (ver) s += (Number(ver[1]) * 40) + Number(ver[2] || 0) * 4;
           if (/exp|001|002/.test(low)) s -= 25;
           return s;
         };
@@ -1722,16 +1723,21 @@
       const initialModels = [
         ...(workingGeminiModel ? [workingGeminiModel] : []),
         'gemini-3.8-flash',
-        'gemini-4-hydrogen',
-        'gemini-3.5-flash-lite',
+        'gemini-2.5-flash',
         'gemini-3-flash-preview',
-        'gemini-2.5-flash'
+        'gemini-3.1-flash-lite-preview',
+        'gemini-2.5-flash-lite',
+        'gemini-4-hydrogen',
+        'gemini-3.5-flash-lite'
       ];
       const modelQueue = [];
       const seenQueued = new Set();
       const enqueue = (m, front = false) => {
         const clean = String(m || '').replace(/^models\//, '').trim();
         if (!clean || seenQueued.has(clean)) return;
+        if (/embedding|imagen|image|banana|veo|tts|audio|robotics|computer-use|aqa|bisect|learnlm|gemma|dialog|native|customtools|\blive\b/i.test(clean)) {
+          return;
+        }
         seenQueued.add(clean);
         if (front) modelQueue.unshift(clean);
         else modelQueue.push(clean);
@@ -1740,10 +1746,10 @@
 
       let didDiscover = false;
       let lastErr = '';
+      const attemptErrors = [];
       while (modelQueue.length > 0) {
         const model = modelQueue.shift();
         const schemaModes = (useJsonSchema && !useSearch) ? [true, false] : [false];
-        let hitNotFound = false;
         for (const withSchema of schemaModes) {
           const resp = await fetch(
             `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(cleanKey)}`,
@@ -1763,16 +1769,18 @@
             }
             const blockReason = json?.candidates?.[0]?.finishReason || json?.promptFeedback?.blockReason || '';
             lastErr = blockReason ? `Model ${model}: ${blockReason}` : `Model ${model}: खाली उत्तर`;
+            attemptErrors.push(lastErr);
             break;
           }
           const errJson = await resp.json().catch(() => ({}));
           const rawMsg = String(errJson?.error?.message || `HTTP ${resp.status}`);
-          lastErr = `${model} (${resp.status}): ${rawMsg}`;
+          const shortErr = `${model} (${resp.status}): ${rawMsg.split('\n')[0].slice(0, 140)}`;
+          lastErr = shortErr;
+          attemptErrors.push(shortErr);
           if (resp.status === 401 || resp.status === 403 || /API_KEY_INVALID|API key not valid/i.test(rawMsg)) {
             throw new Error(`Gemini API Key अमान्य या प्रतिबंधित है (${rawMsg})`);
           }
           if (resp.status === 404 || /no longer available|not found/i.test(rawMsg)) {
-            hitNotFound = true;
             const suggested = rawMsg.match(/use\s+models\/([A-Za-z0-9._-]+)/i);
             if (suggested && suggested[1]) enqueue(suggested[1], true);
             break;
@@ -1780,19 +1788,19 @@
           if (resp.status === 400 && withSchema) {
             continue;
           }
-          if (resp.status === 429) {
+          if (resp.status === 429 && !/limit:\s*0/i.test(rawMsg)) {
             await new Promise(r => setTimeout(r, 1200));
           }
           break;
         }
-        if (modelQueue.length === 0 && !didDiscover && hitNotFound) {
+        if (modelQueue.length === 0 && !didDiscover) {
           didDiscover = true;
           const liveModels = await discoverAvailableGeminiModels(cleanKey, signal);
           liveModels.forEach(m => enqueue(m, false));
         }
       }
-      if (lastErr) console.warn('Gemini REST attempts failed:', lastErr);
-      return { text: '', error: lastErr };
+      if (attemptErrors.length) console.warn('Gemini REST attempts failed:', attemptErrors.join(' | '));
+      return { text: '', error: attemptErrors[0] || lastErr };
     }
 
     // Mirrors Android CurrentAffairsAiEngine 3-tier video/transcript/search + Pass 2 verification
@@ -2182,13 +2190,14 @@
         const data = await resp.json().catch(() => null);
         const items = Array.isArray(data?.items) ? data.items : [];
         const fallbackYear = Number(targetDate.slice(0, 4)) || 2026;
+        const matched = [];
         for (const it of items) {
           const title = String(it?.title || '').trim();
           const watchUrl = extractYouTubeWatchUrl(it?.link || '');
           if (!title || !watchUrl) continue;
           const low = title.toLowerCase();
           if (blocked.some(b => low.includes(b))) continue;
-          if (!positive.some(p => low.includes(p)) && !isRevisionOrMahaRevisionClass(title)) continue;
+          if (!positive.some(p => low.includes(p))) continue;
           const titleDate = extractDateFromText(title, fallbackYear);
           let pubIst = '';
           if (it?.pubDate) {
@@ -2200,15 +2209,32 @@
             } catch (_) {}
           }
           if (titleDate === targetDate || (!titleDate && pubIst === targetDate)) {
-            return {
-              date: targetDate,
-              category,
-              title,
-              videoUrl: watchUrl,
-              author: String(it?.author || channelHandle).trim(),
-              transcriptSnippet: ''
-            };
+            let score = titleDate === targetDate ? 100 : 70;
+            if (category === 'rajasthan') {
+              if (low.includes('narendra sir') || low.includes('नरेंद्र सर')) score += 25;
+              if (low.includes('daily current') || low.includes('दैनिक करंट')) score += 15;
+              if (low.includes('#') && !low.includes('daily') && !low.includes('narendra')) score -= 20;
+            } else {
+              if (low.includes('kumar gaurav') || low.includes('कुमार गौरव') || low.includes('फूल पत्ती')) score += 25;
+              if (low.includes('episode')) score += 15;
+              if (low.includes('#') && !low.includes('kumar gaurav') && !low.includes('episode')) score -= 20;
+            }
+            matched.push({
+              score,
+              entry: {
+                date: targetDate,
+                category,
+                title,
+                videoUrl: watchUrl,
+                author: String(it?.author || channelHandle).trim(),
+                transcriptSnippet: ''
+              }
+            });
           }
+        }
+        if (matched.length > 0) {
+          matched.sort((a, b) => b.score - a.score);
+          return matched[0].entry;
         }
       } catch (_) {
       } finally {
