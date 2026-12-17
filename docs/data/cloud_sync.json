@@ -1,5 +1,5 @@
 {
-  "updatedAt": 1797521981347,
+  "updatedAt": 1797521992185,
   "records": [
     {
       "id": "2026-12-17_national_international",
@@ -936,6 +936,6 @@
   "pins": [],
   "deletedRecords": {},
   "deletedPins": {},
-  "theme": "oled",
+  "theme": "slate",
   "font": "medium"
 }
