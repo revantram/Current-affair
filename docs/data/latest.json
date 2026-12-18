@@ -1,7 +1,61 @@
 {
-  "updatedAtIst": "2026-12-18 03:14 PM IST",
+  "updatedAtIst": "2026-12-18 11:53 PM IST",
   "engineVersion": 2,
   "records": [
+    {
+      "id": "2026-12-18_rajasthan",
+      "date": "2026-12-18",
+      "category": "rajasthan",
+      "videoUrl": "https://www.youtube.com/watch?v=wPBPq3hFaDk",
+      "createdAt": 1797618476783,
+      "updatedAt": 1797618476783,
+      "engineVersion": 2,
+      "source": "youtube_video_ai",
+      "items": [
+        {
+          "id": "ai_2026-12-18_rajasthan_1",
+          "title": "1. ग्राम विकास चौपाल",
+          "question": "हाल ही में मुख्यमंत्री भजनलाल शर्मा द्वारा ग्राम विकास चौपाल का संबोधन कहाँ किया गया?",
+          "answer": "देलवाड़ा, राजसमंद",
+          "detail": "• **प्रथम आयोजन**: **27 अप्रैल 2026** को **आड़सर गाँव**, **बीकानेर** में।\n• **वर्तमान आयोजन**: **16 दिसंबर 2026** को **देलवाड़ा**, **राजसमंद** में।\n• **अतिरिक्त तथ्य**: **प्रेमचंद कपायो** को **किसान ब्रांड एंबेसडर** नियुक्त किया गया।"
+        },
+        {
+          "id": "ai_2026-12-18_rajasthan_2",
+          "title": "2. प्राइड ऑफ नेशन अवार्ड-2026",
+          "question": "राजस्थान के किस विश्वविद्यालय को प्राइड ऑफ नेशन अवार्ड-2026 से सम्मानित किया गया है?",
+          "answer": "जगन्नाथ विश्वविद्यालय, जयपुर",
+          "detail": "• **स्थान**: **नई दिल्ली** के **इन्दिरा गाँधी कन्वेंशन सेंटर** में।\n• **तिथि**: **16 दिसंबर 2026** (विजय दिवस)।\n• **अन्य तथ्य**: **महर्षि दयानंद सरस्वती विश्वविद्यालय** **अजमेर** की स्थापना **1 अगस्त 1987** को हुई थी।"
+        },
+        {
+          "id": "ai_2026-12-18_rajasthan_3",
+          "title": "3. सुशासन सप्ताह का आयोजन",
+          "question": "राजस्थान सरकार द्वारा सुशासन सप्ताह का आयोजन कब किया जा रहा है?",
+          "answer": "18-25 दिसंबर",
+          "detail": "• **अवधि**: **18 से 25 दिसंबर 2026**।\n• **उद्देश्य**: राजस्थान सरकार के **3 वर्ष पूर्ण** होने के अवसर पर सुशासन और जनसुनवाई।\n• **आरंभिक कार्यक्रम**: **12 दिसंबर** को **नवाचार कॉन्क्लेव**, **जयपुर**।"
+        },
+        {
+          "id": "ai_2026-12-18_rajasthan_4",
+          "title": "4. राष्ट्रीय परिवार स्वास्थ्य सर्वे-6",
+          "question": "राष्ट्रीय परिवार स्वास्थ्य सर्वे-6 के आंकड़ों के अनुसार राजस्थान में भरपेट भोजन न पाने वाले लोगों के प्रतिशत के आधार पर कौन-सा जिला प्रथम स्थान पर है?",
+          "answer": "बांसवाड़ा",
+          "detail": "• **शीर्ष जिला**: **बांसवाड़ा** (**16.5%** जनसंख्या प्रभावित)।\n• **भारत की स्थिति**: **Global Hunger Index 2026** में भारत **100वें** स्थान पर है।\n• **महिला एनीमिया**: राजस्थान में **46.3%** महिलाएँ एनीमिया से पीड़ित हैं।"
+        },
+        {
+          "id": "ai_2026-12-18_rajasthan_5",
+          "title": "5. जयगढ़ हैरिटेज फेस्टिवल",
+          "question": "जयगढ़ हैरिटेज फेस्टिवल का आयोजन कब किया जा रहा है?",
+          "answer": "18-20 दिसंबर",
+          "detail": "• **संस्करण**: तीसरा संस्करण।\n• **तारीख**: **18-20 दिसंबर 2026**।\n• **विशेषता**: **जयगढ़ किला** (चिल्ह का टीला / संकटमोचन दुर्ग) **ईगल पहाड़ी** पर स्थित है।"
+        },
+        {
+          "id": "ai_2026-12-18_rajasthan_6",
+          "title": "6. खेलो इंडिया यूथ गेम्स",
+          "question": "हाल ही में चल रहे खेलो इंडिया यूथ गेम्स में वेटलिफ्टिंग प्रतियोगिता में राजस्थान के किस खिलाड़ी ने रजत पदक प्राप्त किया है?",
+          "answer": "प्रियांशु जावा",
+          "detail": "• **खिलाड़ी**: **प्रियांशु जावा**।\n• **पदक**: **सिल्वर मेडल** (वेटलिफ्टिंग, **55 किग्रा** भारवर्ग)।\n• **आयोजन स्थल**: **हैदराबाद**, **तेलंगाना**।"
+        }
+      ]
+    },
     {
       "id": "2026-12-18_national_international",
       "date": "2026-12-18",
@@ -389,7 +443,7 @@
       "date": "2026-12-14",
       "category": "national_international",
       "videoUrl": "https://www.youtube.com/watch?v=xNyPJSV34oU",
-      "createdAt": 1797587054463,
+      "createdAt": 1797618205008,
       "engineVersion": 2,
       "source": "gemini_share",
       "items": [
@@ -470,7 +524,7 @@
       "date": "2026-12-13",
       "category": "national_international",
       "videoUrl": "https://www.youtube.com/watch?v=vWJ-HDFxiE4",
-      "createdAt": 1797587054461,
+      "createdAt": 1797618205003,
       "engineVersion": 2,
       "source": "gemini_share",
       "items": [
@@ -530,7 +584,7 @@
       "date": "2026-12-10",
       "category": "rajasthan",
       "videoUrl": "https://www.youtube.com/watch?v=HlPzlqsXpaM",
-      "createdAt": 1797587054451,
+      "createdAt": 1797618204984,
       "engineVersion": 2,
       "source": "gemini_share",
       "items": [
@@ -590,7 +644,7 @@
       "date": "2026-12-10",
       "category": "national_international",
       "videoUrl": "https://www.youtube.com/watch?v=Qco6VITvsXs",
-      "createdAt": 1797587054451,
+      "createdAt": 1797618204984,
       "engineVersion": 2,
       "source": "gemini_share",
       "items": [
@@ -726,6 +780,14 @@
       "title": "18 December 2026 Current Affairs | Episode 2259 | Current Affairs Today | Kumar Gaurav Sir",
       "videoUrl": "https://www.youtube.com/watch?v=4cqjLR6PZGM",
       "author": "@UTKARSHCLASSES13",
+      "transcriptSnippet": ""
+    },
+    "2026-12-18_rajasthan": {
+      "date": "2026-12-18",
+      "category": "rajasthan",
+      "title": "Rajasthan Current Affairs December 2026 | Daily Current Affairs | Rajasthan GK | Narendra Sir",
+      "videoUrl": "https://www.youtube.com/watch?v=wPBPq3hFaDk",
+      "author": "@UtkarshRajasthanExams",
       "transcriptSnippet": ""
     }
   }
