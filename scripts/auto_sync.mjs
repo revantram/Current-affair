@@ -1,8 +1,12 @@
 /**
  * Cloud Auto-Sync script for GitHub Actions (runs at 8:05 AM & 7:05 PM IST).
- * Discovers today's Utkarsh YouTube class, generates ultra-short Q&A notes via Gemini API,
- * and saves them to Firebase Firestore so iPhone (Web) and Android both get them automatically.
+ * Discovers today's Utkarsh YouTube class, generates ultra-short Q&A + 4-option MCQ notes via Gemini API,
+ * saves them to Firebase Firestore, and exports normalized JSON to data/daily/{YYYY-MM-DD}.json
+ * so Meri-Teyari- can consume them without duplicates.
  */
+
+import fs from 'node:fs';
+import path from 'node:path';
 
 const GEMINI_API_KEY = process.env.GEMINI_API_KEY;
 const FIREBASE_PROJECT_ID = process.env.FIREBASE_PROJECT_ID;
@@ -31,12 +35,14 @@ function getIstHour() {
 const CATEGORIES = {
   NATIONAL_INTERNATIONAL: {
     wireValue: 'national_international',
+    scope: 'national',
     labelHi: 'राष्ट्रीय एवं अंतर्राष्ट्रीय',
     channelId: 'UCLuBF4Xr1-BIpcpFFm7zp7w', // @UTKARSHCLASSES13
     keywords: ['current affairs', 'current affair', 'करंट अफेयर', 'करेंट अफेयर', 'daily current']
   },
   RAJASTHAN: {
     wireValue: 'rajasthan',
+    scope: 'rajasthan',
     labelHi: 'राजस्थान करंट अफेयर',
     channelId: 'UCqx0z6w6fN1b1c9N0f5W8qg', // @UtkarshRajasthanExams
     keywords: ['current affairs', 'current affair', 'करंट अफेयर', 'करेंट अफेयर', 'राजस्थान करंट', 'rajasthan current']
@@ -71,9 +77,10 @@ async function generateQaWithGemini(video, date, catConfig) {
 वीडियो लिंक: ${video.url}
 
 नियम:
-1. प्रत्येक प्रश्न का उत्तर अति-संक्षिप्त (केवल 1 से 5 शब्द — नाम, स्थान, तिथि या संख्या) रखें ताकि आसानी से MCQ बन सके।
-2. अतिरिक्त जानकारी प्रश्न या मुख्य बिंदुओं (keyPoints) में डालें।
-3. केवल शुद्ध JSON array लौटाएं: [{"title":"...","question":"...","answer":"...","detail":"..."}]
+1. प्रत्येक प्रश्न का उत्तर अति-संक्षिप्त (केवल 1 से 5 शब्द — नाम, स्थान, तिथि या संख्या) रखें।
+2. प्रत्येक प्रश्न के लिए 4 MCQ विकल्प ("options": array of 4 strings) और सही विकल्प का इंडेक्स ("answerIndex": 0 से 3) दें।
+3. "explanation" में सादा टेक्स्ट विवरण (बिना किसी HTML टैग के) लिखें।
+4. केवल शुद्ध JSON array लौटाएं: [{"title":"...","question":"...","answer":"...","options":["...","...","...","..."],"answerIndex":0,"explanation":"..."}]
 `.trim();
 
   const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${GEMINI_API_KEY}`;
@@ -91,6 +98,55 @@ async function generateQaWithGemini(video, date, catConfig) {
   const data = await res.json();
   const text = data?.candidates?.[0]?.content?.parts?.[0]?.text || '[]';
   return JSON.parse(text);
+}
+
+function stripHtml(text) {
+  return String(text || '').replace(/<[^>]*>/g, '').replace(/\s+/g, ' ').trim();
+}
+
+function exportNormalizedDailyJson(date, catConfig, items) {
+  const dir = path.join(process.cwd(), 'data', 'daily');
+  fs.mkdirSync(dir, { recursive: true });
+  const filePath = path.join(dir, `${date}.json`);
+
+  let existing = [];
+  if (fs.existsSync(filePath)) {
+    try {
+      const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+      if (Array.isArray(parsed)) existing = parsed;
+    } catch {
+      existing = [];
+    }
+  }
+
+  const byId = new Map(existing.map(item => [item.id, item]));
+  const nowIso = new Date().toISOString();
+
+  items.forEach((raw, index) => {
+    const id = `${date}_${index}_${catConfig.scope}`;
+    const options = Array.isArray(raw.options) && raw.options.length === 4
+      ? raw.options.map(o => stripHtml(o))
+      : [stripHtml(raw.answer || ''), 'विकल्प B', 'विकल्प C', 'विकल्प D'];
+    const answerIndex = typeof raw.answerIndex === 'number' && raw.answerIndex >= 0 && raw.answerIndex <= 3
+      ? raw.answerIndex
+      : 0;
+
+    byId.set(id, {
+      id,
+      date,
+      scope: catConfig.scope,
+      question: stripHtml(raw.question),
+      options,
+      answerIndex,
+      explanation: stripHtml(raw.explanation || raw.detail || ''),
+      sourceApp: 'Current-affair',
+      updatedAt: nowIso
+    });
+  });
+
+  const merged = Array.from(byId.values());
+  fs.writeFileSync(filePath, JSON.stringify(merged, null, 2) + '\n', 'utf8');
+  console.log(`Exported ${merged.length} normalized items to ${filePath}`);
 }
 
 async function saveToFirestore(date, catConfig, video, items) {
@@ -144,6 +200,7 @@ async function main() {
     console.log(`Found video: ${video.title} (${video.url})`);
     const items = await generateQaWithGemini(video, date, catConfig);
     console.log(`Generated ${items.length} Q&A items.`);
+    exportNormalizedDailyJson(date, catConfig, items);
     await saveToFirestore(date, catConfig, video, items);
   }
 }
