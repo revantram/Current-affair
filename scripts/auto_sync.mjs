@@ -12,6 +12,7 @@ const GEMINI_API_KEY = process.env.GEMINI_API_KEY;
 const FIREBASE_PROJECT_ID = process.env.FIREBASE_PROJECT_ID;
 const FIREBASE_API_KEY = process.env.FIREBASE_API_KEY;
 const SYNC_CATEGORY = process.env.SYNC_CATEGORY || 'ALL';
+const VIDEO_URL = (process.env.VIDEO_URL || '').trim();
 
 if (!GEMINI_API_KEY) {
   console.error('Missing GEMINI_API_KEY secret.');
@@ -192,7 +193,14 @@ async function main() {
     const catConfig = CATEGORIES[key];
     if (!catConfig) continue;
     console.log(`Syncing ${key} for ${date}...`);
-    const video = await findLatestClassVideo(catConfig);
+    let video = null;
+    if (VIDEO_URL) {
+      const m = VIDEO_URL.match(/(?:v=|youtu\.be\/|live\/)([A-Za-z0-9_-]{11})/);
+      const videoId = m ? m[1] : 'manual';
+      video = { title: `${catConfig.labelHi} (${date})`, videoId, url: VIDEO_URL };
+    } else {
+      video = await findLatestClassVideo(catConfig);
+    }
     if (!video) {
       console.log(`No matching Current Affairs video found for ${key}.`);
       continue;
