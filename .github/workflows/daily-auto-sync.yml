@@ -1,0 +1,34 @@
+name: Daily Current Affairs Auto-Sync
+
+on:
+  schedule:
+    # 08:05 AM IST (02:35 UTC) - National & International
+    - cron: '35 2 * * *'
+    # 07:05 PM IST (13:35 UTC, Mon-Sat) - Rajasthan Current Affairs
+    - cron: '35 13 * * 1-6'
+  workflow_dispatch:
+    inputs:
+      category:
+        description: 'Category (NATIONAL_INTERNATIONAL or RAJASTHAN or ALL)'
+        required: false
+        default: 'ALL'
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Run Current Affairs Auto-Sync
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          FIREBASE_PROJECT_ID: ${{ secrets.FIREBASE_PROJECT_ID }}
+          FIREBASE_API_KEY: ${{ secrets.FIREBASE_API_KEY }}
+          SYNC_CATEGORY: ${{ github.event.inputs.category || 'ALL' }}
+        run: node scripts/auto_sync.mjs
