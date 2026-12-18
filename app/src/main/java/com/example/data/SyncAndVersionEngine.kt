@@ -429,9 +429,9 @@ object SyncAndVersionEngine {
     }
 
     fun getRemainingDaysLabel(createdAtMillis: Long?, nowMillis: Long = System.currentTimeMillis()): String {
-        if (createdAtMillis == null) return "5 दिन शेष"
+        if (createdAtMillis == null) return "7 दिन शेष"
         val elapsedDays = ((nowMillis - createdAtMillis).coerceAtLeast(0L) / (24L * 60L * 60L * 1000L)).toInt()
-        val left = (5 - elapsedDays).coerceAtLeast(0)
+        val left = (7 - elapsedDays).coerceAtLeast(0)
         return if (left == 0) "आज रात डिलीट होगा" else "$left दिन शेष"
     }
 

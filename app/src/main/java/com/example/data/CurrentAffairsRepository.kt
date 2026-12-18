@@ -9,7 +9,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 
-const val FIVE_DAYS_MILLIS: Long = 5L * 24L * 60L * 60L * 1000L
+const val FIVE_DAYS_MILLIS: Long = 7L * 24L * 60L * 60L * 1000L
 
 class CurrentAffairsRepository(
     private val dao: CurrentAffairsDao

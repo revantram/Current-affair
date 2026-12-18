@@ -1815,7 +1815,7 @@ class CurrentAffairsViewModel(
                             SyncAndVersionEngine.serializeTombstonesJson(localPinTombstones)
                         )
                     }
-                    showToast("पिन किया गया (5-दिन डिलीट से सुरक्षित)")
+                    showToast("पिन किया गया (7-दिन डिलीट से सुरक्षित)")
                     scheduleCloudPush()
                 }
             }
