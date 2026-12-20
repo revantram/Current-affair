@@ -1,5 +1,5 @@
 {
-  "updatedAtIst": "2026-12-20 11:42 PM IST",
+  "updatedAtIst": "2026-12-21 12:23 AM IST",
   "engineVersion": 2,
   "records": [
     {
@@ -572,7 +572,7 @@
       "date": "2026-12-10",
       "category": "rajasthan",
       "videoUrl": "https://www.youtube.com/watch?v=HlPzlqsXpaM",
-      "createdAt": 1797790337753,
+      "createdAt": 1797792800652,
       "engineVersion": 2,
       "source": "gemini_share",
       "items": [
@@ -632,7 +632,7 @@
       "date": "2026-12-10",
       "category": "national_international",
       "videoUrl": "https://www.youtube.com/watch?v=Qco6VITvsXs",
-      "createdAt": 1797790337753,
+      "createdAt": 1797792800652,
       "engineVersion": 2,
       "source": "gemini_share",
       "items": [
@@ -715,20 +715,6 @@
       "category": "national_international",
       "title": "16 December 2026 Current Affairs | Episode 2258 | Current Affairs Today | Kumar Gaurav Sir",
       "videoUrl": "https://www.youtube.com/watch?v=YW6QDP492Uk",
-      "transcriptSnippet": ""
-    },
-    "2026-12-15_national_international": {
-      "date": "2026-12-15",
-      "category": "national_international",
-      "title": "15 December 2026 Current Affairs | Episode 2257 | Current Affairs Today | Kumar Gaurav Sir",
-      "videoUrl": "https://www.youtube.com/watch?v=vItPPu3hHtc",
-      "transcriptSnippet": ""
-    },
-    "2026-12-15_rajasthan": {
-      "date": "2026-12-15",
-      "category": "rajasthan",
-      "title": "Rajasthan Current Affairs December 2026 | Daily Current Affairs | Rajasthan GK | Narendra Sir",
-      "videoUrl": "https://www.youtube.com/watch?v=s5vWV12id4Q",
       "transcriptSnippet": ""
     },
     "2026-12-16_rajasthan": {
