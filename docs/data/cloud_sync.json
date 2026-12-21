@@ -1,5 +1,5 @@
 {
-  "updatedAt": 1797869823342,
+  "updatedAt": 1797869889017,
   "records": [
     {
       "id": "2026-12-21_rajasthan",
@@ -2038,6 +2038,6 @@
   "pins": [],
   "deletedRecords": {},
   "deletedPins": {},
-  "theme": "slate",
+  "theme": "oled",
   "font": "medium"
 }
