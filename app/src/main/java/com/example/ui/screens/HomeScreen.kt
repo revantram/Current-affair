@@ -64,6 +64,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.data.CurrentAffairCategory
 import com.example.data.CurrentAffairsAiEngine
+import com.example.data.DailyGeminiSyncJobService
 import com.example.data.DailyRecord
 import com.example.data.PinnedItem
 import com.example.data.QaItem
@@ -281,8 +282,7 @@ fun HomeScreen(
                                 Text(
                                     text = when {
                                         isSyncing -> "ऑटो सिंक हो रहा..."
-                                        selectedCategory == CurrentAffairCategory.NATIONAL_INTERNATIONAL -> "ऑटो Gemini • 8:00 AM"
-                                        else -> "ऑटो Gemini • 7:00 PM"
+                                        else -> "अगला: ${DailyGeminiSyncJobService.formatNextSyncWindowLabelIst()}"
                                     },
                                     style = MaterialTheme.typography.labelSmall,
                                     color = palette.accentPrimary,
