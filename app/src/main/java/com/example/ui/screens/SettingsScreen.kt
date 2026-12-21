@@ -307,41 +307,65 @@ fun SettingsScreen(
             }
             item(key = "app_update") {
                 SettingsSectionCard(
-                    title = "ऐप ऑटो-अपडेट (बिना पुराना ऐप हटाए)",
+                    title = "डेवलपर ऑप्शन एवं अपडेट",
                     icon = AppIcons.SystemUpdate,
                     iconTint = palette.accentPrimary
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("मुख्य डेवलपर व संचालक:", style = MaterialTheme.typography.bodySmall, color = palette.textMuted)
+                            Text("रेवंतराम भाटी", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold, color = palette.textPrimary)
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("डेवलपर ईमेल (Gmail):", style = MaterialTheme.typography.bodySmall, color = palette.textMuted)
+                            Text("revantrambhati@gmail.com", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold, color = palette.accentPrimary)
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("डेवलपर मोबाइल नंबर:", style = MaterialTheme.typography.bodySmall, color = palette.textMuted)
+                            Text("+91 8696663615", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold, color = palette.answerGreen)
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("एपीके संस्करण (APK Version):", style = MaterialTheme.typography.bodySmall, color = palette.textMuted)
+                            Text("v${versionConfig.currentVersion}", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold, color = palette.textPrimary)
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("क्लाउड डेटाबेस:", style = MaterialTheme.typography.bodySmall, color = palette.textMuted)
+                            Text("● Firebase Firestore कनेक्टेड", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold, color = palette.answerGreen)
+                        }
+                        if (isUpdateAvailable) {
                             Text(
-                                text = "वर्तमान वर्ज़न: v${versionConfig.currentVersion}",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = palette.textPrimary,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                            Spacer(modifier = Modifier.height(3.dp))
-                            Text(
-                                text = if (isUpdateAvailable) {
-                                    "नया अपडेट v${versionConfig.latestVersion} उपलब्ध है — 1 क्लिक में डाउनलोड करें।"
-                                } else {
-                                    "नया अपडेट आते ही ऐप खोलते ही स्क्रीन पर अपने आप डाउनलोड विकल्प दिख जाएगा।"
-                                },
+                                text = "नया अपडेट v${versionConfig.latestVersion} उपलब्ध है — 1 क्लिक में डाउनलोड करें।",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = if (isUpdateAvailable) palette.answerGreen else palette.textMuted
+                                color = palette.answerGreen
                             )
                         }
-                        Spacer(modifier = Modifier.width(8.dp))
                         GlassChipButton(
                             label = when {
-                                isUpdateAvailable -> "अपडेट डाउनलोड"
-                                isCheckingUpdate -> "जांच..."
-                                else -> "अपडेट जांचें"
+                                isUpdateAvailable -> "नया अपडेट v${versionConfig.latestVersion} डाउनलोड करें"
+                                isCheckingUpdate -> "अपडेट की जांच हो रही है..."
+                                else -> "अपडेट की जांच करें (Check for Updates)"
                             },
-                            icon = if (isUpdateAvailable) AppIcons.Download else null,
+                            icon = if (isUpdateAvailable) AppIcons.Download else AppIcons.SystemUpdate,
                             highlighted = true,
                             accentOverride = if (isUpdateAvailable) palette.answerGreen else palette.accentPrimary,
                             testTag = "check_update_button",
