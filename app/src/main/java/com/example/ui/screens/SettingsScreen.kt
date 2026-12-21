@@ -156,6 +156,7 @@ fun SettingsScreen(
             }
 
             // 2. Cross-Device Bidirectional Cloud Sync (Android <-> iOS/Web)
+            if (false) {
             item(key = "cross_device_sync") {
                 var tokenDraft by rememberSaveable { mutableStateOf(cloudSyncToken) }
                 var showToken by remember { mutableStateOf(false) }
@@ -303,6 +304,7 @@ fun SettingsScreen(
             }
 
             // 4. Automatic In-App Update (Checks automatically on every app open)
+            }
             item(key = "app_update") {
                 SettingsSectionCard(
                     title = "ऐप ऑटो-अपडेट (बिना पुराना ऐप हटाए)",
