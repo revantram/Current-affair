@@ -344,14 +344,6 @@ fun SettingsScreen(
                             Text("एपीके संस्करण (APK Version):", style = MaterialTheme.typography.bodySmall, color = palette.textMuted)
                             Text("v${versionConfig.currentVersion}", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold, color = palette.textPrimary)
                         }
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text("क्लाउड डेटाबेस:", style = MaterialTheme.typography.bodySmall, color = palette.textMuted)
-                            Text("● Firebase Firestore कनेक्टेड", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold, color = palette.answerGreen)
-                        }
                         if (isUpdateAvailable) {
                             Text(
                                 text = "नया अपडेट v${versionConfig.latestVersion} उपलब्ध है — 1 क्लिक में डाउनलोड करें।",
