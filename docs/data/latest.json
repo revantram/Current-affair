@@ -1,7 +1,75 @@
 {
-  "updatedAtIst": "2026-12-22 03:45 AM IST",
+  "updatedAtIst": "2026-12-22 02:55 PM IST",
   "engineVersion": 2,
   "records": [
+    {
+      "id": "2026-12-22_national_international",
+      "date": "2026-12-22",
+      "category": "national_international",
+      "videoUrl": "https://www.youtube.com/watch?v=-Ehqdncg3SU",
+      "createdAt": 1797931721431,
+      "updatedAt": 1797931721431,
+      "engineVersion": 2,
+      "source": "youtube_video_ai",
+      "items": [
+        {
+          "id": "ai_2026-12-22_national_international_1",
+          "title": "1. राज्य प्रतीक व गान संरक्षण कानून",
+          "question": "हाल ही में राज्य के झंडे, प्रतीक और राज्य गान को कानूनी संरक्षण देने वाला देश का पहला राज्य कौन सा बना है?",
+          "answer": "कर्नाटक",
+          "detail": "• **राज्य**: **कर्नाटक**\n• **दिनांक**: **21 दिसंबर**\n• **उद्घोषणा**: राज्य प्रतीक और गान को कानूनी संरक्षण प्रदान किया गया।"
+        },
+        {
+          "id": "ai_2026-12-22_national_international_2",
+          "title": "2. अंतर्राष्ट्रीय मध्यस्थता केंद्र परिसर उद्घाटन",
+          "question": "हाल ही में भारत अंतर्राष्ट्रीय मध्यस्थता केंद्र (IIAC) के नए परिसर का उद्घाटन कहाँ हुआ है?",
+          "answer": "नई दिल्ली",
+          "detail": "• **स्थान**: **नई दिल्ली**\n• **उद्घाटनकर्ता**: **अर्जुन राम मेघवाल**\n• **अतिरिक्त तथ्य**: यह **IIAC अधिनियम 2019** के तहत राष्ट्रीय महत्व का संस्थान है।"
+        },
+        {
+          "id": "ai_2026-12-22_national_international_3",
+          "title": "3. OpenAI से रिसर्च ग्रांट",
+          "question": "हाल ही में OpenAI से पहली बार रिसर्च ग्रांट हासिल करने वाला देश का संस्थान कौन सा है?",
+          "answer": "NIT, जालंधर",
+          "detail": "• **संस्थान**: **NIT, जालंधर**\n• **सहयोगी संस्थान**: **AIIMS गोरखपुर**\n• **अनुदान राशि**: **4.5 लाख डॉलर**"
+        },
+        {
+          "id": "ai_2026-12-22_national_international_4",
+          "title": "4. ऑल इंडिया फुटबॉल फेडरेशन अध्यक्ष",
+          "question": "हाल ही में ऑल इंडिया फुटबॉल फेडरेशन का अध्यक्ष किसे चुना गया है?",
+          "answer": "प्रफुल्ल पटेल",
+          "detail": "• **अध्यक्ष**: **प्रफुल्ल पटेल**\n• **कार्यकाल**: **4 वर्ष** (**2026-30**)\n• **मुख्यालय**: **नई दिल्ली**"
+        },
+        {
+          "id": "ai_2026-12-22_national_international_5",
+          "title": "5. कुमारटोली मूर्ति-निर्माण परंपरा जीआई टैग",
+          "question": "हाल ही में किस राज्य की 'कुमारटोली' मूर्ति-निर्माण परंपरा को 'भौगोलिक संकेतक' मिला है?",
+          "answer": "पश्चिम बंगाल",
+          "detail": "• **राज्य**: **पश्चिम बंगाल**\n• **कला**: **कुमारटोली** मूर्ति-निर्माण\n• **आवेदन संख्या**: **1686**"
+        },
+        {
+          "id": "ai_2026-12-22_national_international_6",
+          "title": "6. बीबीसी स्पोर्ट्स पर्सनालिटी ऑफ़ द ईयर पुरस्कार",
+          "question": "हाल ही में 'बीबीसी स्पोर्ट्स पर्सनालिटी ऑफ़ द ईयर 2026' के पुरस्कार से किसे सम्मानित किया गया है?",
+          "answer": "हैरी केन",
+          "detail": "• **विजेता**: **हैरी केन**\n• **खेल**: फुटबॉल (इंगलैंड कप्तान)\n• **महिला विजेता**: **टेम्बा चाविंगा**"
+        },
+        {
+          "id": "ai_2026-12-22_national_international_7",
+          "title": "7. डिजिटल कनेक्टिविटी रेटिंग प्रमाण पत्र",
+          "question": "हाल ही में TRAI ने भारत का प्रथम डिजिटल कनेक्टिविटी रेटिंग प्रमाण पत्र किसे प्रदान किया है?",
+          "answer": "राजस्थान इंटरनेशनल सेंटर",
+          "detail": "• **संस्थान 1**: **राजस्थान इंटरनेशनल सेंटर, जयपुर**\n• **संस्थान 2**: **माई होम राका, हैदराबाद**\n• **प्रदाता**: **TRAI**"
+        },
+        {
+          "id": "ai_2026-12-22_national_international_8",
+          "title": "8. मगरकूट-पंथियाल सुरंग",
+          "question": "जम्मू-श्रीनगर राष्ट्रीय राजमार्ग पर नई 'मगरकूट-पंथियाल सुरंग' से यातायात हुआ प्रारंभ, यह सुरंग किस राज्य/केंद्रशासित प्रदेश में है?",
+          "answer": "जम्मू-कश्मीर",
+          "detail": "• **केंद्रशासित प्रदेश**: **जम्मू-कश्मीर**\n• **राजमार्ग**: **NH-44**\n• **लंबाई**: **695 मीटर**"
+        }
+      ]
+    },
     {
       "id": "2026-12-21_rajasthan",
       "date": "2026-12-21",
@@ -565,7 +633,7 @@
       "date": "2026-12-10",
       "category": "rajasthan",
       "videoUrl": "https://www.youtube.com/watch?v=HlPzlqsXpaM",
-      "createdAt": 1797891345356,
+      "createdAt": 1797931530547,
       "engineVersion": 2,
       "source": "gemini_share",
       "items": [
@@ -625,7 +693,7 @@
       "date": "2026-12-10",
       "category": "national_international",
       "videoUrl": "https://www.youtube.com/watch?v=Qco6VITvsXs",
-      "createdAt": 1797891345356,
+      "createdAt": 1797931530547,
       "engineVersion": 2,
       "source": "gemini_share",
       "items": [
@@ -765,6 +833,14 @@
       "title": "Rajasthan Current Affairs December 2026 | Daily Current Affairs | Rajasthan GK | Narendra Sir",
       "videoUrl": "https://www.youtube.com/watch?v=etF_DrGWDRo",
       "author": "@UtkarshRajasthanExams",
+      "transcriptSnippet": ""
+    },
+    "2026-12-22_national_international": {
+      "date": "2026-12-22",
+      "category": "national_international",
+      "title": "22 December 2026 Current Affairs | Episode 2262 | Current Affairs Today | Kumar Gaurav Sir",
+      "videoUrl": "https://www.youtube.com/watch?v=-Ehqdncg3SU",
+      "author": "@UTKARSHCLASSES13",
       "transcriptSnippet": ""
     }
   }
