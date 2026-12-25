@@ -1,7 +1,68 @@
 {
-  "updatedAtIst": "2026-12-25 04:12 PM IST",
+  "updatedAtIst": "2026-12-26 12:57 AM IST",
   "engineVersion": 2,
   "records": [
+    {
+      "id": "2026-12-25_rajasthan",
+      "date": "2026-12-25",
+      "category": "rajasthan",
+      "videoUrl": "https://www.youtube.com/watch?v=p9QsqOY5-BY",
+      "createdAt": 1798226991107,
+      "updatedAt": 1798226991107,
+      "engineVersion": 2,
+      "source": "youtube_video_ai",
+      "items": [
+        {
+          "id": "ai_2026-12-25_rajasthan_1",
+          "title": "1. राज्य स्तरीय सुशासन दिवस",
+          "question": "राज्य स्तरीय सुशासन दिवस कार्यक्रम का आयोजन कहाँ किया जा रहा है?",
+          "answer": "उदयपुर",
+          "detail": "• स्थान: **उदयपुर**\n• तिथि: **25 दिसंबर 2026**\n• अतिरिक्त तथ्य: **अटल बिहारी वाजपेयी** की जयंती पर सुशासन दिवस मनाया जाता है।"
+        },
+        {
+          "id": "ai_2026-12-25_rajasthan_2",
+          "title": "2. विकसित भारत-जी राम जी योजना",
+          "question": "ग्रामीण विकास मंत्रालय द्वारा पाँच राज्यों को 'विकसित भारत-जी राम जी' के तहत 50 दिन का अतिरिक्त रोजगार देने की मंजूरी दी है, इसमें कौन-सा राज्य शामिल नहीं है?",
+          "answer": "उत्तर प्रदेश",
+          "detail": "• शामिल राज्य: **राजस्थान**, **तेलंगाना**, **महाराष्ट्र**, **कर्नाटक**\n• लागू तिथि: **1 जुलाई 2026**\n• अतिरिक्त तथ्य: मनरेगा के स्थान पर यह योजना शुरू की गई।"
+        },
+        {
+          "id": "ai_2026-12-25_rajasthan_3",
+          "title": "3. होंडा अल्फा इलेक्ट्रिक कार",
+          "question": "राजस्थान में निर्मित पहली इलेक्ट्रिक कार 'होंडा अल्फा' का निर्माण कहाँ किया जा रहा है?",
+          "answer": "अलवर",
+          "detail": "• स्थान: **टपूकड़ा**, **भिवंडी**, **अलवर**\n• कंपनी: **होंडा**\n• निर्यात प्रारंभ: **जनवरी 2027**"
+        },
+        {
+          "id": "ai_2026-12-25_rajasthan_4",
+          "title": "4. भारतीय आइस हॉकी टीम में चयन",
+          "question": "राजस्थान के किस खिलाड़ी को IIHF अंडर-20 वर्ल्ड चैंपियनशिप के लिए भारतीय आइस हॉकी टीम में चुना गया है?",
+          "answer": "अजय डांगी",
+          "detail": "• खिलाड़ी: **अजय डांगी**\n• स्थान: **नीमकाथाना**, **सीकर**\n• प्रतियोगिता तिथि: **10 से 16 जनवरी 2027**"
+        },
+        {
+          "id": "ai_2026-12-25_rajasthan_5",
+          "title": "5. परिवहन विभाग के नए बैज",
+          "question": "हाल ही में राजस्थान परिवहन विभाग के मोटर वाहन निरीक्षकों और उप निरीक्षकों के नएショルダー बैज का अनावरण किसके द्वारा किया गया है?",
+          "answer": "डॉ. प्रेमचंद बैरवा",
+          "detail": "• अनावरणकर्ता: **डॉ. प्रेमचंद बैरवा**\n• विभाग: **राजस्थान परिवहन एवं सड़क सुरक्षा विभाग**\n• आदर्श वाक्य: **चरेवेति चरेवेति**"
+        },
+        {
+          "id": "ai_2026-12-25_rajasthan_6",
+          "title": "6. कुरंजा महोत्सव",
+          "question": "हाल ही में राजस्थान के प्रसिद्ध कुरंजा महोत्सव का आयोजन कहाँ किया जा रहा है?",
+          "answer": "फलोदी",
+          "detail": "• स्थान: **फलोदी**, **खिंचन गाँव**\n• तिथि: **25 से 27 दिसंबर 2026**\n• आयोजक: **पर्यटन विभाग**"
+        },
+        {
+          "id": "ai_2026-12-25_rajasthan_7",
+          "title": "7. 75वीं अखिल भारतीय पुलिस एथलेटिक्स क्लस्टर",
+          "question": "75वीं अखिल भारतीय पुलिस एथलेटिक्स क्लस्टर प्रतियोगिता में राजस्थान की किस खिलाड़ी ने महिला शॉटपुट का स्वर्ण पदक जीता है?",
+          "answer": "कचनार चौधरी",
+          "detail": "• विजेता: **कचनार चौधरी**\n• स्थान: **सुजानगढ़**, **लखनऊ**\n• पदक: **गोल्ड मेडल**"
+        }
+      ]
+    },
     {
       "id": "2026-12-25_national_international",
       "date": "2026-12-25",
@@ -640,7 +701,7 @@
       "date": "2026-12-10",
       "category": "rajasthan",
       "videoUrl": "https://www.youtube.com/watch?v=HlPzlqsXpaM",
-      "createdAt": 1798195324452,
+      "createdAt": 1798226875440,
       "engineVersion": 2,
       "source": "gemini_share",
       "items": [
@@ -700,7 +761,7 @@
       "date": "2026-12-10",
       "category": "national_international",
       "videoUrl": "https://www.youtube.com/watch?v=Qco6VITvsXs",
-      "createdAt": 1798195324452,
+      "createdAt": 1798226875440,
       "engineVersion": 2,
       "source": "gemini_share",
       "items": [
@@ -848,6 +909,14 @@
       "title": "25 Dec 2026 Current Affairs | Exclusive Launch Current Affairs Yearly Magazine | Kumar Gaurav Sir",
       "videoUrl": "https://www.youtube.com/watch?v=Mkve2PCdhcs",
       "author": "@UTKARSHCLASSES13",
+      "transcriptSnippet": ""
+    },
+    "2026-12-25_rajasthan": {
+      "date": "2026-12-25",
+      "category": "rajasthan",
+      "title": "Rajasthan Current Affairs December 2026 | Daily Current Affairs | Rajasthan GK | Narendra Sir",
+      "videoUrl": "https://www.youtube.com/watch?v=p9QsqOY5-BY",
+      "author": "@UtkarshRajasthanExams",
       "transcriptSnippet": ""
     }
   }
