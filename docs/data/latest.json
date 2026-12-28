@@ -1,7 +1,54 @@
 {
-  "updatedAtIst": "2026-12-28 12:41 AM IST",
+  "updatedAtIst": "2026-12-28 03:42 PM IST",
   "engineVersion": 2,
   "records": [
+    {
+      "id": "2026-12-28_national_international",
+      "date": "2026-12-28",
+      "category": "national_international",
+      "videoUrl": "https://www.youtube.com/watch?v=Arm0qH4upsI",
+      "createdAt": 1798452995071,
+      "updatedAt": 1798452995071,
+      "engineVersion": 2,
+      "source": "youtube_video_ai",
+      "items": [
+        {
+          "id": "ai_2026-12-28_national_international_1",
+          "title": "1. नीति आयोग की पहली IRTS रिपोर्ट",
+          "question": "नीति आयोग की पहली IRTS रिपोर्ट में किस संस्थान ने शीर्ष स्थान हासिल किया है?",
+          "answer": "IIT-बॉम्बे",
+          "detail": "• IRTS का पूर्ण रूप **Institutional Research Translate Score** है।\n• यह रिपोर्ट पहली बार जारी की गई है, जिसे **नीति आयोग** द्वारा जारी किया गया है।\n• इस रिपोर्ट को जारी करने में **अशोक लाहिड़ी** (नीति आयोग के उपाध्यक्ष) का प्रमुख योगदान रहा है।"
+        },
+        {
+          "id": "ai_2026-12-28_national_international_2",
+          "title": "2. ईस्ट कोस्ट इकोनॉमिक कॉरिडोर",
+          "question": "ईस्ट कोस्ट इकोनॉमिक कॉरिडोर के लिए किस अंतरराष्ट्रीय वित्त संस्थान ने 21 अरब डॉलर के प्रस्ताव का सुझाव दिया है?",
+          "answer": "एशियन डेवलपमेंट बैंक (ADB)",
+          "detail": "• यह कॉरिडोर **कोलकाता** से **कन्याकुमारी** तक विकसित किया जाएगा।\n• इसकी कुल लंबाई **2500 किलोमीटर** प्रस्तावित है।\n• यह कॉरिडोर **पश्चिम बंगाल**, **ओडिशा**, **आंध्र प्रदेश** और **तमिलनाडु** राज्यों से होकर गुजरेगा।"
+        },
+        {
+          "id": "ai_2026-12-28_national_international_3",
+          "title": "3. भारत की गैर-जीवाश्म ऊर्जा क्षमता",
+          "question": "नवंबर 2026 तक भारत ने कुल कितनी गैर-जीवाश्म ऊर्जा क्षमता हासिल की है?",
+          "answer": "318.48 GW",
+          "detail": "• भारत ने **300 GW** का लक्ष्य पार कर लिया है।\n• इसमें **सौर ऊर्जा** का हिस्सा **181 GW** और **पवन ऊर्जा** का हिस्सा **60 GW** है।\n• भारत अब गैर-जीवाश्म ऊर्जा में विश्व में **तीसरे स्थान** पर है, जिसने **ब्राजील** को पीछे छोड़ा है।"
+        },
+        {
+          "id": "ai_2026-12-28_national_international_4",
+          "title": "4. लोकसभा में निजी सदस्य विधेयक का रिकॉर्ड",
+          "question": "लोकसभा की एक ही बैठक में कितने निजी सदस्य विधेयक पेश करने का रिकॉर्ड बना है?",
+          "answer": "154",
+          "detail": "• यह रिकॉर्ड **24 दिसंबर 2026** को लोकसभा में बना है।\n• स्वतंत्रता के बाद से अब तक केवल **14** निजी सदस्य विधेयक ही अधिनियम (Act) बन पाए हैं।\n• पहला निजी सदस्य विधेयक जो अधिनियम बना, वह **1952** का **मुस्लिम वक्फ अधिनियम** था।"
+        },
+        {
+          "id": "ai_2026-12-28_national_international_5",
+          "title": "5. देश का पहला 100% PNG नेटवर्क तालुका",
+          "question": "गुजरात का कौन सा तालुका देश का पहला 100% PNG नेटवर्क वाला तालुका बना है?",
+          "answer": "गांधीनगर",
+          "detail": "• PNG का अर्थ **पाइप्ड नेचुरल गैस** है।\n• इस तालुका में कुल **58 गांव** शामिल हैं।\n• इस परियोजना में **गुजरात एनर्जी लिमिटेड** और **साबरमती गैस लिमिटेड** का योगदान है।"
+        }
+      ]
+    },
     {
       "id": "2026-12-26_rajasthan",
       "date": "2026-12-26",
@@ -551,7 +598,7 @@
       "date": "2026-12-10",
       "category": "rajasthan",
       "videoUrl": "https://www.youtube.com/watch?v=HlPzlqsXpaM",
-      "createdAt": 1798398701011,
+      "createdAt": 1798452738384,
       "engineVersion": 2,
       "source": "gemini_share",
       "items": [
@@ -611,7 +658,7 @@
       "date": "2026-12-10",
       "category": "national_international",
       "videoUrl": "https://www.youtube.com/watch?v=Qco6VITvsXs",
-      "createdAt": 1798398701011,
+      "createdAt": 1798452738384,
       "engineVersion": 2,
       "source": "gemini_share",
       "items": [
@@ -751,6 +798,14 @@
       "title": "Rajasthan Current Affairs December 2026 | Daily Current Affairs | Rajasthan GK | Narendra Sir",
       "videoUrl": "https://www.youtube.com/watch?v=kcI_Tt1Di9M",
       "author": "@UtkarshRajasthanExams",
+      "transcriptSnippet": ""
+    },
+    "2026-12-28_national_international": {
+      "date": "2026-12-28",
+      "category": "national_international",
+      "title": "28 December 2026 Current Affairs | Episode 2267 | Current Affairs Today | Kumar Gaurav Sir",
+      "videoUrl": "https://www.youtube.com/watch?v=Arm0qH4upsI",
+      "author": "@UTKARSHCLASSES13",
       "transcriptSnippet": ""
     }
   }
